@@ -50,6 +50,11 @@ and planar polycrystal aggregates. Values are from Mitchell (1996) [Mitchell1996
 
 A part of the [`ParametersP3`](@ref) parameter set.
 
+!!! note
+    The `M1996_area_coeff_gamma` parameter is provided in the cgs units of Mitchell (1996),
+    [`cm^(2-σ)`], but the `γ` field is stored in SI units of [`m^(2-σ)`], as the P3 Fortran
+    converts it (`aas` of `create_p3_lookupTable_1.f90`).
+
 # Fields
 $(DocStringExtensions.FIELDS)
 """
@@ -60,9 +65,10 @@ $(DocStringExtensions.FIELDS)
     σ::FT
 end
 function AreaPowerLaw(toml_dict::CP.ParamDict)
-    params = make_params(toml_dict, name_map(AreaPowerLaw))
+    (; σ) = p = make_params(toml_dict, name_map(AreaPowerLaw))
+    γ = p.γ * 10^(2 * σ - 4)
     FT = CP.float_type(toml_dict)
-    return AreaPowerLaw{FT}(; params...)
+    return AreaPowerLaw{FT}(; γ, σ)
 end
 
 """
