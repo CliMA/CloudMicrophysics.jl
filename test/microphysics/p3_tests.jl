@@ -275,17 +275,18 @@ function test_thresholds_solver(FT)
             (4 * ρ * P3.ice_area(state.particles, D)^FT(1.5))
         @test P3.ϕᵢ(state.particles, D_1) ≈ 1                              # D < D_th: spherical
         @test P3.ϕᵢ(state.particles, D_2) ≈ aspect_ratio_closed(ρ_i, D_2)  # dense nonspherical
-        @test P3.ϕᵢ(state.particles, D_2) < 1                              # oblate
+        @test P3.ϕᵢ(state.particles, D_2) > 1                              # area below that of a sphere of the same mass
         @test P3.ϕᵢ(state.particles, D_3) ≈ 1                              # graupel: spherical (ρ_g)
         @test P3.ϕᵢ(state.particles, D_cr) ≈ aspect_ratio_closed(ρ_i, D_cr)  # partially rimed
         @test P3.ϕᵢ(state.particles, D_cr) < 1                             # oblate
-        # residual ϕ > 1 band just above D_th (area discontinuity, see `P3.ϕᵢ`)
-        @test 1 < P3.ϕᵢ(state.particles, D_th * FT(1.001)) < FT(1.3)
+        # largest ϕ, just above D_th (area discontinuity, see `P3.ϕᵢ`)
+        @test 1 < P3.ϕᵢ(state.particles, D_th * FT(1.001)) < FT(2.8)
 
         # test F_rim = 0 and D > D_th
         state′ = rimed_state(params, L_ice, N_ice, FT(0), ρ_rim)
         @test P3.ice_area(state′.particles, D_2) == nonspherical_area(D_2)
         @test P3.ice_mass(state′.particles, D_2) == nonspherical_mass(D_2)
+        @test P3.ϕᵢ(state′.particles, FT(5e-4)) < 1                        # oblate
 
         # TODO: Add tests for F_liq != 0
     end
@@ -537,9 +538,9 @@ function test_particle_terminal_velocities(FT)
         end
 
         state = rimed_state(params, FT(1e-4), FT(1e5), F_rim, ρ_rim)  # aspect_ratio = Oblate() default
-        # one D per P3 regime; `cbrt(ϕ) ≤ 1` slows the nonspherical sizes
+        # one D per P3 regime
         Ds = range(FT(0.5e-4), stop = FT(4.5e-4), length = 5)
-        expected = [0.08109, 0.38381, 0.79121, 1.155, 1.1477]
+        expected = [0.08109, 0.50596, 0.79121, 1.155, 1.26717]
         v_term = P3.ice_particle_terminal_velocity(Chen2022, state.particles, ρ_a)
         for i in axes(Ds, 1)
             D = Ds[i]
@@ -629,7 +630,7 @@ function test_bulk_terminal_velocities(FT)
         # Output of the code at F_rim = 0.6, without and with the aspect ratio, to detect any change
         for (prm, ref) in (
             (params_noar, [2.6232178141323046, 5.7902652329103335]),
-            (params, [1.4679656741018663, 2.3672147498976797]),
+            (params, [1.5672102933291205, 2.521527675887318]),
         )
             (; v_n, v_m) = P3.ice_terminal_velocities(Chen2022, rimed_state(prm, L_ice, N_ice, F_rims[2], ρ_rim), ρ_a)
             @test [v_n, v_m] ≈ ref rtol = 5e-6
@@ -1047,13 +1048,13 @@ function test_p3_bulk_liquid_ice_collisions(FT)
         # reference values.
         @test QCFRZ ≈ 5.963200269234109e-7 rtol = 5e-4
         @test QCSHD == 0
-        @test NCCOL ≈ 60651.35649428441 rtol = 5e-4
-        @test QRFRZ ≈ 1.01598895912642e-6 rtol = 5e-4
+        @test NCCOL ≈ 60046.10284740591 rtol = 5e-4
+        @test QRFRZ ≈ 9.599711465257502e-7 rtol = 5e-4
         @test QRSHD == 0
-        @test NRCOL ≈ 382.24924698326686 rtol = 5e-4
-        @test ∫M_col ≈ 1.612308986049831e-6 rtol = 5e-4
-        @test BCCOL ≈ 3.521922556195038e-9 rtol = 5e-4
-        @test BRCOL ≈ 1.3095150353729558e-9 rtol = 5e-4
+        @test NRCOL ≈ 367.05846712290213 rtol = 5e-4
+        @test ∫M_col ≈ 1.5560233924293387e-6 rtol = 5e-4
+        @test BCCOL ≈ 3.5196824431733768e-9 rtol = 5e-4
+        @test BRCOL ≈ 1.2431233077836519e-9 rtol = 5e-4
 
         ### Test the bulk source function
         rates = P3.bulk_liquid_ice_collision_sources(
