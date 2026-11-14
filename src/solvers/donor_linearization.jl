@@ -71,7 +71,7 @@ Morrison and Milbrandt, 2015, Appendix C):
 
 A disabled process has `S = 0` and `τ = Inf`, and its transfer is zero.
 """
-@inline function _relaxation_transfer(S, τ, Δt)
+UT.@approx_ops @inline function _relaxation_transfer(S, τ, Δt)
     τ_c = clamp(τ, eps(typeof(τ)), floatmax(typeof(τ)))
     return S * Δt * _relaxation_average_factor(Δt / τ_c)
 end
@@ -129,10 +129,10 @@ The optional `f_k`, a state like `q`, scales the decay `D` of a term that change
 (`_changes_phase`) by the entry of its donor; it holds the per-donor factors of the
 latent-heating limiter of `linearized_step_1m`. The default leaves the decays unscaled.
 """
-@inline donor_coefficients(
+UT.@approx_ops @inline donor_coefficients(
     t::Transfer{Donor}, q, q_min, Δt, f_k = _unit_scale(q), solver = CMP.BackwardEulerSubstep(),
 ) where {Donor} = (zero(t.S), _decay_scale(t, f_k) * t.S / max(q_min, q[Donor]))
-@inline function donor_coefficients(
+UT.@approx_ops @inline function donor_coefficients(
     t::VaporExchange{Condensate, FT}, q, q_min, Δt, f_k = _unit_scale(q), solver = CMP.BackwardEulerSubstep(),
 ) where {Condensate, FT}
     is_source = t.S >= zero(FT)
@@ -159,14 +159,22 @@ end
 end
 # source and matched decay of a transfer `Δq` over the substep, the decay scaled by `f`: the unscaled
 # decay removes `|Δq|` when acting alone (the `q_min` floor keeps it finite when the whole pool is removed)
-@inline function _transfer_coefficients(Δq, pool, q_min, Δt, f = one(Δq), solver = CMP.BackwardEulerSubstep())
+UT.@approx_ops @inline function _transfer_coefficients(
+    Δq,
+    pool,
+    q_min,
+    Δt,
+    f = one(Δq),
+    solver = CMP.BackwardEulerSubstep(),
+)
     D = ifelse(Δq < zero(Δq), _matched_decay(solver, Δq, pool, q_min, Δt), zero(Δq))
     return (max(zero(Δq), Δq) / Δt, f * D)
 end
 # decay that removes `-Δq ≥ 0` from a scalar pool `q_cond` over the substep: `q_left = q_cond / (1 + D Δt)`
 # for the backward Euler step and `q_left = q_cond exp(-D Δt)` for the exponential step
-@inline _matched_decay(::CMP.BackwardEulerSubstep, Δq, q_cond, q_min, Δt) = -Δq / (max(q_cond + Δq, q_min) * Δt)
-@inline _matched_decay(::CMP.ExponentialSubstep, Δq, q_cond, q_min, Δt) =
+UT.@approx_ops @inline _matched_decay(::CMP.BackwardEulerSubstep, Δq, q_cond, q_min, Δt) =
+    -Δq / (max(q_cond + Δq, q_min) * Δt)
+UT.@approx_ops @inline _matched_decay(::CMP.ExponentialSubstep, Δq, q_cond, q_min, Δt) =
     log1p(max(zero(Δq), -Δq) / max(q_cond + Δq, q_min)) / Δt
 
 """
@@ -251,7 +259,13 @@ removed is above 0.88 of the transfer for transfers up to 0.3 of the pool and ab
 it for all transfers (measured for sedimentation decays of up to 10⁶ per step and inflows of
 up to 40 times the start content); the difference falls with the transfer.
 """
-@inline function _matched_decay(::CMP.ExponentialSubstep, Δq, (; total, mean)::SedimentingPool, q_min, Δt)
+UT.@approx_ops @inline function _matched_decay(
+    ::CMP.ExponentialSubstep,
+    Δq,
+    (; total, mean)::SedimentingPool,
+    q_min,
+    Δt,
+)
     removed = max(zero(Δq), -Δq)
     # The product with `q_total` precedes the division by `q_mean`: at `q_total = q_mean = 0`, the box decay and
     # `q_total` both vanish, so their product has a zero derivative, whereas the derivative of
@@ -341,7 +355,7 @@ unscaled one (`f ∈ (0, 1]`); `f_k ≤ f`, with `f_k = 1` for `f = 1`. `Dpc` is
 the donor's terms that change phase and `Dcol` that of its other terms
 ([`limiter_decay_totals`](@ref)).
 """
-@inline function _donor_limiter_scale(f, Dpc, Dcol, Δt)
+UT.@approx_ops @inline function _donor_limiter_scale(f, Dpc, Dcol, Δt)
     FT = typeof(f)
     return f * (one(FT) + Dcol * Δt) / (one(FT) + Dcol * Δt + (one(FT) - f) * Dpc * Δt)
 end
@@ -406,7 +420,7 @@ Here `Dⱼ` is the total decay of species `j`, and `Dⱼᵢ ≤ Dⱼ` is the par
 species `i`. Then `det A = (1/Δt + D₁)(1/Δt + D₂) - D₁₂ D₂₁ > 0`, so the closed form needs
 no pivoting or check for a singular block.
 """
-@inline function _solve_2x2(A, b)
+UT.@approx_ops @inline function _solve_2x2(A, b)
     det = muladd(-A[1, 2], A[2, 1], A[1, 1] * A[2, 2])  # one rounding for the difference
     return SA.SVector(
         (b[1] * A[2, 2] - A[1, 2] * b[2]) / det,
@@ -436,7 +450,12 @@ precipitation species, such as autoconversion and accretion. The step is then so
 
 The solve assumes that the block `M_cp` from the precipitation to the cloud species is zero.
 """
-@inline function backward_euler_solve((; M, e)::LinearizedTendency{Q}, q::Q, α, Δt) where {Q <: Condensates1M}
+UT.@approx_ops @inline function backward_euler_solve(
+    (; M, e)::LinearizedTendency{Q},
+    q::Q,
+    α,
+    Δt,
+) where {Q <: Condensates1M}
     (c, p) = _cloud_and_precip_indices(Q)
     invΔt = one(eltype(q)) / Δt
     A = invΔt * SA.I - M

@@ -108,7 +108,7 @@ order of the terms of `_microphysics_source_terms`, so that a rate is consumed a
 is computed. `vapor` holds the terms of the four vapor-driven phase changes, from
 `_vapor_source_terms` or solved jointly by `_vapor_terms`.
 """
-@inline function _foldl_source_terms(
+UT.@approx_ops @inline function _foldl_source_terms(
     op::F, init, mp::CMP.Microphysics1MParams, tps, (; micro, thermo, sd), vapor,
 ) where {F}
     procs = mp.processes
@@ -361,7 +361,16 @@ step (`_exponential_cell_solve`).
 The [`ReferenceHeating`](@ref) of the substep of `linearized_step_1m` leaves the rates as they
 are: its temperature changes between the substeps.
 """
-@inline function _bound_melt(heating::PhaseChangeHeating, tps, terms, vapor_rates, T, q::Q, q_min, Δt) where {Q}
+UT.@approx_ops @inline function _bound_melt(
+    heating::PhaseChangeHeating,
+    tps,
+    terms,
+    vapor_rates,
+    T,
+    q::Q,
+    q_min,
+    Δt,
+) where {Q}
     FT = eltype(q)
     S_melt = UU.unrolled_reduce(_add_melt_rate, values(terms), zero(Q))  # melt rate of each ice species
     θ = max(T - TDI.T_freeze(tps), zero(FT))

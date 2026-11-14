@@ -59,7 +59,7 @@ end
 
 # Kernel shared by the prescribed and the temperature-dependent ice number:
 # relaxation timescale for a given ice number concentration `N` [1/m³]
-@inline function _τ_relax(ρᵢ, D_vapor, N, q_icl, ρ)
+UT.@approx_ops @inline function _τ_relax(ρᵢ, D_vapor, N, q_icl, ρ)
     FT = UT.promote_typeof(q_icl, N, ρᵢ)
 
     # Convert N from 1/m³ to 1/kg for the radius computation
@@ -92,7 +92,7 @@ i.e. the fit is held at its freezing-point value above `T_freeze` and capped at
     ΔT = max(T_freeze - T, zero(T))
     return min(N_ref * exp(a + b * ΔT), N_max)
 end
-@inline function τ_relax(
+UT.@approx_ops @inline function τ_relax(
     (; ρᵢ)::CMP.CloudIce, (; D_vapor)::CMP.AirProperties,
     ip::CMP.Frostenberg2023, q_icl, T, ρ,
 )
@@ -156,7 +156,7 @@ temperature for a given phase of water.
 - `Rᵥ` - gas constant for water vapor [J/kg/K]
 - `T` - temperature [K]
 """
-@inline function dqcld_dT(qᵥ_sat, L, Rᵥ, T)
+UT.@approx_ops @inline function dqcld_dT(qᵥ_sat, L, Rᵥ, T)
     return qᵥ_sat * (L / (Rᵥ * T^2) - 1 / T)
 end
 
@@ -170,7 +170,7 @@ Computes the thermodynamic adjustment factor Γ.
 - `cₚ_air` - specific heat capacity of air [J/kg/K]
 - `dqcld_dT` - derivative of saturation specific humidity with respect to temperature [kg/kg/K]
 """
-@inline function gamma_helper(L, cₚ_air, dqcld_dT)
+UT.@approx_ops @inline function gamma_helper(L, cₚ_air, dqcld_dT)
     return 1 + (L / cₚ_air) * dqcld_dT
 end
 
@@ -200,7 +200,7 @@ Morrison & Milbrandt (2015), https://doi.org/10.1175/JAS-D-14-0065.1.
 end
 
 # Kernel for `conv_q_vap_to_q_lcl` with a constant relaxation timescale `τ`.
-@inline function _conv_q_vap_to_q_lcl_const(τ, tps::TDI.PS, micro, thermo; T_hom = typeof(τ)(-Inf))
+UT.@approx_ops @inline function _conv_q_vap_to_q_lcl_const(τ, tps::TDI.PS, micro, thermo; T_hom = typeof(τ)(-Inf))
     (; q_tot, q_lcl, q_icl, q_rai, q_sno) = micro
     (; ρ, T) = thermo
 
@@ -286,7 +286,7 @@ once.
 end
 
 # Kernel for `conv_q_vap_to_q_icl` with a constant relaxation timescale `τ`
-@inline function _conv_q_vap_to_q_icl_const(τ, tps::TDI.PS, micro, thermo; limits...)
+UT.@approx_ops @inline function _conv_q_vap_to_q_icl_const(τ, tps::TDI.PS, micro, thermo; limits...)
     (; q_tot, q_lcl, q_icl, q_rai, q_sno) = micro
     (; ρ, T) = thermo
 
@@ -329,7 +329,13 @@ end
     S = _conv_q_vap_to_q_icl_const(τ, tps, micro, thermo)
     return (S, τ, τ)
 end
-@inline function _conv_τ_τ_reverse_vap_to_q_icl(opt::CMP.TemperatureDependent, mp, tps::TDI.PS, micro, thermo)
+UT.@approx_ops @inline function _conv_τ_τ_reverse_vap_to_q_icl(
+    opt::CMP.TemperatureDependent,
+    mp,
+    tps::TDI.PS,
+    micro,
+    thermo,
+)
     (; q_tot, q_lcl, q_icl, q_rai, q_sno) = micro
     (; ρ, T) = thermo
     pp = CMP.process_params(mp, opt)

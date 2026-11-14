@@ -114,7 +114,7 @@ and pressure with `FixedPressureEnthalpy`, for any `Δq_liq` and `Δq_ice`. Free
 from liquid to ice and enters with `L_vi - L_vl`, the latent heat of fusion; melting enters
 with the opposite sign.
 """
-@inline phase_change_ΔT((; L_vl, L_vi, c, Δc_l, Δc_i)::PhaseChangeHeating, Δq_liq, Δq_ice) =
+UT.@approx_ops @inline phase_change_ΔT((; L_vl, L_vi, c, Δc_l, Δc_i)::PhaseChangeHeating, Δq_liq, Δq_ice) =
     (L_vl * Δq_liq + L_vi * Δq_ice) / (c + Δc_l * Δq_liq + Δc_i * Δq_ice)
 @inline phase_change_ΔT(heating::PhaseChangeHeating, Δq::Condensates1M) =
     phase_change_ΔT(heating, Δq.q_lcl + Δq.q_rai, Δq.q_icl + Δq.q_sno)
@@ -137,7 +137,7 @@ end
     PhaseChangeHeating(constraint, tps, T, q_tot, q_liq, q_ice)
 
 # Fraction of `x` within the bound `x_max ≥ 0`; 1 if `x ≤ x_max`.
-@inline _bounded_fraction(x, x_max) = ifelse(x > x_max, x_max / max(x, floatmin(typeof(x))), one(x))
+UT.@approx_ops @inline _bounded_fraction(x, x_max) = ifelse(x > x_max, x_max / max(x, floatmin(typeof(x))), one(x))
 
 """
     _heating_factor(heating, Δq, ΔT_max)
@@ -151,7 +151,7 @@ the change of the heat capacity `B` of [`phase_change_ΔT`](@ref), and the facto
 the bound is `f = ΔT_max c / (|A| - ΔT_max B)`. For the [`ReferenceHeating`](@ref), the
 temperature change is linear in `f`.
 """
-@inline function _heating_factor(heating::PhaseChangeHeating, Δq::Condensates1M, ΔT_max)
+UT.@approx_ops @inline function _heating_factor(heating::PhaseChangeHeating, Δq::Condensates1M, ΔT_max)
     FT = eltype(Δq)
     (; L_vl, L_vi, c, Δc_l, Δc_i) = heating
     Δq_liq, Δq_ice = Δq.q_lcl + Δq.q_rai, Δq.q_icl + Δq.q_sno
@@ -167,15 +167,15 @@ end
 end
 
 # temperature change [K] by the species changes `Δq` to first order in `Δq`, with the heat capacity before the change
-@inline _initial_phase_change_ΔT((; L_vl, L_vi, c)::PhaseChangeHeating, Δq::Condensates1M) =
+UT.@approx_ops @inline _initial_phase_change_ΔT((; L_vl, L_vi, c)::PhaseChangeHeating, Δq::Condensates1M) =
     (L_vl * (Δq.q_lcl + Δq.q_rai) + L_vi * (Δq.q_icl + Δq.q_sno)) / c
 
 # cooling [K] by the melting of the mass `m` [kg/kg] of ice, to first order in `m`, and the mass of ice whose
 # melting cools by `ΔT` [K]
-@inline _fusion_cooling((; L_vl, L_vi, c)::PhaseChangeHeating, m) = (L_vi - L_vl) / c * m
-@inline _melt_mass((; L_vl, L_vi, c)::PhaseChangeHeating, ΔT) = c / (L_vi - L_vl) * ΔT
+UT.@approx_ops @inline _fusion_cooling((; L_vl, L_vi, c)::PhaseChangeHeating, m) = (L_vi - L_vl) / c * m
+UT.@approx_ops @inline _melt_mass((; L_vl, L_vi, c)::PhaseChangeHeating, ΔT) = c / (L_vi - L_vl) * ΔT
 
 # temperature derivative of the saturation specific content `q_sat` [kg/kg/K] under a constraint, with the
 # latent heat `L` of the Clausius-Clapeyron relation: at fixed density, and at fixed pressure
 @inline _dq_sat_dT(::ThermodynamicConstraint, q_sat, L, Rᵥ, T) = CMNonEq.dqcld_dT(q_sat, L, Rᵥ, T)
-@inline _dq_sat_dT(::FixedPressureEnthalpy, q_sat, L, Rᵥ, T) = q_sat * L / (Rᵥ * T * T)
+UT.@approx_ops @inline _dq_sat_dT(::FixedPressureEnthalpy, q_sat, L, Rᵥ, T) = q_sat * L / (Rᵥ * T * T)

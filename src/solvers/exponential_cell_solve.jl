@@ -128,7 +128,7 @@ and applies `_bounded_sinks` to both solves.
 end
 
 # fraction of the loss `realized` of each species within its bound, and the loss beyond the bound
-@inline function _bounded_sinks(realized, bound)
+UT.@approx_ops @inline function _bounded_sinks(realized, bound)
     FT = eltype(realized)
     is_within = realized .<= bound
     fraction = ifelse.(is_within, one(FT), bound ./ max.(realized, floatmin(FT)))
@@ -170,7 +170,7 @@ Factor `α_cap` of the vapor limiter from the temperature change `ΔT1` [K] and 
 (linearized in `ΔT1`). Scaling the sources by `α` raises the vapor by `(1 - α) Σe Δt` and lowers
 the saturation by `(Γ_min - 1) (1 - α) Σe Δt`, hence `Γ_min` in the factor.
 """
-@inline function _vapor_limiter_α(ΔT1, q_v1, e, sf, Δt)
+UT.@approx_ops @inline function _vapor_limiter_α(ΔT1, q_v1, e, sf, Δt)
     FT = typeof(q_v1)
     gap = max(zero(FT), sf.q_smin + sf.λ_min * ΔT1 - q_v1)
     Σe = sum(e) * Δt

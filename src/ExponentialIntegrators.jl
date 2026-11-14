@@ -89,7 +89,7 @@ The value is `-expm1(-x) / x`, with a relative error below 2 units in the last p
 derivative of a `ForwardDiff.Dual` argument is `-ψ₁(x)`
 ([`psi1_psi2_neg`](@ref)); the derivative of the quotient cancels for small `x`.
 """
-@inline function phi1_neg(x::Real)
+UT.@approx_ops @inline function phi1_neg(x::Real)
     x = _nonneg(x)
     is_small = x <= eps(one(x))  # φ₁ rounds to 1 here
     x_safe = ifelse(is_small, one(x), x)
@@ -125,7 +125,7 @@ the cutoff).
 end
 
 # `(φ₁(-x), φ₂(-x))` for `x ≥ 0`, given `e = exp(-x)`
-@inline function _phi1_phi2_neg(x, e)
+UT.@approx_ops @inline function _phi1_phi2_neg(x, e)
     FT = UT.real_float_type(typeof(x))
     cutoff = _series_cutoff(FT)
     is_near = _value(x) <= cutoff
@@ -162,7 +162,7 @@ The closed forms cancel at the series cutoff of
 are below 5 units in the last place for `ψ₁` and 22 for `ψ₂` in `Float32`, and
 below 10 and 200 in `Float64`.
 """
-@inline function psi1_psi2_neg(x)
+UT.@approx_ops @inline function psi1_psi2_neg(x)
     FT = UT.real_float_type(typeof(x))
     x = _nonneg(x)
     cutoff = _series_cutoff(FT)
@@ -192,7 +192,7 @@ end
 # Divided difference of φ₂ from its power series,
 # `Σₖ (-1)ᵏ⁺¹ hₖ₋₁(u, v) / (k + 2)!` for `k ≥ 1`, with the complete homogeneous symmetric
 # polynomials `hₖ(u, v) = Σⱼ uʲ vᵏ⁻ʲ = v hₖ₋₁ + uᵏ`
-@inline function _dd_phi2_series(u, v)
+UT.@approx_ops @inline function _dd_phi2_series(u, v)
     FT = UT.real_float_type(UT.promote_typeof(u, v))
     h = one(u)        # h₀
     u_pow = u         # u¹
@@ -231,7 +231,7 @@ The three sets of values share the two exponentials `exp(-u)` and `exp(-v)` in `
 The relative errors against `BigFloat` references are below 3, 6 and 28 units
 in the last place in `Float32`, and below 3, 12 and 76 in `Float64`.
 """
-@inline function dd_exp_phi1_phi2_neg(u, v)
+UT.@approx_ops @inline function dd_exp_phi1_phi2_neg(u, v)
     u, v = promote(_nonneg(u), _nonneg(v))
     FT = UT.real_float_type(typeof(u))
     f_u = exp_phi1_phi2_neg(u)
@@ -328,7 +328,7 @@ small relative error when each transfer is part of the decay of its donor. For
 other matrices, a `det` from an expression without cancellation keeps the
 slow eigenvalue accurate.
 """
-@inline function metzler_2x2_exp_phi1_phi2(D1, D2, D12, D21, Δt, det = metzler_det(D1, D2, D12, D21))
+UT.@approx_ops @inline function metzler_2x2_exp_phi1_phi2(D1, D2, D12, D21, Δt, det = metzler_det(D1, D2, D12, D21))
     (D1, D2, D12, D21, Δt, det) = promote(D1, D2, D12, D21, Δt, det)
     a1 = _nonneg(D1 * Δt)
     a2 = _nonneg(D2 * Δt)

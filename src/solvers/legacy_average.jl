@@ -5,7 +5,7 @@ Temperature change [K] from the latent heat of the species change `Δq`, a
 [`Condensates1M`](@ref) [kg/kg], with the reference latent heats and the dry-air specific
 heat of the substep temperature update: `(L_v (Δq_lcl + Δq_rai) + L_s (Δq_icl + Δq_sno)) / c_p`.
 """
-@inline function _latent_heating(Δq::Condensates1M, tps)
+UT.@approx_ops @inline function _latent_heating(Δq::Condensates1M, tps)
     cp_d = TDI.TD.Parameters.cp_d(tps)
     Lv = TDI.TD.Parameters.LH_v0(tps)
     Ls = TDI.TD.Parameters.LH_s0(tps)
@@ -57,7 +57,16 @@ to zero on input.
   [kg/kg/s], the rate of each process from [`donor_rates`](@ref) [kg/kg/s], and the factors of
   the vapor limiter, the heating limiter and the uniform scaling [-].
 """
-@inline function linearized_step_1m(mp::CMP.Microphysics1MParams, tps, ρ, T, w, q_tot, q::Q, Δt) where {Q}
+UT.@approx_ops @inline function linearized_step_1m(
+    mp::CMP.Microphysics1MParams,
+    tps,
+    ρ,
+    T,
+    w,
+    q_tot,
+    q::Q,
+    Δt,
+) where {Q}
     FT = eltype(q)
     q = max.(q, zero(FT))   # non-negative pools (hosts may pass slightly negative reconstructed values)
     q_min = TDI.TD.Parameters.q_min(tps)
@@ -295,7 +304,7 @@ end
 
 # Unguarded 1M linearized substep loop (also called directly by the bit-identity tests;
 # see `_instantaneous_1m` for the CPU caller-size inlining note).
-@inline function _linearized_average_1m(
+UT.@approx_ops @inline function _linearized_average_1m(
     mode::Union{LinearizedAverage, LinearizedAverageVerbose},
     mp::CMP.Microphysics1MParams, tps, ρ, T, w,
     q_tot, q_lcl, q_icl, q_rai, q_sno,
@@ -394,7 +403,19 @@ relaxation toward saturation (`_saturation_state`), the temperature change of th
 changes (`_warm_rain_ΔT`), and the density at the end: that of the pressure at the start with
 [`FixedPressureEnthalpy`](@ref), and `ρ` otherwise.
 """
-@inline function _substep_2m_warm(constraint, warm_rain, tps, ρ, T, q_tot, q_lcl, n_lcl, q_rai, n_rai, Δt)
+UT.@approx_ops @inline function _substep_2m_warm(
+    constraint,
+    warm_rain,
+    tps,
+    ρ,
+    T,
+    q_tot,
+    q_lcl,
+    n_lcl,
+    q_rai,
+    n_rai,
+    Δt,
+)
     FT = typeof(ρ)
     sb = warm_rain.seifert_beheng
     r = _warm_rain_rates_2m(warm_rain, tps, T, q_tot, q_lcl, q_rai, zero(FT), ρ, n_lcl, n_rai)
@@ -432,7 +453,7 @@ end
 # Temperature change [K] of air with the liquid content `q_liq` by the condensation of `Δq_liq` [kg/kg]. With
 # `SubstepThermodynamics`, it has the latent heat `L_v(T)` and the moist isobaric heat capacity of the factor Γ
 # of the rates; with a constraint of a host, it is that of the constraint (`phase_change_ΔT`).
-@inline _warm_rain_ΔT(::SubstepThermodynamics, tps, T, q_tot, q_liq, Δq_liq) =
+UT.@approx_ops @inline _warm_rain_ΔT(::SubstepThermodynamics, tps, T, q_tot, q_liq, Δq_liq) =
     TDI.Lᵥ(tps, T) / TDI.cpₘ(tps, q_tot, q_liq, zero(q_liq)) * Δq_liq
 @inline _warm_rain_ΔT(constraint::ThermodynamicConstraint, tps, T, q_tot, q_liq, Δq_liq) =
     phase_change_ΔT(PhaseChangeHeating(constraint, tps, T, q_tot, q_liq, zero(q_liq)), Δq_liq, zero(Δq_liq))
@@ -441,7 +462,7 @@ end
 # and `q_liq_new`: the density `ρ` before the change, or that of the pressure before it with
 # `FixedPressureEnthalpy` (ideal gas law with the gas constant of the moist air).
 @inline _warm_rain_ρ(::ThermodynamicConstraint, tps, ρ, T, T_new, q_tot, q_liq, q_liq_new) = ρ
-@inline function _warm_rain_ρ(::FixedPressureEnthalpy, tps, ρ, T, T_new, q_tot, q_liq, q_liq_new)
+UT.@approx_ops @inline function _warm_rain_ρ(::FixedPressureEnthalpy, tps, ρ, T, T_new, q_tot, q_liq, q_liq_new)
     R_m = TDI.TD.gas_constant_air(tps, q_tot, q_liq, zero(q_liq))
     R_m_new = TDI.TD.gas_constant_air(tps, q_tot, q_liq_new, zero(q_liq))
     return ρ * (R_m * T) / (R_m_new * T_new)
@@ -501,7 +522,7 @@ heat capacity, and `dq_sat/dT` at fixed density; the temperature changes by
 the method without `LinearizedAverage`: `dq_lcl_dt`, `dn_lcl_dt`, `dq_rai_dt`, `dn_rai_dt`, and
 the zero fields `dq_ice_dt`, `dq_rim_dt`, `db_rim_dt` and `dn_lcl_activation_dt`.
 """
-@inline function bulk_microphysics_tendencies(
+UT.@approx_ops @inline function bulk_microphysics_tendencies(
     ::LinearizedAverage, ::Microphysics2Moment, mp::CMP.Microphysics2MParams{WR, Nothing}, tps,
     ρ, T, q_tot, q_lcl, n_lcl, q_rai, n_rai, Δt::AbstractFloat, nsub::Integer = 1,
     constraint::ThermodynamicConstraint = SubstepThermodynamics(),
