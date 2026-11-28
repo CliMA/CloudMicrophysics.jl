@@ -417,6 +417,9 @@ end
 ### 1-moment terminal velocity ###
 ### -------------------------- ###
 
+@inline chen2022_small_ice_table(vel, (; ρᵢ)::CMP.CloudIce) =
+    CO.Chen2022_small_ice_table(vel, ρᵢ)
+
 """
     terminal_velocity(sediment::CloudLiquid, vel::StokesRegimeVelType, ρₐ, q)
     terminal_velocity(sediment::CloudIce, vel::Chen2022VelTypeSmallIce, ρₐ, q)
@@ -457,12 +460,14 @@ function terminal_velocity(
 end
 
 function terminal_velocity(
-    (; ρᵢ, N_0)::CMP.CloudIce{FT},
+    ice::CMP.CloudIce{FT},
     vel::CMP.Chen2022VelTypeSmallIce{FT},
     ρₐ::FT,
     q::FT,
 ) where {FT}
-    v_term = CO.particle_terminal_velocity(vel, ρₐ, ρᵢ)
+    (; ρᵢ, N_0) = ice
+    table = UT.precomputed(chen2022_small_ice_table, vel, ice)
+    v_term = CO.Chen2022VelocityCurve(CO.Chen2022_vel_coeffs(vel, ρₐ, ρᵢ, table)...)
     # `clamp_to_nonneg` is domain sanitization for the cbrt below (keeps the discarded
     # ifelse branch finite); the physical threshold is the `q > ϵ_numerics` gate.
     safe_ρ = UT.clamp_to_nonneg(ρₐ)

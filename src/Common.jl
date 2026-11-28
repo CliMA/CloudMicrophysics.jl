@@ -291,6 +291,7 @@ end
 """
     Chen2022_vel_coeffs(coeffs, ρₐ)
     Chen2022_vel_coeffs(coeffs, ρₐ, ρᵢ)
+    Chen2022_vel_coeffs(coeffs::CMP.Chen2022VelTypeSmallIce, ρₐ, ρᵢ, table)
     Chen2022_vel_coeffs(coeffs::CMP.Chen2022VelTypeLargeIce, ρₐ, ρᵢ, table)
 
 Compute the coefficients for the Chen 2022 terminal velocity parametrization.
@@ -303,8 +304,10 @@ Compute the coefficients for the Chen 2022 terminal velocity parametrization.
  - `ρₐ`: air density [kg/m³]
  - `ρᵢ`: apparent density of ice particles [kg/m³],
     only used for [`CMP.Chen2022VelTypeSmallIce`](@ref) and [`CMP.Chen2022VelTypeLargeIce`](@ref)
- - `table`: the coefficients of [`CMP.Chen2022VelTypeLargeIce`](@ref) that depend only on `ρᵢ`
-   ([`Chen2022_large_ice_table`](@ref)), for a caller that precomputes them
+ - `table`: the coefficients of [`CMP.Chen2022VelTypeSmallIce`](@ref) or
+   [`CMP.Chen2022VelTypeLargeIce`](@ref) that depend only on `ρᵢ`
+   ([`Chen2022_small_ice_table`](@ref), [`Chen2022_large_ice_table`](@ref)), for a
+   caller that precomputes them
 
 # Returns
  - A tuple `(aiu, bi, ciu)` of coefficient tuples, with `aiu` and `ciu`
@@ -313,20 +316,45 @@ Compute the coefficients for the Chen 2022 terminal velocity parametrization.
 See [Chen2022](@cite) for more details.
 """
 @inline function Chen2022_vel_coeffs(coeffs::CMP.Chen2022VelTypeRain, ρₐ)
-    (; ρ0, a, a3_pow, b, b_ρ, c) = coeffs
+    (; a3_pow, b, b_ρ, c) = coeffs
     ρₐ = max(ρₐ, UT.ϵ_numerics(ρₐ))
-    # Table B1
-    q = exp(ρ0 * ρₐ)
-    ai = (a[1] * q, a[2] * q, a[3] * q * ρₐ^a3_pow)
+    # Table B1, in SI units: the factor 1000^bᵢ of each prefactor is
+    # 1000^b[i] exp(-b_ρ ρₐ log(1000)), which joins the density correction exp(ρ0 ρₐ)
+    (a_si, ρ_rate) = UT.precomputed(chen2022_rain_constants, coeffs)
+    q = exp(ρ_rate * ρₐ)
+    aiu = (a_si[1] * q, a_si[2] * q, a_si[3] * q * ρₐ^a3_pow)
     bi = (b[1] - b_ρ * ρₐ, b[2] - b_ρ * ρₐ, b[3] - b_ρ * ρₐ)
-    ci = (c[1], c[2], c[3])
+    ciu = map(c -> c * 1000, c)
+    return (aiu, bi, ciu)
+end
+
+# The prefactors of Table B1 in SI units at zero air density, and the rate of their
+# exponential density dependence [m³/kg]
+@inline chen2022_rain_constants((; ρ0, a, b, b_ρ)::CMP.Chen2022VelTypeRain) =
+    (map((a, b) -> a * 1000^b, a, b), ρ0 - b_ρ * log(oftype(ρ0, 1000)))
+
+@inline function Chen2022_vel_coeffs(
+    coeffs::CMP.Chen2022VelTypeSmallIce, ρₐ, ρᵢ, table = Chen2022_small_ice_table(coeffs, ρᵢ),
+)
+    FT = eltype(coeffs)
+    (; As, Bs, Cs, Es, Fs, Gs) = table
+    ρₐ = max(ρₐ, UT.ϵ_numerics(ρₐ))
+    # Table B3
+    ai = (Es * ρₐ^As, Fs * ρₐ^As)
+    bi = (Bs + ρₐ * Cs, Bs + ρₐ * Cs)
+    ci = (FT(0), Gs)
     return chen2022_coeffs_si(ai, bi, ci)
 end
 
-@inline function Chen2022_vel_coeffs(coeffs::CMP.Chen2022VelTypeSmallIce, ρₐ, ρᵢ)
-    FT = eltype(coeffs)
+"""
+    Chen2022_small_ice_table(coeffs, ρᵢ)
+
+The coefficients of Table B3 of Chen et al. (2022) for
+[`CMP.Chen2022VelTypeSmallIce`](@ref) that depend only on the apparent density
+of the ice particles `ρᵢ` [kg/m³]: `(; As, Bs, Cs, Es, Fs, Gs)`.
+"""
+@inline function Chen2022_small_ice_table(coeffs::CMP.Chen2022VelTypeSmallIce, ρᵢ)
     (; A, B, C, E, F, G) = coeffs
-    ρₐ = max(ρₐ, UT.ϵ_numerics(ρₐ))
     # Table B3 - cache sqrt for reuse
     log_ρᵢ = log(ρᵢ)
     sqrt_ρᵢ = sqrt(ρᵢ)
@@ -336,11 +364,7 @@ end
     Es = E[1] - E[2] * log_ρᵢ^2 + E[3] * sqrt_ρᵢ
     Fs = -exp(F[1] - F[2] * log_ρᵢ^2 + F[3] * log_ρᵢ)
     Gs = 1 / (G[1] + G[2] / log_ρᵢ - G[3] * log_ρᵢ / ρᵢ)
-    # Table B3
-    ai = (Es * ρₐ^As, Fs * ρₐ^As)
-    bi = (Bs + ρₐ * Cs, Bs + ρₐ * Cs)
-    ci = (FT(0), Gs)
-    return chen2022_coeffs_si(ai, bi, ci)
+    return (; As, Bs, Cs, Es, Fs, Gs)
 end
 
 @inline function Chen2022_vel_coeffs(
