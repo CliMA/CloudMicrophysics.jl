@@ -410,6 +410,17 @@ end
     )
 end
 
+@kernel inbounds = true function test_average_bulk_tendencies_1m_precipitation_state_kernel!(
+    mp, tps, output, ρ, T, w, q_tot, q_lcl, q_icl, q_rai, q_sno, Δt, ps,
+)
+    i = @index(Global, Linear)
+    CM1M = BMT.Microphysics1Moment()
+    output[i] = BMT.bulk_microphysics_tendencies(BMT.LinearizedAverage(),
+        CM1M, mp, tps, ρ[i], T[i], w[i], q_tot[i], q_lcl[i], q_icl[i], q_rai[i], q_sno[i],
+        Δt[i], 2, ps,
+    )
+end
+
 @kernel inbounds = true function test_average_bulk_tendencies_1m_verbose_kernel!(
     mp, tps, output, ρ, T, w, q_tot, q_lcl, q_icl, q_rai, q_sno, Δt,
 )
@@ -1275,6 +1286,20 @@ function test_gpu(FT)
             TT.@test allequal(Array(output))
             tendencies = Array(output)[1]
             TT.@test all(isfinite, tendencies)
+        end
+
+        # 1M linearized-averaged tests with a precipitation state computed on the host
+        (; output) = setup_output(ndrange, DT)
+        ps = BMT.precipitation_state(mp_1m, FT(1.0), FT(0.2e-3), FT(0.1e-3))
+        kernel! = test_average_bulk_tendencies_1m_precipitation_state_kernel!(backend, work_groups)
+        TT.@testset "1M average with precipitation state" begin
+            kernel!(mp_1m, tps, output, ρ, T, w, q_tot, q_lcl, q_icl, q_rai, q_sno, Δt, ps; ndrange)
+            TT.@test allequal(Array(output))
+            inputs = map(x -> Array(x)[1], (ρ, T, w, q_tot, q_lcl, q_icl, q_rai, q_sno, Δt))
+            cpu = BMT.bulk_microphysics_tendencies(
+                BMT.LinearizedAverage(), BMT.Microphysics1Moment(), mp_1m, tps, inputs..., 2,
+            )
+            TT.@test all(map(≈, values(Array(output)[1]), values(cpu)))
         end
 
         # 1M LinearizedAverageVerbose: rate of one process

@@ -48,6 +48,7 @@ export MicrophysicsScheme,
     LinearizedAverage,
     LinearizedAverageVerbose,
     bulk_microphysics_tendencies,
+    precipitation_state,
     no_rates
 
 #####
@@ -191,22 +192,23 @@ into the rain, and snow melts by the heat of the collected rain.
     ::Microphysics1Moment, mp::CMP.Microphysics1MParams, tps,
     ρ, T, w, q_tot, q_lcl, q_icl, q_rai, q_sno,
 )
-    state = _source_state(mp, tps, ρ, T, w, q_tot, q_lcl, q_icl, q_rai, q_sno)
+    state = _source_state(mp, tps, ρ, T, w, q_tot, q_lcl, q_icl, q_rai, q_sno, precipitation_state(mp, ρ, q_rai, q_sno))
     return _foldl_source_terms(merge, (;), mp, tps, state, _vapor_source_terms(mp, tps, state))
 end
 
 """
-    _source_state(mp, tps, ρ, T, w, q_tot, q_lcl, q_icl, q_rai, q_sno)
+    _source_state(mp, tps, ρ, T, w, q_tot, q_lcl, q_icl, q_rai, q_sno, ps)
 
 Inputs of the 1-moment process rates, with negative values clamped to zero (robustness
 against numerical errors): the state tuples `micro = (; q_tot, q_lcl, q_icl, q_rai, q_sno)`
 and `thermo = (; ρ, T, w)`, and the size-distribution and fall-speed quantities `sd` (λ⁻¹,
 n₀, v₀ of rain, snow and cloud ice), which are pow/exp-heavy and shared by several processes
-of a species. If a vapor-driven phase change is enabled (`_vapor_coupling`), `thermo` also
+of a species; those of rain and snow are the [`precipitation_state`](@ref) `ps` of `ρ`, `q_rai`
+and `q_sno`. If a vapor-driven phase change is enabled (`_vapor_coupling`), `thermo` also
 holds the saturation vapor pressures over liquid and ice (`p_sat_liq` and `p_sat_ice`),
 which those processes share.
 """
-@inline function _source_state(mp::CMP.Microphysics1MParams, tps, ρ, T, w, q_tot, q_lcl, q_icl, q_rai, q_sno)
+@inline function _source_state(mp::CMP.Microphysics1MParams, tps, ρ, T, w, q_tot, q_lcl, q_icl, q_rai, q_sno, ps)
     micro = (;
         q_tot = UT.clamp_to_nonneg(q_tot),
         q_lcl = UT.clamp_to_nonneg(q_lcl), q_icl = UT.clamp_to_nonneg(q_icl),
@@ -217,7 +219,7 @@ which those processes share.
         isnothing(_vapor_coupling(mp.processes)) ? thermo :
         (; thermo..., p_sat_liq = TDI.saturation_vapor_pressure_over_liquid(tps, T),
             p_sat_ice = TDI.saturation_vapor_pressure_over_ice(tps, T))
-    return (; micro, thermo, sd = CM1.size_distr_parameters(mp, micro, thermo))
+    return (; micro, thermo, sd = CM1.size_distr_parameters(mp, micro, thermo, ps))
 end
 
 """
@@ -359,7 +361,7 @@ heat of the substep temperature update: `(L_v (Δq_lcl + Δq_rai) + L_s (Δq_icl
 end
 
 """
-    linearized_step_1m(mp, tps, ρ, T, w, q_tot, q, Δt)
+    linearized_step_1m(mp, tps, ρ, T, w, q_tot, q, Δt, ps)
 
 Compute one linearized substep of width `Δt` for the 1-moment species `q`.
 
@@ -395,6 +397,7 @@ construction of the implicit decays). Negative species are clamped to zero on in
 # Arguments
 - `q`: species, as a [`Condensates1M`](@ref) [kg/kg].
 - `Δt`: width of the substep [s].
+- `ps`: the [`precipitation_state`](@ref) of `ρ` and the rain and snow of `q`.
 - The other arguments are those of `_microphysics_source_terms`.
 
 # Returns
@@ -402,11 +405,11 @@ construction of the implicit decays). Negative species are clamped to zero on in
   [kg/kg/s], the rate of each process from [`donor_rates`](@ref) [kg/kg/s], and the factors of
   the vapor limiter, the heating limiter and the uniform scaling [-].
 """
-@inline function linearized_step_1m(mp::CMP.Microphysics1MParams, tps, ρ, T, w, q_tot, q::Q, Δt) where {Q}
+@inline function linearized_step_1m(mp::CMP.Microphysics1MParams, tps, ρ, T, w, q_tot, q::Q, Δt, ps) where {Q}
     FT = eltype(q)
     q = max.(q, zero(FT))   # non-negative pools (hosts may pass slightly negative reconstructed values)
     q_min = TDI.TD.Parameters.q_min(tps)
-    state = _source_state(mp, tps, ρ, T, w, q_tot, q...)
+    state = _source_state(mp, tps, ρ, T, w, q_tot, q..., ps)
     vapor = _vapor_source_terms(mp, tps, state)
     (vapor, sf) = _vapor_terms(_vapor_coupling(mp.processes), vapor, tps, ρ, T, q_tot, q, Δt, state.thermo)
     init = (LinearizedTendency(Q), zero(q), (;))
@@ -562,7 +565,8 @@ The tendencies of `linearized_step_1m` as `rates = (; dq_lcl_dt, dq_icl_dt, dq_r
     ρ, T, w, q_tot, q_lcl, q_icl, q_rai, q_sno, Δt::AbstractFloat,
 )
     q = Condensates1M(q_lcl, q_icl, q_rai, q_sno)
-    (; dq_dt, rates, α_cap, f_lim, g_uniform) = linearized_step_1m(mp, tps, ρ, T, w, q_tot, q, Δt)
+    (; dq_dt, rates, α_cap, f_lim, g_uniform) =
+        linearized_step_1m(mp, tps, ρ, T, w, q_tot, q, Δt, precipitation_state(mp, ρ, q_rai, q_sno))
     return (; rates = _output_1m(LinearizedAverage(), dq_dt, rates), α_cap, f_lim, g_uniform)
 end
 
@@ -579,22 +583,23 @@ Compute the tendencies of `linearized_step_1m` as the `NamedTuple`
     ρ, T, w, q_tot, q_lcl, q_icl, q_rai, q_sno, Δt::AbstractFloat,
 )
     q = Condensates1M(q_lcl, q_icl, q_rai, q_sno)
-    (; dq_dt, rates) = linearized_step_1m(mp, tps, ρ, T, w, q_tot, q, Δt)
+    (; dq_dt, rates) = linearized_step_1m(mp, tps, ρ, T, w, q_tot, q, Δt, precipitation_state(mp, ρ, q_rai, q_sno))
     return _output_1m(LinearizedAverage(), dq_dt, rates)
 end
 
 """
-    _substep_1m(mp, tps, ρ, T, w, q_tot, q, Δt_sub)
+    _substep_1m(mp, tps, ρ, T, w, q_tot, q, Δt_sub, ps)
 
 Advance the species `q`, from their non-negative part, and the temperature `T`
 over one substep of width `Δt_sub`, and return them as `(; q, T, increments)`
-with the increment of each process [kg/kg].
+with the increment of each process [kg/kg]. `ps` is the [`precipitation_state`](@ref)
+of `ρ` and the rain and snow of `q`.
 
 The temperature changes by the latent heat of the species increments.
 """
-@inline function _substep_1m(mp, tps, ρ, T, w, q_tot, q, Δt_sub)
+@inline function _substep_1m(mp, tps, ρ, T, w, q_tot, q, Δt_sub, ps)
     q = max.(q, zero(eltype(q)))  # non-negative pools
-    (; dq_dt, rates) = linearized_step_1m(mp, tps, ρ, T, w, q_tot, q, Δt_sub)
+    (; dq_dt, rates) = linearized_step_1m(mp, tps, ρ, T, w, q_tot, q, Δt_sub, ps)
     q += dq_dt * Δt_sub
     T += _latent_heating(dq_dt, tps) * Δt_sub
     return (; q, T, increments = UU.unrolled_map(r -> r * Δt_sub, rates))
@@ -603,10 +608,12 @@ end
 """
     _zero_increments_1m(mp, tps, ρ, T, w, q_tot, q, Δt_sub)
 
-Return zero increments of the processes, of the type that `_substep_1m` returns for the same arguments.
+Return zero increments of the processes, of the type that `_substep_1m` returns for the same arguments
+and the [`precipitation_state`](@ref) of `ρ` and the rain and snow of `q`.
 """
-@inline function _zero_increments_1m(args...)
-    Substep = Core.Compiler.return_type(_substep_1m, typeof(args))
+@inline function _zero_increments_1m(mp, tps, ρ, T, w, q_tot, q, Δt_sub)
+    PS = Core.Compiler.return_type(precipitation_state, Tuple{typeof(mp), typeof(ρ), eltype(q), eltype(q)})
+    Substep = Core.Compiler.return_type(_substep_1m, Tuple{map(typeof, (mp, tps, ρ, T, w, q_tot, q, Δt_sub))..., PS})
     Increments = fieldtype(Substep, :increments)
     return Increments(ntuple(_ -> zero(eltype(Increments)), Val(fieldcount(Increments))))
 end
@@ -750,16 +757,59 @@ end
     return _output_1m(mode, z, rates)
 end
 
+"""
+    precipitation_state(mp, ρ, q_rai, q_sno)
+
+Return the quantities of the rain and snow size distributions that the 1-moment process
+rates of `mp` share, which depend only on the air density `ρ` [kg/m³] and the rain and snow
+specific contents `q_rai` and `q_sno` [kg/kg] (negative values are clamped to zero).
+
+`bulk_microphysics_tendencies` evaluates them unless they are passed to it as its last
+argument `ps`. A host model that evaluates the tendencies at several states with the same
+`ρ`, `q_rai` and `q_sno`, such as the nodes of a subgrid-scale quadrature, can compute them
+once for all of these states, which gives the same tendencies. Their evaluation has most of
+the `pow` calls of the processes (inverse slopes, snow intercept, powers of the accretion
+rates, terminal velocities and ventilation factors: 9 of the 10 of a substep with the
+default processes).
+
+# Returns
+`NamedTuple` with the inverse slopes `λ_inv_rai`, `λ_inv_sno` [m], intercepts `n0_rai`,
+`n0_sno` [1/m⁴], fall-speed scales `v0_rai`, `v0_sno` [m/s], the powers of the size
+distributions in the accretion rates `accr_pow_rai`, `accr_pow_sno` [-], the terminal
+velocities `v_t_rai`, `v_t_sno` [m/s] of the 1-moment velocity parameters, and the
+ventilation factors `vent_rai`, `vent_sno` [-].
+
+# Examples
+```julia
+import CloudMicrophysics.Parameters as CMP
+import CloudMicrophysics.BulkMicrophysicsTendencies as BMT
+import CloudMicrophysics.ThermodynamicsInterface as TDI
+
+FT = Float64
+tps = TDI.TD.Parameters.ThermodynamicsParameters(FT)
+mp = CMP.Microphysics1MParams(FT)
+ρ, w, q_rai, q_sno = 1.1, 0.5, 2e-4, 1e-4
+ps = BMT.precipitation_state(mp, ρ, q_rai, q_sno)
+for (T, q_tot, q_lcl, q_icl) in ((272.0, 0.0035, 1e-4, 1e-5), (270.0, 0.003, 0.0, 2e-5))
+    args = (BMT.Microphysics1Moment(), mp, tps, ρ, T, w, q_tot, q_lcl, q_icl, q_rai, q_sno)
+    @assert BMT.bulk_microphysics_tendencies(BMT.LinearizedAverage(), args..., 60.0, 2, ps) ==
+            BMT.bulk_microphysics_tendencies(BMT.LinearizedAverage(), args..., 60.0, 2)
+end
+```
+"""
+@inline precipitation_state(mp::CMP.Microphysics1MParams, ρ, q_rai, q_sno) =
+    CM1.precip_size_distr_parameters(mp, UT.clamp_to_nonneg(ρ), UT.clamp_to_nonneg(q_rai), UT.clamp_to_nonneg(q_sno))
+
 # Unguarded 1M instantaneous kernel (also called directly by the bit-identity tests).
 # On CPU, keeping the entry guard in the outer method avoids hitting Julia's caller-size
 # inlining threshold on unannotated `ThermodynamicsInterface` callees (~8% faster on CPU;
 # `GPUCompiler` inlines everything either way).
 @inline function _instantaneous_1m(
     mode::Union{Instantaneous, InstantaneousVerbose}, s::Microphysics1Moment,
-    mp::CMP.Microphysics1MParams, tps, ρ, T, w, q_tot, q_lcl, q_icl, q_rai, q_sno,
+    mp::CMP.Microphysics1MParams, tps, ρ, T, w, q_tot, q_lcl, q_icl, q_rai, q_sno, ps,
 )
     FT = UT.promote_typeof(ρ, T, w, q_tot, q_lcl, q_icl, q_rai, q_sno)
-    state = _source_state(mp, tps, ρ, T, w, q_tot, q_lcl, q_icl, q_rai, q_sno)
+    state = _source_state(mp, tps, ρ, T, w, q_tot, q_lcl, q_icl, q_rai, q_sno, ps)
     init = (zero(Condensates1M{FT}), (;))
     (dq_dt, rates) =
         _foldl_source_terms(init, mp, tps, state, _vapor_source_terms(mp, tps, state)) do (dq_dt, rates), terms
@@ -770,20 +820,30 @@ end
 end
 
 # Unguarded 1M linearized substep loop (also called directly by the bit-identity tests;
-# see `_instantaneous_1m` for the CPU caller-size inlining note).
+# see `_instantaneous_1m` for the CPU caller-size inlining note). `ps` is the
+# `precipitation_state` of the first substep, or `nothing`; each other substep evaluates the
+# state of its own rain and snow, with the fall-speed scale of rain of the first, which
+# depends only on `ρ`.
 @inline function _linearized_average_1m(
     mode::Union{LinearizedAverage, LinearizedAverageVerbose},
     mp::CMP.Microphysics1MParams, tps, ρ, T, w,
     q_tot, q_lcl, q_icl, q_rai, q_sno,
-    Δt::AbstractFloat, nsub::Integer,
+    Δt::AbstractFloat, nsub::Integer, ps,
 )
     q₀ = max.(Condensates1M(q_lcl, q_icl, q_rai, q_sno), zero(q_tot))  # non-negative pools
     Δt_sub = Δt / typeof(Δt)(nsub)
+    ρ₊ = UT.clamp_to_nonneg(ρ)
+    v0_rai = isnothing(ps) ? CM1.get_v0(mp.terminal_velocity.rain, ρ₊) : ps.v0_rai
 
     q = q₀
     increments = _zero_increments_1m(mp, tps, ρ, T, w, q_tot, q₀, Δt_sub)
-    for _ in 1:nsub
-        substep = _substep_1m(mp, tps, ρ, T, w, q_tot, q, Δt_sub)
+    for i in 1:nsub
+        ps_sub =
+            !isnothing(ps) && i == 1 ? ps :
+            CM1.precip_size_distr_parameters(
+                mp, ρ₊, UT.clamp_to_nonneg(q.q_rai), UT.clamp_to_nonneg(q.q_sno), v0_rai,
+            )
+        substep = _substep_1m(mp, tps, ρ, T, w, q_tot, q, Δt_sub, ps_sub)
         (; q, T) = substep
         increments = UU.unrolled_map(+, increments, substep.increments)
     end
@@ -796,7 +856,7 @@ end
 """
     bulk_microphysics_tendencies(
         ::Union{Instantaneous, InstantaneousVerbose}, ::Microphysics1Moment, mp, tps,
-        ρ, T, w, q_tot, q_lcl, q_icl, q_rai, q_sno,
+        ρ, T, w, q_tot, q_lcl, q_icl, q_rai, q_sno[, ps],
     )
 
 Compute all 1-moment microphysics tendencies in one fused call.
@@ -817,6 +877,8 @@ This is a pure function of local thermodynamic state, suitable for:
 - `q_icl`: Cloud ice specific content [kg/kg]
 - `q_rai`: Rain specific content [kg/kg]
 - `q_sno`: Snow specific content [kg/kg]
+- `ps`: [`precipitation_state`](@ref) of `mp`, `ρ`, `q_rai` and `q_sno`, evaluated by the
+  method without it
 
 # Returns
 `NamedTuple` with fields:
@@ -833,10 +895,18 @@ This is a pure function of local thermodynamic state, suitable for:
 - Returns zeros immediately when [`no_rates`](@ref) holds or when no hydrometeor is present and
   vapor cannot nucleate cloud condensate.
 """
-@inline function bulk_microphysics_tendencies(
+@inline bulk_microphysics_tendencies(
     mode::Union{Instantaneous, InstantaneousVerbose}, s::Microphysics1Moment,
     mp::CMP.Microphysics1MParams, tps, ρ, T, w, q_tot, q_lcl, q_icl, q_rai, q_sno,
-)
+) = _instantaneous_tendencies_1m(mode, s, mp, tps, ρ, T, w, q_tot, q_lcl, q_icl, q_rai, q_sno, nothing)
+@inline bulk_microphysics_tendencies(
+    mode::Union{Instantaneous, InstantaneousVerbose}, s::Microphysics1Moment,
+    mp::CMP.Microphysics1MParams, tps, ρ, T, w, q_tot, q_lcl, q_icl, q_rai, q_sno, ps::NamedTuple,
+) = _instantaneous_tendencies_1m(mode, s, mp, tps, ρ, T, w, q_tot, q_lcl, q_icl, q_rai, q_sno, ps)
+
+# The 1-moment instantaneous tendencies of the arguments converted to one type, with the
+# `precipitation_state` `ps`, which is evaluated past the early exits if it is `nothing`.
+@inline function _instantaneous_tendencies_1m(mode, s, mp, tps, ρ, T, w, q_tot, q_lcl, q_icl, q_rai, q_sno, ps)
     FT = UT.promote_typeof(ρ, T, w, q_tot, q_lcl, q_icl, q_rai, q_sno)
     ρ, T, w, q_tot, q_lcl, q_icl, q_rai, q_sno =
         FT(ρ), FT(T), FT(w), FT(q_tot), FT(q_lcl), FT(q_icl), FT(q_rai), FT(q_sno)
@@ -845,13 +915,18 @@ This is a pure function of local thermodynamic state, suitable for:
        _clear_and_subsaturated_1m(mp, tps, ρ, T, q_tot, q_lcl, q_icl, q_rai, q_sno)
         return _zero_output_1m(mode, mp, tps, ρ, T, w, q_tot, q_lcl, q_icl, q_rai, q_sno)
     end
-    return _instantaneous_1m(mode, s, mp, tps, ρ, T, w, q_tot, q_lcl, q_icl, q_rai, q_sno)
+    ps = isnothing(ps) ? precipitation_state(mp, ρ, q_rai, q_sno) : ps
+    return _instantaneous_1m(mode, s, mp, tps, ρ, T, w, q_tot, q_lcl, q_icl, q_rai, q_sno, ps)
 end
 
 """
     bulk_microphysics_tendencies(
         ::Union{LinearizedAverage, LinearizedAverageVerbose}, ::Microphysics1Moment, mp, tps,
         ρ, T, w, q_tot, q_lcl, q_icl, q_rai, q_sno, Δt, nsub = 1,
+    )
+    bulk_microphysics_tendencies(
+        ::Union{LinearizedAverage, LinearizedAverageVerbose}, ::Microphysics1Moment, mp, tps,
+        ρ, T, w, q_tot, q_lcl, q_icl, q_rai, q_sno, Δt, nsub, ps,
     )
 
 Compute average 1-moment microphysics tendencies over `Δt` using repeated linearized
@@ -867,17 +942,33 @@ captures nonlinear changes in the active microphysical processes, including regi
 near freezing. Returns zeros immediately when [`no_rates`](@ref) holds or when no hydrometeor
 is present and vapor cannot nucleate cloud condensate.
 
+The second method takes the [`precipitation_state`](@ref) `ps` of `mp`, `ρ`, `q_rai` and
+`q_sno`, which the first method evaluates; it is used in the first substep, and the later
+substeps evaluate the state of their own rain and snow.
+
 # Returns
 - `NamedTuple` with the net change of each species over `Δt` divided by `Δt` [kg/kg/s]:
   `dq_lcl_dt`, `dq_icl_dt`, `dq_rai_dt` and `dq_sno_dt`.
 - With `LinearizedAverageVerbose`, also the average rate of each process over `Δt`, with
   the names of `InstantaneousVerbose` [kg/kg/s].
 """
-@inline function bulk_microphysics_tendencies(
+@inline bulk_microphysics_tendencies(
     mode::Union{LinearizedAverage, LinearizedAverageVerbose}, s::Microphysics1Moment,
     mp::CMP.Microphysics1MParams, tps, ρ, T, w,
     q_tot, q_lcl, q_icl, q_rai, q_sno,
     Δt::AbstractFloat, nsub::Integer = 1,
+) = _linearized_average_tendencies_1m(mode, s, mp, tps, ρ, T, w, q_tot, q_lcl, q_icl, q_rai, q_sno, Δt, nsub, nothing)
+@inline bulk_microphysics_tendencies(
+    mode::Union{LinearizedAverage, LinearizedAverageVerbose}, s::Microphysics1Moment,
+    mp::CMP.Microphysics1MParams, tps, ρ, T, w,
+    q_tot, q_lcl, q_icl, q_rai, q_sno,
+    Δt::AbstractFloat, nsub::Integer, ps::NamedTuple,
+) = _linearized_average_tendencies_1m(mode, s, mp, tps, ρ, T, w, q_tot, q_lcl, q_icl, q_rai, q_sno, Δt, nsub, ps)
+
+# The 1-moment linearized average tendencies of the arguments converted to one type, with the
+# `precipitation_state` `ps` of the first substep, which each substep evaluates if it is `nothing`.
+@inline function _linearized_average_tendencies_1m(
+    mode, s, mp, tps, ρ, T, w, q_tot, q_lcl, q_icl, q_rai, q_sno, Δt, nsub, ps,
 )
     FT = UT.promote_typeof(ρ, T, w, q_tot, q_lcl, q_icl, q_rai, q_sno)
     ρ, T, w, q_tot, q_lcl, q_icl, q_rai, q_sno =
@@ -888,7 +979,7 @@ is present and vapor cannot nucleate cloud condensate.
        _clear_and_subsaturated_1m(mp, tps, ρ, T, q_tot, q_lcl, q_icl, q_rai, q_sno)
         return _zero_output_1m(mode, mp, tps, ρ, T, w, q_tot, q_lcl, q_icl, q_rai, q_sno)
     end
-    return _linearized_average_1m(mode, mp, tps, ρ, T, w, q_tot, q_lcl, q_icl, q_rai, q_sno, Δt_ft, nsub)
+    return _linearized_average_1m(mode, mp, tps, ρ, T, w, q_tot, q_lcl, q_icl, q_rai, q_sno, Δt_ft, nsub, ps)
 end
 
 # --- 0-Moment Microphysics ---

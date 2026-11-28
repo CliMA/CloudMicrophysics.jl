@@ -429,6 +429,9 @@ A single linearization assumes the operator $M$ is constant over the model time 
 Substeps rebuild $M$ and $e$ from the updated state, which captures nonlinear effects and regime changes, for example near freezing.
 As `nsub` increases, the solution approaches the nonlinear evolution of the system.
 
+The size distributions of rain and snow depend only on the air density and the rain and snow contents, and their quantities hold most of the `pow` calls of a substep.
+A host model that evaluates the tendencies at several states with the same air density, rain and snow (such as the nodes of a subgrid-scale quadrature) can compute them once with [`precipitation_state`](@ref CloudMicrophysics.BulkMicrophysicsTendencies.precipitation_state) and pass them to `bulk_microphysics_tendencies`, which uses them in the first substep.
+
 ---
 
 ## Thermodynamic assumption

@@ -1292,7 +1292,8 @@ function test_linearized_bulk_microphysics_1m_tendencies(FT)
         Δt = FT(60)
         for (mp_lim, ρ, T, q, rh) in (cold, warm)
             q_tot = rh * TDI.saturation_vapor_specific_content_over_liquid(tps, T, ρ) + sum(q)
-            @test BMT.linearized_step_1m(mp_lim, tps, ρ, T, FT(0.5), q_tot, q, Δt).f_lim < 1
+            ps = BMT.precipitation_state(mp_lim, ρ, q.q_rai, q.q_sno)
+            @test BMT.linearized_step_1m(mp_lim, tps, ρ, T, FT(0.5), q_tot, q, Δt, ps).f_lim < 1
             args = (BMT.Microphysics1Moment(), mp_lim, tps, ρ, T, FT(0.5), q_tot, q...)
             verbose = BMT.bulk_microphysics_tendencies(BMT.LinearizedAverageVerbose(), args..., Δt, 1)
             dq_dt = BMT.Condensates1M(verbose.dq_lcl_dt, verbose.dq_icl_dt, verbose.dq_rai_dt, verbose.dq_sno_dt)
@@ -2635,64 +2636,20 @@ function test_1m_zero_rate_predicates_and_early_exit(FT)
                         lin = BMT.bulk_microphysics_tendencies(BMT.LinearizedAverage(), args..., Δt, nsub)
                         lin_v = BMT.bulk_microphysics_tendencies(BMT.LinearizedAverageVerbose(), args..., Δt, nsub)
 
-                        ref_inst = BMT._instantaneous_1m(
-                            BMT.Instantaneous(),
-                            s,
-                            mp_,
-                            tps,
-                            ρ,
-                            T,
-                            w,
-                            q_tot,
-                            q_lcl,
-                            q_icl,
-                            q_rai,
-                            q_sno,
-                        )
-                        ref_inst_v = BMT._instantaneous_1m(
-                            BMT.InstantaneousVerbose(),
-                            s,
-                            mp_,
-                            tps,
-                            ρ,
-                            T,
-                            w,
-                            q_tot,
-                            q_lcl,
-                            q_icl,
-                            q_rai,
-                            q_sno,
-                        )
-                        ref_lin = BMT._linearized_average_1m(
-                            BMT.LinearizedAverage(),
-                            mp_,
-                            tps,
-                            ρ,
-                            T,
-                            w,
-                            q_tot,
-                            q_lcl,
-                            q_icl,
-                            q_rai,
-                            q_sno,
-                            Δt,
-                            nsub,
-                        )
-                        ref_lin_v = BMT._linearized_average_1m(
-                            BMT.LinearizedAverageVerbose(),
-                            mp_,
-                            tps,
-                            ρ,
-                            T,
-                            w,
-                            q_tot,
-                            q_lcl,
-                            q_icl,
-                            q_rai,
-                            q_sno,
-                            Δt,
-                            nsub,
-                        )
+                        # The methods that take the precipitation state give the same tendencies
+                        ps = BMT.precipitation_state(mp_, ρ, q_rai, q_sno)
+                        @test BMT.bulk_microphysics_tendencies(BMT.Instantaneous(), args..., ps) === inst
+                        @test BMT.bulk_microphysics_tendencies(BMT.InstantaneousVerbose(), args..., ps) === inst_v
+                        lin_ps = BMT.bulk_microphysics_tendencies(BMT.LinearizedAverage(), args..., Δt, nsub, ps)
+                        lin_v_ps =
+                            BMT.bulk_microphysics_tendencies(BMT.LinearizedAverageVerbose(), args..., Δt, nsub, ps)
+                        @test lin_ps === lin && lin_v_ps === lin_v
+
+                        ref_inst = BMT._instantaneous_1m(BMT.Instantaneous(), args..., ps)
+                        ref_inst_v = BMT._instantaneous_1m(BMT.InstantaneousVerbose(), args..., ps)
+                        lin_args = (mp_, tps, ρ, T, w, q_tot, q_lcl, q_icl, q_rai, q_sno, Δt, nsub, nothing)
+                        ref_lin = BMT._linearized_average_1m(BMT.LinearizedAverage(), lin_args...)
+                        ref_lin_v = BMT._linearized_average_1m(BMT.LinearizedAverageVerbose(), lin_args...)
 
                         # Instantaneous modes agree with `_instantaneous_1m` everywhere
                         @test _same_or_few_ulps(inst, ref_inst, FT)
@@ -2824,6 +2781,101 @@ function test_1m_zero_rate_predicates_and_early_exit(FT)
             T_freeze,
         )
         @test dT_melt > FT(0)
+    end
+end
+
+function test_1m_precipitation_state(FT)
+    tps = TDI.TD.Parameters.ThermodynamicsParameters(FT)
+    T_freeze = TDI.T_freeze(tps)
+    s = BMT.Microphysics1Moment()
+    mp_amip = CMP.Microphysics1MParams(
+        FT;
+        cloud_ice_formation = CMP.TemperatureDependentIceNumber(),
+        snow_deposition_sublimation = CMP.DepositionWithoutCloudCondensate(),
+    )
+
+    @testset "precipitation state - quantities" begin
+        ρ, q_rai, q_sno = FT(1.1), FT(2e-4), FT(1e-4)
+        ps = @inferred BMT.precipitation_state(mp_amip, ρ, q_rai, q_sno)
+        @test keys(ps) === (
+            :λ_inv_rai, :n0_rai, :v0_rai, :λ_inv_sno, :n0_sno, :v0_sno,
+            :accr_pow_rai, :accr_pow_sno, :v_t_rai, :v_t_sno, :vent_rai, :vent_sno,
+        )
+        @test all(v -> v isa FT && isfinite(v) && v > 0, values(ps))
+        @test ps.λ_inv_rai === CM1.lambda_inverse(mp_amip.precip.rain.pdf, mp_amip.precip.rain.mass, q_rai, ρ)
+        @test ps.v_t_rai === CM1.terminal_velocity(mp_amip.precip.rain, mp_amip.terminal_velocity.rain, ρ, q_rai)
+        @test ps.v_t_sno === CM1.terminal_velocity(mp_amip.precip.snow, mp_amip.terminal_velocity.snow, ρ, q_sno)
+        # negative contents are clamped to zero, as in the tendencies
+        @test BMT.precipitation_state(mp_amip, ρ, -FT(1e-7), -FT(1e-9)) ===
+              BMT.precipitation_state(mp_amip, ρ, FT(0), FT(0))
+        if Base.JLOptions().code_coverage == 0 && Base.JLOptions().check_bounds != 1
+            @test _allocated_after_warmup(BMT.precipitation_state, (mp_amip, ρ, q_rai, q_sno)) == 0
+        end
+    end
+
+    @testset "precipitation state - shared by the states of a cell" begin
+        # As at the nodes of a subgrid-scale quadrature: one air density, vertical velocity, rain and snow, and
+        # states of temperature, total water and cloud condensate on both sides of freezing and of saturation
+        param_sets = (
+            mp_amip,
+            CMP.Microphysics1MParams(FT),
+            CMP.Microphysics1MParams(FT; vapor_relaxation = CMP.PerProcessVaporRelaxation()),
+            CMP.Microphysics1MParams(
+                FT;
+                rain_autoconversion = CMP.KK2000Autoconversion(),
+                cloud_liquid_rain_accretion = CMP.KK2000Accretion(),
+                snow_autoconversion = CMP.WithSupersaturation(),
+            ),
+            CMP.Microphysics1MParams(FT; cloud_liquid_formation = nothing, cloud_ice_formation = nothing),
+        )
+        ρ, w, Δt = FT(0.8), FT(0.4), FT(120)
+        precip = ((FT(0), FT(0)), (FT(3e-4), FT(0)), (FT(0), FT(2e-4)), (FT(3e-4), FT(2e-4)), (-FT(1e-9), FT(5e-5)))
+        nodes = (
+            (T_freeze - FT(20), FT(0.9), FT(0), FT(1e-4)),
+            (T_freeze - FT(3), FT(1.02), FT(2e-4), FT(5e-5)),
+            (T_freeze + FT(0.5), FT(0.7), FT(1e-4), FT(1e-5)),
+            (T_freeze + FT(10), FT(1.05), FT(5e-4), FT(0)),
+            (T_freeze + FT(10), FT(0.5), FT(0), FT(0)),
+        )
+        for mp_ in param_sets, (q_rai, q_sno) in precip
+            ps = BMT.precipitation_state(mp_, ρ, q_rai, q_sno)
+            for (T, rh, q_lcl, q_icl) in nodes
+                q_tot = rh * TDI.saturation_vapor_specific_content_over_liquid(tps, T, ρ) + q_lcl + q_icl
+                args = (s, mp_, tps, ρ, T, w, q_tot, q_lcl, q_icl, q_rai, q_sno)
+                for mode in (BMT.Instantaneous(), BMT.InstantaneousVerbose())
+                    @test BMT.bulk_microphysics_tendencies(mode, args..., ps) ===
+                          BMT.bulk_microphysics_tendencies(mode, args...)
+                end
+                for mode in (BMT.LinearizedAverage(), BMT.LinearizedAverageVerbose()), nsub in (1, 2, 3)
+                    @test BMT.bulk_microphysics_tendencies(mode, args..., Δt, nsub, ps) ===
+                          BMT.bulk_microphysics_tendencies(mode, args..., Δt, nsub)
+                end
+            end
+        end
+    end
+
+    @testset "precipitation state - type stability and allocations" begin
+        ρ, T, w, Δt = FT(1.1), T_freeze - FT(2), FT(0.2), FT(60)
+        q_sl = TDI.saturation_vapor_specific_content_over_liquid(tps, T, ρ)
+        base = (ρ, T, w, FT(1.02) * q_sl + FT(5e-4), FT(2e-4), FT(1e-4), FT(1e-4), FT(1e-4))
+        ps = BMT.precipitation_state(mp_amip, ρ, base[7], base[8])
+        for mode in (
+            BMT.Instantaneous(),
+            BMT.InstantaneousVerbose(),
+            BMT.LinearizedAverage(),
+            BMT.LinearizedAverageVerbose(),
+        )
+            tail = mode isa Union{BMT.Instantaneous, BMT.InstantaneousVerbose} ? (ps,) : (Δt, 2, ps)
+            r = @inferred BMT.bulk_microphysics_tendencies(mode, s, mp_amip, tps, base..., tail...)
+            @test all(v -> v isa FT, values(r))
+            if Base.JLOptions().code_coverage == 0 && Base.JLOptions().check_bounds != 1
+                @test _allocated_after_warmup(
+                    BMT.bulk_microphysics_tendencies,
+                    (mode, s, mp_amip, tps, base..., tail...),
+                ) ==
+                      0
+            end
+        end
     end
 end
 
@@ -3125,6 +3177,7 @@ end
     test_bulk_microphysics_1m_tendencies(FT)
     test_linearized_bulk_microphysics_1m_tendencies(FT)
     test_1m_zero_rate_predicates_and_early_exit(FT)
+    test_1m_precipitation_state(FT)
     test_bulk_microphysics_2m_tendencies(FT)
     test_bulk_microphysics_p3_tendencies(FT)
 end

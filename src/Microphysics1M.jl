@@ -547,22 +547,65 @@ end
 # `BulkMicrophysicsTendencies` builds this once per cell and threads it to the process
 # functions below via their optional `sd` argument. The `sd = size_distr_parameters(...)`
 # default is evaluated only for standalone callers that omit it, so there is no repeated
-# computation on the BMT hot path; for such callers the compiler drops the unused fields.
-@inline function size_distr_parameters(mp, micro, thermo)
-    (; q_rai, q_sno, q_icl) = micro
-    ρ = thermo.ρ
-    n0_sno = get_n0(mp.precip.snow.pdf, q_sno, ρ)
+# computation on the BMT hot path. The rain and snow parameters depend only on the air
+# density and the rain and snow contents: a caller that evaluates the processes at several
+# cloud states with the same ones passes `precip = precip_size_distr_parameters(...)`, which
+# also holds the quantities of the processes that depend only on them (see
+# `_accretion_power_rai` and the other helpers below) and takes the fall-speed scale of rain
+# `v0_rai`, which depends only on the air density, from a caller that holds it.
+@inline function _precip_size_distr(mp, ρ, q_rai, q_sno, v0_rai)
+    (; rain, snow) = mp.precip
+    n0_sno = get_n0(snow.pdf, q_sno, ρ)
     return (;
-        λ_inv_rai = lambda_inverse(mp.precip.rain.pdf, mp.precip.rain.mass, q_rai, ρ),
-        n0_rai = get_n0(mp.precip.rain.pdf, q_rai, ρ),
-        v0_rai = get_v0(mp.terminal_velocity.rain, ρ),
-        λ_inv_sno = lambda_inverse(mp.precip.snow.pdf, mp.precip.snow.mass, q_sno, ρ, n0_sno),
+        λ_inv_rai = lambda_inverse(rain.pdf, rain.mass, q_rai, ρ),
+        n0_rai = get_n0(rain.pdf, q_rai, ρ),
+        v0_rai,
+        λ_inv_sno = lambda_inverse(snow.pdf, snow.mass, q_sno, ρ, n0_sno),
         n0_sno,
         v0_sno = get_v0(mp.terminal_velocity.snow, ρ),
-        λ_inv_icl = lambda_inverse(mp.cloud.ice.pdf, mp.cloud.ice.mass, q_icl, ρ),
-        n0_icl = get_n0(mp.cloud.ice.pdf),
     )
 end
+@inline function precip_size_distr_parameters(mp, ρ, q_rai, q_sno, v0_rai = get_v0(mp.terminal_velocity.rain, ρ))
+    sd = _precip_size_distr(mp, ρ, q_rai, q_sno, v0_rai)
+    return (;
+        sd...,
+        accr_pow_rai = _accretion_power_rai(mp, sd),
+        accr_pow_sno = _accretion_power_sno(mp, sd),
+        v_t_rai = _terminal_velocity_rai(mp, ρ, q_rai, sd),
+        v_t_sno = _terminal_velocity_sno(mp, ρ, q_sno, sd),
+        vent_rai = _ventilation_factor_rai(mp, sd),
+        vent_sno = _ventilation_factor_sno(mp, sd),
+    )
+end
+@inline size_distr_parameters(
+    mp, micro, thermo,
+    precip = _precip_size_distr(mp, thermo.ρ, micro.q_rai, micro.q_sno, get_v0(mp.terminal_velocity.rain, thermo.ρ)),
+) = (;
+    precip...,
+    λ_inv_icl = lambda_inverse(mp.cloud.ice.pdf, mp.cloud.ice.mass, micro.q_icl, thermo.ρ),
+    n0_icl = get_n0(mp.cloud.ice.pdf),
+)
+
+# Quantities of the processes that depend only on the rain or snow parameters `sd`: taken
+# from `sd` if it holds them (`precip_size_distr_parameters`), otherwise evaluated
+@inline _accretion_power_rai(mp, sd) =
+    haskey(sd, :accr_pow_rai) ? sd.accr_pow_rai :
+    _accretion_power(mp.precip.rain, mp.terminal_velocity.rain, sd.λ_inv_rai)
+@inline _accretion_power_sno(mp, sd) =
+    haskey(sd, :accr_pow_sno) ? sd.accr_pow_sno :
+    _accretion_power(mp.precip.snow, mp.terminal_velocity.snow, sd.λ_inv_sno)
+@inline _terminal_velocity_rai(mp, ρ, q_rai, sd) =
+    haskey(sd, :v_t_rai) ? sd.v_t_rai :
+    terminal_velocity(mp.precip.rain, mp.terminal_velocity.rain, ρ, q_rai, sd.v0_rai, sd.λ_inv_rai)
+@inline _terminal_velocity_sno(mp, ρ, q_sno, sd) =
+    haskey(sd, :v_t_sno) ? sd.v_t_sno :
+    terminal_velocity(mp.precip.snow, mp.terminal_velocity.snow, ρ, q_sno, sd.v0_sno, sd.λ_inv_sno)
+@inline _ventilation_factor_rai(mp, sd) =
+    haskey(sd, :vent_rai) ? sd.vent_rai :
+    _ventilation_factor(mp.precip.rain, mp.terminal_velocity.rain, mp.air_properties, sd.v0_rai, sd.λ_inv_rai)
+@inline _ventilation_factor_sno(mp, sd) =
+    haskey(sd, :vent_sno) ? sd.vent_sno :
+    _ventilation_factor(mp.precip.snow, mp.terminal_velocity.snow, mp.air_properties, sd.v0_sno, sd.λ_inv_sno)
 
 """
     conv_q_icl_to_q_sno(::Nothing, mp, tps, micro, thermo)
@@ -651,8 +694,29 @@ end
 # `ifelse` branch finite (important for ForwardDiff/Dual gradients and to
 # avoid Inf/NaN handling cost).
 
+# The power (r0 / λ_inv)^(ae + ve + Δa + Δv) of the size distribution of rain or snow
+# in the rates of its collisions with cloud condensate and of rain with cloud ice
+@inline function _accretion_power(precip, vel, λ_inv)
+    (; r0) = precip.mass
+    (; ve, Δv) = vel
+    (; ae, Δa) = precip.area
+    return (r0 / λ_inv)^(ae + ve + Δa + Δv)
+end
+
+# The ventilation factor of the vapor exchange and the melting of rain or snow,
+# a + b Sc^(1/3) Γ_vent (2 v0 χv λ_inv / ν_air)^(1/2) / (r0 / λ_inv)^((ve + Δv) / 2),
+# integrated over the size distribution (Seifert and Beheng, 2006)
+@inline function _ventilation_factor((; mass, vent)::Union{CMP.Rain, CMP.Snow}, vel, aps, v0, λ_inv)
+    (; r0) = mass
+    (; χv, ve, Δv, gamma_vent) = vel
+    return vent.a +
+           vent.b * UT.precomputed(_cbrt_schmidt, aps) / (r0 / λ_inv)^((ve + Δv) / 2) *
+           sqrt(2 * v0 * χv / aps.ν_air * λ_inv) *
+           gamma_vent
+end
+
 """
-    accretion(cloud, precip, vel, E, q_clo, q_pre, ρ, n0, v0, λ_inv)
+    accretion(cloud, precip, vel, E, q_clo, q_pre, ρ, n0, v0, λ_inv, accr_pow = ...)
     accretion(cloud, precip, vel, E, q_clo, q_pre, ρ)
 
 Returns the source of precipitating water (rain or snow) due to collisions
@@ -672,6 +736,8 @@ distribution before calling the 10-argument kernel.
 - `ρ`: air density
 - `n0`, `v0`, `λ_inv`: (kernel form only) precomputed size-distribution
   intercept, fall-speed scale, and inverse slope
+- `accr_pow`: (kernel form only) the power of the size distribution in the rate,
+  default `(r0 / λ_inv)^(ae + ve + Δa + Δv)`, for a caller that holds it
 """
 @inline function accretion(
     cloud::CMP.CloudCondensateType,
@@ -684,15 +750,13 @@ distribution before calling the 10-argument kernel.
     n0,
     v0,
     λ_inv,
+    accr_pow = _accretion_power(precip, vel, λ_inv),
 )
-    (; r0) = precip.mass
-    (; χv, ve, Δv, gamma_accr) = vel
-    (; a0, ae, χa, Δa) = precip.area
+    (; χv, gamma_accr) = vel
+    (; a0, χa) = precip.area
 
     # gamma_accr = SF.gamma(ae + ve + Δa + Δv + 1) (pre-computed in vel)
-    accr_rate =
-        q_clo * E * n0 * a0 * v0 * χa * χv * λ_inv *
-        gamma_accr / (r0 / λ_inv)^(ae + ve + Δa + Δv)
+    accr_rate = q_clo * E * n0 * a0 * v0 * χa * χv * λ_inv * gamma_accr / accr_pow
 
     ϵ = UT.ϵ_numerics(UT.promote_typeof(q_clo, q_pre))
     cond = q_clo > ϵ && q_pre > ϵ
@@ -715,9 +779,11 @@ end
 end
 
 # accretion_rain_sink(rain, ice, vel, E, q_icl, q_rai, ρ)
+# accretion_rain_sink(rain, ice, vel, E, q_icl, q_rai, n0_ice, λ_ice_inv, v0, λ_inv, accr_pow = ...)
 #
 # Returns the sink of rain water (partial source of snow) due to collisions
-# with cloud ice.
+# with cloud ice. The kernel form takes the power of the rain size distribution
+# in the rate, `accr_pow` (`_accretion_power`), for a caller that holds it.
 @inline function accretion_rain_sink(
     rain::CMP.Rain,
     ice::CMP.CloudIce,
@@ -729,10 +795,11 @@ end
     λ_ice_inv,
     v0,
     λ_inv,
+    accr_pow = _accretion_power(rain, vel, λ_inv),
 )
-    (; r0, gamma_coeff) = rain.mass
-    (; χv, ve, Δv, gamma_accr_rain_sink) = vel
-    (; a0, ae, χa, Δa) = rain.area
+    (; gamma_coeff) = rain.mass
+    (; χv, gamma_accr_rain_sink) = vel
+    (; a0, χa) = rain.area
 
     # gamma_accr_rain_sink = SF.gamma(me + ae + ve + Δm + Δa + Δv + 1)
     # (pre-computed in vel). The rain mass content ρ q_rai = n0 m0 χm
@@ -740,8 +807,7 @@ end
     # factor of the rate, which leaves the power of the accretion rate.
     accr_rate =
         E * q_rai * n0_ice * λ_ice_inv * a0 * v0 * χa * χv *
-        gamma_accr_rain_sink / gamma_coeff /
-        (r0 / λ_inv)^(ae + ve + Δa + Δv)
+        gamma_accr_rain_sink / gamma_coeff / accr_pow
 
     ϵ = UT.ϵ_numerics(UT.promote_typeof(q_icl, q_rai))
     cond = q_icl > ϵ && q_rai > ϵ
@@ -768,7 +834,7 @@ end
     accretion_snow_rain(
         type_i, type_j, blk1mveltype_ti, blk1mveltype_tj,
         E_ij, coeff_disp, q_i, q_j, ρ,
-        n0_i, v0_i, v0_j, λ_i_inv, λ_j_inv,
+        n0_i, v0_i, v0_j, λ_i_inv, λ_j_inv, v_ti = ..., v_tj = ...,
     )
     accretion_snow_rain(
         type_i, type_j, blk1mveltype_ti, blk1mveltype_tj,
@@ -799,6 +865,9 @@ deviations are proportional to the mean fall velocities, with coefficient
 - `n0_i`, `v0_i`, `v0_j`, `λ_i_inv`, `λ_j_inv`: (kernel form only)
   precomputed size-distribution intercept of species i, and fall-speed scales
   and inverse slopes of both species
+- `v_ti`, `v_tj`: (kernel form only) terminal velocities of both species, default
+  `terminal_velocity` of their fall-speed scales and inverse slopes, for a caller that
+  holds them
 """
 @inline function accretion_snow_rain(
     type_i::CMP.PrecipitationType,
@@ -815,12 +884,11 @@ deviations are proportional to the mean fall velocities, with coefficient
     v0_j,
     λ_i_inv,
     λ_j_inv,
+    v_ti = terminal_velocity(type_i, blk1mveltype_ti, ρ, q_i, v0_i, λ_i_inv),
+    v_tj = terminal_velocity(type_j, blk1mveltype_tj, ρ, q_j, v0_j, λ_j_inv),
 )
     (; me, Δm) = type_j.mass
     δ = me + Δm
-
-    v_ti = terminal_velocity(type_i, blk1mveltype_ti, ρ, q_i, v0_i, λ_i_inv)
-    v_tj = terminal_velocity(type_j, blk1mveltype_tj, ρ, q_j, v0_j, λ_j_inv)
 
     # Add simple parameterization for velocity dispersion, assuming that fall velocity
     # standard deviations are proportional to the mean fall velocities, with coefficient
@@ -934,6 +1002,7 @@ option paired with the parameters of the other variant raises an `ArgumentError`
         sd.n0_rai,
         sd.v0_rai,
         sd.λ_inv_rai,
+        _accretion_power_rai(mp, sd),
     )
 end
 
@@ -963,6 +1032,7 @@ end
         sd.n0_sno,
         sd.v0_sno,
         sd.λ_inv_sno,
+        _accretion_power_sno(mp, sd),
     )
     α = warm_accretion_melt_factor(tps, T)
     return (; S_accr = S, S_melt = α * S)
@@ -990,6 +1060,7 @@ end
         sd.n0_rai,
         sd.v0_rai,
         sd.λ_inv_rai,
+        _accretion_power_rai(mp, sd),
     )
 end
 
@@ -1015,6 +1086,7 @@ end
         sd.n0_sno,
         sd.v0_sno,
         sd.λ_inv_sno,
+        _accretion_power_sno(mp, sd),
     )
 end
 
@@ -1052,6 +1124,8 @@ end
         sd.v0_rai,
         sd.λ_inv_sno,
         sd.λ_inv_rai,
+        _terminal_velocity_sno(mp, ρ, q_sno, sd),
+        _terminal_velocity_rai(mp, ρ, q_rai, sd),
     )
     α = warm_accretion_melt_factor(tps, T)
     return (; S_rai_sno, S_melt = α * S_rai_sno)
@@ -1081,6 +1155,7 @@ end
         sd.λ_inv_icl,
         sd.v0_rai,
         sd.λ_inv_rai,
+        _accretion_power_rai(mp, sd),
     )
 end
 
@@ -1112,35 +1187,15 @@ Only evaporation is considered (sub-saturated over liquid); result is clamped �
 )
     (; q_tot, q_lcl, q_icl, q_rai, q_sno) = micro
     (; ρ, T) = thermo
-    (; pdf, mass, vent) = mp.precip.rain
-    vel = mp.terminal_velocity.rain
-    aps = mp.air_properties
     FT = eltype(ρ)
 
     p_sat = TDI.saturation_vapor_pressure_over_liquid(tps, thermo)
     S = TDI.supersaturation_over_liquid(tps, q_tot, q_lcl + q_rai, q_icl + q_sno, ρ, T, p_sat)
-
-    (; ν_air) = aps
-    G = CO.G_func_liquid(aps, tps, T, p_sat)
+    G = CO.G_func_liquid(mp.air_properties, tps, T, p_sat)
 
     n0 = sd.n0_rai
-    v0 = sd.v0_rai
     λ_inv = sd.λ_inv_rai
-
-    (; χv, ve, Δv, gamma_vent) = vel
-    (; r0) = mass
-    a_vent = vent.a
-    b_vent = vent.b
-
-    evap_rate =
-        4 * FT(π) * n0 / ρ * S * G * λ_inv^2 *
-        (
-            a_vent +
-            b_vent * UT.precomputed(_cbrt_schmidt, aps) /
-            (r0 / λ_inv)^((ve + Δv) / 2) *
-            sqrt(2 * v0 * χv / ν_air * λ_inv) *
-            gamma_vent
-        )
+    evap_rate = 4 * FT(π) * n0 / ρ * S * G * λ_inv^2 * _ventilation_factor_rai(mp, sd)
 
     cond = q_rai > UT.ϵ_numerics(q_rai) && S < 0
     return min(0, ifelse(cond, evap_rate, zero(evap_rate)))
@@ -1197,43 +1252,28 @@ cloud liquid or cloud ice (`q_lcl`, `q_icl` [kg/kg]) exceeds the specific humidi
     (; ρ, T) = thermo
     p_sat = TDI.saturation_vapor_pressure_over_ice(tps, thermo)
     S = TDI.supersaturation_over_ice(tps, q_tot, q_lcl + q_rai, q_icl + q_sno, ρ, T, p_sat)
-    C = _snow_subl_dep_coeff(mp, tps, ρ, T, sd.n0_sno, sd.v0_sno, sd.λ_inv_sno, p_sat)
+    C = _snow_subl_dep_coeff(mp, tps, ρ, T, sd.n0_sno, sd.λ_inv_sno, _ventilation_factor_sno(mp, sd), p_sat)
     cond = q_sno > UT.ϵ_numerics(q_sno)
     return ifelse(cond, C * S, zero(C * S))
 end
 
 # Internal helper: ventilation-integral prefactor C for snow sublimation/deposition.
-# Returns 4π n0/ρ · G(T) · λ_inv² · vent(n0, v0, λ_inv).
-# The phase-change rate is C · S_rel (relative supersaturation over ice).
+# Returns 4π n0/ρ · G(T) · λ_inv² · vent, with the ventilation factor `vent` of
+# `_ventilation_factor`. The phase-change rate is C · S_rel (relative supersaturation over ice).
 # `p_sat` is the saturation vapor pressure over ice at `T`.
 @inline function _snow_subl_dep_coeff(
-    mp, tps, ρ::FT, T, n0, v0, λ_inv, p_sat = TDI.saturation_vapor_pressure_over_ice(tps, T),
+    mp, tps, ρ::FT, T, n0, λ_inv, vent, p_sat = TDI.saturation_vapor_pressure_over_ice(tps, T),
 ) where {FT}
-    (; mass, vent) = mp.precip.snow
-    vel = mp.terminal_velocity.snow
-    aps = mp.air_properties
-    (; ν_air) = aps
-    G = CO.G_func_ice(aps, tps, T, p_sat)
-    (; r0) = mass
-    (; χv, ve, Δv, gamma_vent) = vel
-    a_vent = vent.a
-    b_vent = vent.b
-    return 4 * FT(π) * n0 / ρ * G * λ_inv^2 *
-           (
-               a_vent +
-               b_vent * UT.precomputed(_cbrt_schmidt, aps) /
-               (r0 / λ_inv)^((ve + Δv) / 2) *
-               sqrt(2 * v0 * χv / ν_air * λ_inv) *
-               gamma_vent
-           )
+    G = CO.G_func_ice(mp.air_properties, tps, T, p_sat)
+    return 4 * FT(π) * n0 / ρ * G * λ_inv^2 * vent
 end
 @inline function _snow_subl_dep_coeff(mp, tps, q_sno, ρ, T)
-    (; pdf, mass) = mp.precip.snow
+    snow = mp.precip.snow
     vel = mp.terminal_velocity.snow
-    n0 = get_n0(pdf, q_sno, ρ)
+    n0 = get_n0(snow.pdf, q_sno, ρ)
     v0 = get_v0(vel, ρ)
-    λ_inv = lambda_inverse(pdf, mass, q_sno, ρ)
-    return _snow_subl_dep_coeff(mp, tps, ρ, T, n0, v0, λ_inv)
+    λ_inv = lambda_inverse(snow.pdf, snow.mass, q_sno, ρ)
+    return _snow_subl_dep_coeff(mp, tps, ρ, T, n0, λ_inv, _ventilation_factor(snow, vel, mp.air_properties, v0, λ_inv))
 end
 
 
@@ -1370,35 +1410,15 @@ Returns the tendency due to snow melt.
 )
     q_sno = micro.q_sno
     (; ρ, T) = thermo
-    (; pdf, mass, vent) = mp.precip.snow
-    vel = mp.terminal_velocity.snow
-    aps = mp.air_properties
+    (; K_therm) = mp.air_properties
     FT = eltype(ρ)
     T_freeze = TDI.T_freeze(tps)
-
-    (; ν_air, K_therm) = aps
 
     L = TDI.Lf(tps, T)
 
     n0 = sd.n0_sno
-    v0 = sd.v0_sno
     λ_inv = sd.λ_inv_sno
-
-    (; r0) = mass
-    (; χv, ve, Δv, gamma_vent) = vel
-
-    a_vent = vent.a
-    b_vent = vent.b
-
-    snow_melt_rate =
-        4 * FT(π) * n0 / ρ * K_therm / L * (T - T_freeze) * λ_inv^2 *
-        (
-            a_vent +
-            b_vent * UT.precomputed(_cbrt_schmidt, aps) /
-            (r0 / λ_inv)^((ve + Δv) / 2) *
-            sqrt(2 * v0 * χv / ν_air * λ_inv) *
-            gamma_vent
-        )
+    snow_melt_rate = 4 * FT(π) * n0 / ρ * K_therm / L * (T - T_freeze) * λ_inv^2 * _ventilation_factor_sno(mp, sd)
 
     cond = q_sno > UT.ϵ_numerics(q_sno) && T > T_freeze
     return ifelse(cond, snow_melt_rate, zero(snow_melt_rate))
