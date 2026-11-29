@@ -26,6 +26,7 @@ module BulkMicrophysicsTendencies
 
 import ..Parameters as CMP
 import ..Utilities as UT
+import ..ExponentialIntegrators as EI
 import ..Microphysics0M as CM0
 import ..Microphysics1M as CM1
 import ..Microphysics2M as CM2
@@ -34,7 +35,6 @@ import ..P3Scheme as CMP3
 import ..HetIceNucleation as CM_HetIce
 import ...ThermodynamicsInterface as TDI
 import ..Common as CO
-import ForwardDiff as FD
 import StaticArrays as SA
 import UnrolledUtilities as UU
 
@@ -732,9 +732,6 @@ end
            (qᵥ <= TDI.saturation_vapor_specific_content_over_ice(tps, T, ρ))
 end
 
-@inline _real_float_type(::Type{FT}) where {FT <: Real} = FT
-@inline _real_float_type(::Type{FD.Dual{T, V, N}}) where {T, V, N} = _real_float_type(V)
-
 # Zero output matching the return type of `_output_1m` in all four `TendencyMode`s,
 # preserving `ForwardDiff.Dual` promotion across mixed real and `Dual` inputs.
 @inline function _zero_output_1m(
@@ -743,7 +740,7 @@ end
     FT = UT.promote_typeof(ρ, T, w, q_tot, q_lcl, q_icl, q_rai, q_sno)
     z = Condensates1M(zero(FT), zero(FT), zero(FT), zero(FT))
     rates = if mode isa Union{InstantaneousVerbose, LinearizedAverageVerbose}
-        _zero_increments_1m(mp, tps, FT(ρ), FT(T), FT(w), FT(q_tot), z, one(_real_float_type(FT)))
+        _zero_increments_1m(mp, tps, FT(ρ), FT(T), FT(w), FT(q_tot), z, one(UT.real_float_type(FT)))
     else
         (;)
     end
@@ -882,7 +879,7 @@ is present and vapor cannot nucleate cloud condensate.
     FT = UT.promote_typeof(ρ, T, w, q_tot, q_lcl, q_icl, q_rai, q_sno)
     ρ, T, w, q_tot, q_lcl, q_icl, q_rai, q_sno =
         FT(ρ), FT(T), FT(w), FT(q_tot), FT(q_lcl), FT(q_icl), FT(q_rai), FT(q_sno)
-    Δt_ft = _real_float_type(FT)(Δt)
+    Δt_ft = UT.real_float_type(FT)(Δt)
     # Clear subsaturated warps skip the `nsub` implicit substep solves.
     if no_rates(s, mp, tps, T, q_lcl, q_icl, q_rai, q_sno) ||
        _clear_and_subsaturated_1m(mp, tps, ρ, T, q_tot, q_lcl, q_icl, q_rai, q_sno)

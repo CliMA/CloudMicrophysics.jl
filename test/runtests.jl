@@ -31,6 +31,7 @@ TT.@testset "All tests" begin
     include("return_type_tests.jl")
     include("DistributionTools_tests.jl")
     include("utilities_tests.jl")
+    include("exponential_integrators_tests.jl")
     include("gamma_inc_tests.jl")
     include("unrolled_logsumexp.jl")
 end

@@ -49,16 +49,12 @@ end
 """
     _relaxation_average_factor(x)
 
-`φ(x) = (1 - e^{-x}) / x` for `x = Δt/τ`: the time average over a substep of the exponential
-relaxation `e^{-t/τ}` relative to its initial value (Morrison & Milbrandt 2015, Appendix C).
-Tends to `1` for `x → 0` (the instantaneous rate is realized) and to `1/x` for `x ≫ 1` (the
-substep ends at the equilibrium); `1` within round-off of `x = 0`.
+`φ₁(-x) = (1 - e^{-x}) / x` for `x = Δt/τ` (`ExponentialIntegrators.phi1_neg`): the time
+average over a substep of the exponential relaxation `e^{-t/τ}` relative to its initial value
+(Morrison & Milbrandt 2015, Appendix C). Tends to `1` for `x → 0` (the instantaneous rate is
+realized) and to `1/x` for `x ≫ 1` (the substep ends at the equilibrium).
 """
-@inline function _relaxation_average_factor(x)
-    FT = typeof(x)
-    x_c = max(x, eps(FT))
-    return ifelse(x > eps(FT), -expm1(-x_c) / x_c, one(FT))
-end
+@inline _relaxation_average_factor(x) = EI.phi1_neg(x)
 
 """
     _relaxation_transfer(S, τ, Δt)

@@ -2,6 +2,7 @@ module CloudMicrophysics
 
 include("show.jl")
 include("Utilities.jl")
+include("ExponentialIntegrators.jl")
 
 # Quadrature rules are defined before `Parameters` so that a constructed
 # quadrature object can be stored on a parameter struct (host-side, once) and

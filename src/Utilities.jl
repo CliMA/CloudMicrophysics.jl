@@ -13,7 +13,7 @@ import ForwardDiff as FD
 import RootSolvers as RS
 
 export clamp_to_nonneg, ϵ_numerics
-export promote_typeof, return_type_of, find_zeros, scan_zeros
+export promote_typeof, real_float_type, return_type_of, find_zeros, scan_zeros
 export fac
 
 """
@@ -26,6 +26,15 @@ their types. Useful to guarantee a single, concrete return type for functions
 that accept mixed input types (e.g. `Float32` and `ForwardDiff.Dual{Float32}`)
 """
 @inline promote_typeof(args...) = Base.promote_typeof(args...)
+
+"""
+    real_float_type(T)
+
+The floating-point type of the values of the number type `T`: `T` itself for a
+real type, and the type of the value of a `ForwardDiff.Dual`.
+"""
+@inline real_float_type(::Type{FT}) where {FT <: Real} = FT
+@inline real_float_type(::Type{FD.Dual{T, V, N}}) where {T, V, N} = real_float_type(V)
 
 """
     return_type_of(f, args...)
