@@ -48,7 +48,10 @@ export MicrophysicsScheme,
     LinearizedAverage,
     LinearizedAverageVerbose,
     bulk_microphysics_tendencies,
-    no_rates
+    no_rates,
+    ThermodynamicConstraint,
+    FixedDensityEnergy,
+    FixedPressureEnthalpy
 
 #####
 ##### Singleton types for dispatch
@@ -151,6 +154,7 @@ SA.similar_type(::Type{<:Condensates1M}, ::Type{FT}, ::SA.Size{(4,)}) where {FT}
 @inline Base.setindex(q::Q, v, species::Symbol) where {Q <: Condensates1M} =
     Base.setindex(q, v, Base.fieldindex(Q, species))
 
+include("bulk_phase_change_thermodynamics.jl")
 include("bulk_donor_step.jl")
 include("bulk_joint_relaxation.jl")
 
@@ -556,7 +560,7 @@ options `procs`, or `nothing` if all four of them are disabled.
     nothing : procs.vapor_relaxation
 
 """
-    _vapor_terms(coupling, terms, tps, ρ, T, q_tot, q, Δt, thermo)
+    _vapor_terms(coupling, terms, tps, ρ, T, q_tot, q, Δt, thermo, constraint = SubstepThermodynamics())
 
 The process terms of the substep and the saturation quantities of the vapor limiter
 (`q_smin`, `λ_min`, `Γ_min`, `q_tol`), for the option `coupling` and `terms` that hold the
@@ -566,9 +570,10 @@ with `JointVaporRelaxation` these are replaced by the
 `PerProcessVaporRelaxation` the terms are returned unchanged. With `nothing` (`_vapor_coupling`)
 the terms are zero transfers and no saturation is evaluated: without a vapor source the limiter
 is inactive, which the infinite tolerance `q_tol` states. `thermo` is the thermodynamic state of
-`_source_state`, whose saturation vapor pressures are used if it holds them.
+`_source_state`, whose saturation vapor pressures are used if it holds them, and `constraint`
+the [`ThermodynamicConstraint`](@ref) of the latent-heat feedback (`_saturation_state`).
 """
-@inline function _vapor_terms(::Nothing, terms, tps, ρ, T, q_tot, q, Δt, thermo)
+@inline function _vapor_terms(::Nothing, terms, tps, ρ, T, q_tot, q, Δt, thermo, constraint = SubstepThermodynamics())
     FT = eltype(q)
     terms = (;
         S_phase_change_vap_lcl = JointVaporTransfer(:q_lcl, zero(FT)),
@@ -578,8 +583,10 @@ is inactive, which the infinite tolerance `q_tol` states. `thermo` is the thermo
     )
     return (terms, (; q_smin = zero(FT), λ_min = zero(FT), Γ_min = one(FT), q_tol = FT(Inf)))
 end
-@inline function _vapor_terms(::CMP.JointVaporRelaxation, terms, tps, ρ, T, q_tot, q, Δt, thermo)
-    jv = _joint_vapor_transfers(terms, tps, ρ, T, q_tot, q..., Δt, thermo)
+@inline function _vapor_terms(
+    ::CMP.JointVaporRelaxation, terms, tps, ρ, T, q_tot, q, Δt, thermo, constraint = SubstepThermodynamics(),
+)
+    jv = _joint_vapor_transfers(terms, tps, ρ, T, q_tot, q..., Δt, thermo, constraint)
     terms = merge(
         terms,
         (;
@@ -591,8 +598,10 @@ end
     )
     return (terms, (; jv.q_smin, jv.λ_min, jv.Γ_min, jv.q_tol))
 end
-@inline function _vapor_terms(::CMP.PerProcessVaporRelaxation, terms, tps, ρ, T, q_tot, q, Δt, thermo)
-    st = _saturation_state(tps, ρ, T, q_tot, q..., thermo)
+@inline function _vapor_terms(
+    ::CMP.PerProcessVaporRelaxation, terms, tps, ρ, T, q_tot, q, Δt, thermo, constraint = SubstepThermodynamics(),
+)
+    st = _saturation_state(constraint, tps, ρ, T, q_tot, q..., thermo)
     return (terms, (; st.q_smin, st.λ_min, st.Γ_min, st.q_tol))
 end
 

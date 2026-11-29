@@ -150,6 +150,11 @@ BulkMicrophysicsTendencies.LinearizedAverage
 BulkMicrophysicsTendencies.LinearizedAverageVerbose
 BulkMicrophysicsTendencies.bulk_microphysics_tendencies
 BulkMicrophysicsTendencies.no_rates
+BulkMicrophysicsTendencies.ThermodynamicConstraint
+BulkMicrophysicsTendencies.FixedDensityEnergy
+BulkMicrophysicsTendencies.FixedPressureEnthalpy
+BulkMicrophysicsTendencies.PhaseChangeHeating
+BulkMicrophysicsTendencies.phase_change_ΔT
 ```
 
 # P3 scheme
