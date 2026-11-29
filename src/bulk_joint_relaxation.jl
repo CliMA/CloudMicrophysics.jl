@@ -140,7 +140,10 @@ start of the substep and on average, the coefficient is lowered to the scheme's 
 rate per unit excess, `min(c_k, S_k/δ_k)`, and the averages are evaluated again, so a thin
 cloud in dry air evaporates at the scheme's rate `S_k` for `Δt ≪ τ` instead of at `|δ_k|/(τ Γ)`.
 Where the cloud ice or snow term is `sink_only`, its coefficient is set to zero when the averaged
-excess over ice is positive, so it only sublimates. The saturation difference and
+excess over ice is positive, so it only sublimates. Where the timescales of deposition and of
+sublimation of cloud ice differ (`τ_reverse` of its [`VaporRelaxation`](@ref)) and the averaged
+excess over ice has the other sign than the initial one, the coefficient is that of the
+direction of the averaged excess. The saturation difference and
 the `Γ`, `κ` factors are held at their start-of-substep values (as in MM15); as in P3,
 pools are not tracked within the substep: the implicit solve shares each pool among its
 sinks and a Γ-consistent vapor check on the solved state (`_linearized_implicit_step`)
@@ -177,6 +180,13 @@ positive = vapor → condensate] and, for the vapor check, the lower saturation
     sink_i = (δᵢ < -q_tol) & (δ̄ᵢ < zero(FT))
     c_l = ifelse(sink_l, min(c_l, max(S_l / min(δₗ, -q_tol), zero(FT))), c_l)
     c_i = ifelse(sink_i, min(c_i, max(S_i / min(δᵢ, -q_tol), zero(FT))), c_i)
+    # A cloud ice relaxation whose averaged excess has the other sign than its initial excess takes the timescale
+    # of the other direction: where cloud liquid evaporates into air that is subsaturated over ice, the vapor ends
+    # above ice saturation, and the ice grows with its deposition timescale.
+    ice = src.S_phase_change_vap_icl
+    changes_sign_i = ((δᵢ < zero(FT)) & (δ̄ᵢ > zero(FT))) | ((δᵢ > zero(FT)) & (δ̄ᵢ < zero(FT)))
+    reverses_i = changes_sign_i & (c_i > zero(FT)) & (ice.τ_reverse != ice.τ)
+    c_i = ifelse(reverses_i, _relaxation_coefficient(one(FT), ice.τ_reverse, Γᵢ, δ̄ᵢ, q_tol), c_i)
     c_i = ifelse(src.S_phase_change_vap_icl.sink_only & (δ̄ᵢ > zero(FT)), zero(FT), c_i)
     c_s = ifelse(src.S_phase_change_vap_sno.sink_only & (δ̄ᵢ > zero(FT)), zero(FT), c_s)
     (δ̄ₗ, δ̄ᵢ) = _joint_averaged_excesses(c_l, c_r, c_i, c_s, Γₗ, Γᵢ, κ_il, κ_li, δₗ, δᵢ, Δs, Δt)

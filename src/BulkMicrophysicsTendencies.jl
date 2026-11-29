@@ -225,7 +225,8 @@ end
 
 The terms of the four vapor-driven phase changes of the 1-moment scheme at the `state` of
 `_source_state`: the two cloud phase changes (bidirectional, with their relaxation timescales
-without Γ, `Inf` when disabled) and the two exchanges of the precipitation with the vapor.
+without Γ, `Inf` when disabled; for cloud ice, also the timescale of the other direction) and the
+two exchanges of the precipitation with the vapor.
 """
 @inline function _vapor_source_terms(mp::CMP.Microphysics1MParams, tps, (; micro, thermo, sd))
     procs = mp.processes
@@ -241,6 +242,7 @@ without Γ, `Inf` when disabled) and the two exchanges of the precipitation with
             CMNonEq.INP_limiter(
                 one(FT), tps, T; micro.q_lcl, CMNonEq._ice_deposition_limits(procs.cloud_ice_formation, mp)...,
             ),
+            CMNonEq.τ_reverse_vap_to_q_icl(procs.cloud_ice_formation, mp, tps, micro, thermo),
         ),
         S_phase_change_vap_rai = VaporExchange(:q_rai,
             CM1.conv_q_rai_to_q_vap(procs.rain_condensation_evaporation, mp, tps, micro, thermo, sd),

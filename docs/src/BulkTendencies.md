@@ -188,6 +188,7 @@ The average excesses over the substep and the transfers are
 with $\bar\delta_l$ for cloud liquid and rain and $\bar\delta_i$ for cloud ice and snow; sinks are clamped to their pools.
 For a phase that is a sink at the start of the substep and on average, $c$ is lowered to the scheme's pool-bounded rate per unit excess, $\min(c, S/\delta)$, and the averages are evaluated again; a phase whose average excess turns positive within the substep (its pool exhausted, deposition starting) is not bounded.
 So a small cloud in air much drier than its water content evaporates at the scheme's rate $S$ for $\Delta t \ll \tau$, and a residue left by complete evaporation cannot hold the air below ice saturation.
+With `TemperatureDependent` cloud ice formation, deposition and sublimation have different timescales; where the average excess over ice has the other sign than the initial one (cloud liquid evaporating into air that is subsaturated over ice), the cloud ice coefficient is that of the direction of the average excess, and the averages are evaluated again.
 With a single liquid process $c_i = 0$ gives $A = 0$ and $1/\tau = \Gamma_l c_l$, the single-process result.
 The code integrates the equation for the phase with the larger $\Gamma c$, which makes a single active process of either phase exact, and recovers the other excess from $\Delta s$.
 The average never crosses the equilibrium $A\tau$, so the transfers cannot overshoot the joint saturation for any $\Delta t/\tau$.

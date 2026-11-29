@@ -12,6 +12,7 @@ TT.@testset "All tests" begin
     include("bulk_step_accuracy_tests.jl")
     include("bulk_exponential_substep_tests.jl")
     include("bulk_tendencies_2m_average_tests.jl")
+    include("bulk_joint_relaxation_tests.jl")
     include("type_stability_tests.jl")
     include("microphysics2M_tests.jl")
     include("microphysics_noneq_tests.jl")
