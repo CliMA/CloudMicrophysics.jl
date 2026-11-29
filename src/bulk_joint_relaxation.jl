@@ -156,7 +156,7 @@ end
 """
     _joint_vapor_transfers(
         src, tps, ρ, T, q_tot, q_lcl, q_icl, q_rai, q_sno, Δt, thermo = (; ρ, T),
-        constraint = SubstepThermodynamics(),
+        constraint = SubstepThermodynamics(), pool = (; q_lcl, q_icl, q_rai, q_sno),
     )
 
 Transfers over the substep of the four vapor-driven phase changes (cloud liquid
@@ -178,7 +178,9 @@ where `C_p`, `C_s` sum the coefficients of the processes of each phase,
 the secondary phase's latent heat on the primary saturation. `A` is the
 Wegener-Bergeron-Findeisen drive (liquid evaporating while ice deposits). `δ_p` is
 time-averaged exactly over the substep (`_averaged_excess`) and the transfers are
-`Δq_k = c_k δ̄_k Δt`, with sinks clamped to their pools. For a phase that is a sink at the
+`Δq_k = c_k δ̄_k Δt`, with sinks clamped to their pools `pool`: the species, or for a cell
+with a sedimentation inflow the mass of each species that the step can remove.
+For a phase that is a sink at the
 start of the substep and on average, the coefficient is lowered to the scheme's pool-bounded
 rate per unit excess, `min(c_k, S_k/δ_k)`, and the averages are evaluated again, so a thin
 cloud in dry air evaporates at the scheme's rate `S_k` for `Δt ≪ τ` instead of at `|δ_k|/(τ Γ)`.
@@ -199,7 +201,7 @@ positive = vapor → condensate] and, for the vapor check, the lower saturation
 """
 @inline function _joint_vapor_transfers(
     src, tps::TDI.PS, ρ, T, q_tot, q_lcl, q_icl, q_rai, q_sno, Δt, thermo = (; ρ, T),
-    constraint = SubstepThermodynamics(),
+    constraint = SubstepThermodynamics(), pool = (; q_lcl, q_icl, q_rai, q_sno),
 )
     (; qᵥ, q_sl, q_si, Γₗ, Γᵢ, κ_il, κ_li, Γₗ_rate, Γᵢ_rate, q_smin, λ_min, Γ_min, q_tol) =
         _saturation_state(constraint, tps, ρ, T, q_tot, q_lcl, q_icl, q_rai, q_sno, thermo)
@@ -234,9 +236,9 @@ positive = vapor → condensate] and, for the vapor check, the lower saturation
     c_i = ifelse(src.S_phase_change_vap_icl.sink_only & (δ̄ᵢ > zero(FT)), zero(FT), c_i)
     c_s = ifelse(src.S_phase_change_vap_sno.sink_only & (δ̄ᵢ > zero(FT)), zero(FT), c_s)
     (δ̄ₗ, δ̄ᵢ) = _joint_averaged_excesses(c_l, c_r, c_i, c_s, Γₗ, Γᵢ, κ_il, κ_li, δₗ, δᵢ, Δs, Δt)
-    Δq_lcl = max(c_l * δ̄ₗ * Δt, -q_lcl)
-    Δq_rai = max(c_r * δ̄ₗ * Δt, -q_rai)
-    Δq_icl = max(c_i * δ̄ᵢ * Δt, -q_icl)
-    Δq_sno = max(c_s * δ̄ᵢ * Δt, -q_sno)
+    Δq_lcl = max(c_l * δ̄ₗ * Δt, -pool.q_lcl)
+    Δq_rai = max(c_r * δ̄ₗ * Δt, -pool.q_rai)
+    Δq_icl = max(c_i * δ̄ᵢ * Δt, -pool.q_icl)
+    Δq_sno = max(c_s * δ̄ᵢ * Δt, -pool.q_sno)
     return (; Δq_lcl, Δq_rai, Δq_icl, Δq_sno, q_smin, λ_min, Γ_min, q_tol)
 end

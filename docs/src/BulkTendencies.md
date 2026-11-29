@@ -467,6 +467,127 @@ over the substep, since collection rates also depend on the receiver.
 
 ---
 
+## Cell step with sedimentation
+
+`coupled_step_1m(constraint, mp, tps, ρ, T, w, q_tot, q, S_in, D_sed, Δt)` advances the species of
+one grid cell over a step with the microphysics and the sedimentation through the cell acting
+together. Sedimentation enters as two rates per species: the inflow $S_{\mathrm{in}}$ from above
+[kg/kg/s] and the decay $D_{\mathrm{sed}}$ by fall-out through the bottom face of the cell [1/s],
+the fall speed over the depth of the cell. The linearized tendency of the exponential substep
+becomes
+
+```math
+\frac{dq}{dt} = \left(M - \mathrm{diag}(D_{\mathrm{sed}})\right) q + \alpha\, e + S_{\mathrm{in}} ,
+```
+which the same solve integrates in time. The step returns the species $q^{n+1}$ at its end, the
+mass $q_{\mathrm{out}} = D_{\mathrm{sed}}\,\bar q\,\Delta t$ that leaves the cell, with $\bar q$ the mean of
+the species over the step, and the temperature change $\Delta T$ of the phase changes:
+
+```math
+q^{n+1} - q^n = S_{\mathrm{in}}\,\Delta t - q_{\mathrm{out}} + \Delta q_{\mathrm{mp}} ,
+```
+where $\Delta q_{\mathrm{mp}}$ is the change by the microphysics; the vapor changes by minus its
+sum. With $S_{\mathrm{in}} = D_{\mathrm{sed}} = 0$, the step is the exponential substep with the
+thermodynamics of `constraint`. The step is taken once per call.
+
+- **Rates.** The process rates are evaluated at the means of the species over the step under
+  sedimentation alone, $q^n \varphi_1(-D_{\mathrm{sed}}\Delta t) + S_{\mathrm{in}}\,\Delta t\,
+  \varphi_2(-D_{\mathrm{sed}}\Delta t)$, with the vapor of the start of the step. A species that
+  enters an empty cell takes part in the processes of the step: rain that falls into
+  subsaturated air evaporates in the step in which it arrives. A host with a subgrid
+  distribution of the cloud condensate or a precipitation fraction applies them to the
+  species and inflows that it passes.
+- **Vapor sinks.** The transfer of a species to the vapor is bounded by the pool
+  $q^n + S_{\mathrm{in}}\Delta t$, the mass that is in the cell at the start of the step or enters
+  it, and the decay matched to the transfer removes it from this pool, in closed form. The
+  inflow arrives over the step and part of the species falls out, so the realized sink is
+  at most the transfer. The bound of the last section keeps the mass that a species loses to
+  the vapor within its transfer where other species feed the species; the mass that it
+  returns stays in the species, and $q_{\mathrm{out}}$ is the fall-out of the solve before the
+  return. The bound applies to the matched decays, those of the joint relaxation.
+- **Thermodynamics.** `constraint` is `FixedDensityEnergy()` for a grid cell of a model with
+  density and energy as prognostic variables (isochoric heat capacity, latent heats of the
+  internal energies, $dq_{\mathrm{sat}}/dT$ at fixed density) or `FixedPressureEnthalpy()` for a
+  subdomain at the pressure of its environment (isobaric heat capacity, latent heats of the
+  enthalpies, $dq_{\mathrm{sat}}/dT$ at fixed pressure). It sets the factors $\Gamma$ of the
+  evolution of the vapor excess and the temperature change
+  ```math
+  \Delta T = \frac{L_{vl}\,\Delta q_{\mathrm{liq}} + L_{vi}\,\Delta q_{\mathrm{ice}}}
+                   {c + \Delta c_l\,\Delta q_{\mathrm{liq}} + \Delta c_i\,\Delta q_{\mathrm{ice}}} ,
+  ```
+  with $\Delta q_{\mathrm{liq}}$ and $\Delta q_{\mathrm{ice}}$ the changes of liquid and ice by
+  the microphysics and $\Delta c$ the heat capacities of the condensed phases minus that of the
+  vapor. It is the temperature change at fixed internal energy and density, or at fixed
+  enthalpy and pressure. The rates of the scheme keep their own factor: a cloud phase change
+  has the rate $1/(\tau\,\Gamma)$ per unit excess with the $\Gamma$ of the non-equilibrium scheme.
+- **Limiters.** The vapor limiter, the bound on the heating and the bound on the gain of the
+  condensate act on $\Delta q_{\mathrm{mp}}$, with the blend of the last section.
+- **Melt.** The melting ends where it has cooled the cell to freezing. The excess
+  $\theta = T - T_{\mathrm{freeze}}$ is taken to follow $d\theta/dt = -\nu\theta - r$, with $\nu\theta$
+  the cooling rate of the melting, which falls with $\theta$ from its rate at the start of the
+  step, and $r$ the cooling rate of the exchanges with the vapor, which act at their initial
+  rate until they have cooled the cell by as much as their transfers over the step do. The
+  melting cools the cell by at most $\theta$, and the mass that it may melt bounds the decays of
+  the ice species in closed form. Exchanges that warm the cell enter with $r = 0$, so the
+  bound holds where the limiters scale their warming. Exchanges with the vapor that cool the
+  cell can take it below freezing. All rates have the gate of the start of the step,
+  $T \ge T_{\mathrm{freeze}}$.
+
+Accuracy (`test/bulk_cell_step_tests.jl`): 27 cells (the seven states of the box test and two
+states of snow melting 0.5 K above freezing, each without sedimentation, with inflow and
+fall-out of a deep cell, and with the fall-out of a shallow cell), steps of 10 s, 60 s and
+300 s in $n$ steps, against 4000 steps. The error is the largest error of a species or of an
+outflow relative to the largest species change or outflow; the table gives its median, mean
+and maximum over the 81 cases.
+
+| $n$ | `FixedDensityEnergy` | `FixedPressureEnthalpy` |
+|:--- |:--- |:--- |
+| 1 | 0.054, 0.108, 0.873 | 0.039, 0.096, 0.818 |
+| 2 | 0.027, 0.037, 0.235 | 0.023, 0.033, 0.180 |
+| 4 | 0.009, 0.018, 0.088 | 0.009, 0.016, 0.088 |
+
+The largest errors are those of the snow that melts at 70% relative humidity 0.5 K above
+freezing in a step of 60 s or more: the evaporation cools the cell below freezing within the
+step, where the collected rain freezes, and one step holds the rates of its start.
+
+The same statistics over 200 cells spread over densities of 0.3 to 1.3 kg/m³, temperatures of
+235 K to 300 K, relative humidities of 50% to 110%, species of $10^{-7}$ to $10^{-3}$ kg/kg,
+decays of $10^{-4}$ to $4 \times 10^{-2}$ 1/s of rain and snow (a hundredth of them for the
+cloud species) and inflows of $10^{-8}$ to $10^{-6}$ kg/kg/s of rain and snow, each cell with
+one step width of 10 s to 600 s:
+
+| $n$ | `FixedDensityEnergy` | `FixedPressureEnthalpy` |
+|:--- |:--- |:--- |
+| 1 | 0.145, 0.255, 3.24 | 0.137, 0.254, 3.44 |
+| 2 | 0.059, 0.129, 2.35 | 0.061, 0.128, 2.18 |
+| 4 | 0.027, 0.067, 1.05 | 0.028, 0.065, 1.04 |
+
+The errors above 1 are those of two kinds of cells. In subsaturated cells with precipitation
+and a little cloud condensate, the joint relaxation lets the cloud condensate relax the
+vapor beyond its pool, and one step of about 100 s or more evaporates a fraction of the
+precipitation that the reference evaporates (in the cell with the largest error, a ninth of
+the snow that sublimates in the reference). In cold supersaturated cells without cloud ice,
+the deposition of one step goes to the cloud ice, most of which the reference converts to
+snow within the step.
+
+Melt: for 1 g/kg of snow and 0.1 g/kg of rain at 0.1 K, 0.5 K and 2 K above freezing, relative
+humidities of 70%, 90% and 100%, steps of 60 s and 300 s, and four settings of the sedimentation
+(none, the two of the table, and a snow inflow of $5 \times 10^{-6}$ kg/kg/s), one step melts
+between 50% less and 15% more than the reference (median 8% less over the 144 cases):
+
+- In saturated air 0.5 K or more above freezing, the melted mass is within -3% to +8% of the
+  reference, except with the snow inflow at 0.5 K and a step of 300 s, where it is up to 43%
+  less: the bound holds the rates of the start of the step, and the reference melts the snow
+  that arrives.
+- In saturated air 0.1 K above freezing, the cooling of the melting drives condensation,
+  which warms the cell and is not part of the bound: a step of 60 s melts 3% to 16% less
+  than the reference, and a step of 300 s up to 50% less.
+- In subsaturated air, the evaporation takes part of the cooling to freezing: one step
+  melts 0% to 41% less at 0.5 K (median 21% less), 6% to 38% less at 0.1 K, and between 10%
+  less and 15% more at 2 K.
+
+---
+
 ## Average 2-moment warm rain tendencies
 
 `bulk_microphysics_tendencies(LinearizedAverage(), Microphysics2Moment(), mp, tps, ρ, T, q_tot,
