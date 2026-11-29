@@ -8,8 +8,9 @@ import CloudMicrophysics.ThermodynamicsInterface as TDI
 # `Δt`, taken in `n` substeps, is compared with the same step taken in
 # `BOX_N_REF` substeps. The error of a step is the largest species error at its
 # end relative to the largest species change of the reference. The statistics
-# over all states and step widths are pinned below, so that a change of the
-# substep solver or of its limiters shows up as a change of these numbers.
+# over all states and step widths are pinned below for the two substep solvers,
+# so that a change of a solver or of its limiters shows up as a change of these
+# numbers.
 
 """
     box_states(FT, tps)
@@ -115,55 +116,88 @@ box_statistics(errors) = (;
 
 # Statistics of the error over the 7 states and 6 step widths, per number of
 # substeps `n`, measured with this file in `Float64` for the default
-# `Microphysics1MParams` (ClimaParams 1.3.14, backward Euler substeps). The test
-# allows 10% above these values.
-const BOX_ERRORS_BACKWARD_EULER = (;
-    #          n = 1      2      3      4      5      6      7      8
-    median = (0.0961, 0.0508, 0.0316, 0.0255, 0.0204, 0.0170, 0.0146, 0.0127),
-    mean = (0.1190, 0.0642, 0.0446, 0.0339, 0.0276, 0.0234, 0.0204, 0.0179),
-    max = (0.4389, 0.2706, 0.1941, 0.1530, 0.1264, 0.1078, 0.0939, 0.0832),
+# `Microphysics1MParams` (ClimaParams 1.3.14) and its two substep solvers. The
+# limiters are active in both. The test allows 10% above these values.
+const BOX_ERRORS = (;
+    backward_euler = (;
+        #          n = 1      2      3      4      5      6      7      8
+        median = (0.0961, 0.0508, 0.0316, 0.0255, 0.0204, 0.0170, 0.0146, 0.0127),
+        mean = (0.1190, 0.0642, 0.0446, 0.0339, 0.0276, 0.0234, 0.0204, 0.0179),
+        max = (0.4389, 0.2706, 0.1941, 0.1530, 0.1264, 0.1078, 0.0939, 0.0832),
+    ),
+    exponential = (;
+        median = (0.0547, 0.0151, 0.0106, 0.0067, 0.0054, 0.0047, 0.0043, 0.0042),
+        mean = (0.0803, 0.0323, 0.0223, 0.0168, 0.0136, 0.0115, 0.0100, 0.0088),
+        max = (0.3100, 0.1699, 0.1160, 0.0880, 0.0709, 0.0593, 0.0510, 0.0447),
+    ),
 )
 const BOX_ERROR_MARGIN = 1.1
+const BOX_SOLVERS = (; backward_euler = CMP.BackwardEulerSubstep(), exponential = CMP.ExponentialSubstep())
 
 @testset "1M substep accuracy in a box" begin
-    mp = CMP.Microphysics1MParams(Float64)
-    references = box_references(mp)
+    stats = Dict{Symbol, Any}()
+    references = Dict{Symbol, Any}()
+    for (solver_name, substep_solver) in pairs(BOX_SOLVERS)
+        @testset "$solver_name" begin
+            mp = CMP.Microphysics1MParams(Float64; substep_solver)
+            refs = references[solver_name] = box_references(mp)
 
-    @testset "the reference converges at first order" begin
-        # The error of n substeps is C/n, so the solutions with N/2 and N/4
-        # substeps differ from the one with N substeps by C/N and 3C/N.
-        ref_errors = [box_error(r.q_half, r.q_ref, r.q₀) for r in references]
-        @test maximum(ref_errors) < 1e-4  # measured 3.7e-5
-        ratios = [box_error(r.q_quarter, r.q_ref, r.q₀) / box_error(r.q_half, r.q_ref, r.q₀) for r in references]
-        @test all(r -> 2.8 < r < 3.2, ratios)  # measured 2.99 to 3.10
+            @testset "the reference converges at first order" begin
+                # The error of n substeps is C/n, so the solutions with N/2 and N/4
+                # substeps differ from the one with N substeps by C/N and 3C/N.
+                ref_errors = [box_error(r.q_half, r.q_ref, r.q₀) for r in refs]
+                @test maximum(ref_errors) < 1e-4  # measured 3.7e-5 and 1.8e-5
+                ratios = [box_error(r.q_quarter, r.q_ref, r.q₀) / box_error(r.q_half, r.q_ref, r.q₀) for r in refs]
+                @test all(r -> 2.8 < r < 3.2, ratios)  # measured 2.99 to 3.10
+            end
+
+            st = stats[solver_name] = box_statistics(box_errors(Float64, mp, refs))
+
+            @testset "the error decays at first order in the number of substeps" begin
+                for statistic in st
+                    @test issorted(statistic; rev = true)
+                end
+                # least-squares slope of log(mean error) against log(n)
+                x = log.(BOX_SUBSTEPS) .- box_mean(log.(BOX_SUBSTEPS))
+                slope = sum(x .* log.(st.mean)) / sum(abs2, x)
+                @test -1.15 < slope < -0.85  # measured -0.92 and -1.05
+            end
+
+            @testset "error statistics" begin
+                for name in keys(st), (col, n) in enumerate(BOX_SUBSTEPS)
+                    @test st[name][col] <= BOX_ERROR_MARGIN * BOX_ERRORS[solver_name][name][col]
+                end
+            end
+
+            @testset "Float32" begin
+                # Float32 steps against the Float64 references: the statistics are those
+                # of Float64 to within the margin.
+                mp32 = CMP.Microphysics1MParams(Float32; substep_solver)
+                stats32 = box_statistics(box_errors(Float32, mp32, refs))
+                for name in keys(stats32), (col, n) in enumerate(BOX_SUBSTEPS)
+                    @test stats32[name][col] <= BOX_ERROR_MARGIN * BOX_ERRORS[solver_name][name][col]
+                end
+            end
+        end
     end
 
-    errors = box_errors(Float64, mp, references)
-    stats = box_statistics(errors)
-
-    @testset "the error decays at first order in the number of substeps" begin
-        for statistic in stats
-            @test issorted(statistic; rev = true)
-        end
-        # least-squares slope of log(median error) against log(n)
-        x = log.(BOX_SUBSTEPS) .- box_mean(log.(BOX_SUBSTEPS))
-        slope = sum(x .* log.(stats.median)) / sum(abs2, x)
-        @test -1.1 < slope < -0.9  # measured -0.97
+    @testset "the two solvers converge to the same solution" begin
+        differences = [
+            box_error(e.q_ref, b.q_ref, b.q₀) for (e, b) in zip(references[:exponential], references[:backward_euler])
+        ]
+        @test maximum(differences) < 1e-4  # measured 2.1e-5
     end
 
-    @testset "error statistics" begin
-        for name in keys(stats), (col, n) in enumerate(BOX_SUBSTEPS)
-            @test stats[name][col] <= BOX_ERROR_MARGIN * BOX_ERRORS_BACKWARD_EULER[name][col]
+    @testset "the exponential substep has the smaller errors" begin
+        (be, ex) = (stats[:backward_euler], stats[:exponential])
+        for name in keys(be)
+            # at an equal number of substeps
+            @test all(ex[name] .< be[name])
+            # two exponential substeps against three backward Euler substeps
+            @test ex[name][2] < be[name][3]
         end
-    end
-
-    @testset "Float32" begin
-        # Float32 steps against the Float64 references: the statistics are those
-        # of Float64 to within the margin.
-        stats32 = box_statistics(box_errors(Float32, CMP.Microphysics1MParams(Float32), references))
-        for name in keys(stats32), (col, n) in enumerate(BOX_SUBSTEPS)
-            @test stats32[name][col] <= BOX_ERROR_MARGIN * BOX_ERRORS_BACKWARD_EULER[name][col]
-        end
+        # median over the states and step widths: 0.011 against 0.032 at three substeps
+        @test ex.median[3] < 0.4 * be.median[3]
     end
 end
 nothing

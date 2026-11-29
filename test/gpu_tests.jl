@@ -1285,6 +1285,18 @@ function test_gpu(FT)
             tendencies = Array(output)[1]
             TT.@test all(isfinite, tendencies)
         end
+        TT.@testset "1M average, exponential substep" begin
+            mp_1m_exp = CMP.Microphysics1MParams(FT; substep_solver = CMP.ExponentialSubstep())
+            kernel!(mp_1m_exp, tps, output, ρ, T, w, q_tot, q_lcl, q_icl, q_rai, q_sno, Δt; ndrange)
+            TT.@test allequal(Array(output))
+            expected = BMT.bulk_microphysics_tendencies(
+                BMT.LinearizedAverage(), BMT.Microphysics1Moment(), mp_1m_exp, tps,
+                map(x -> Array(x)[1], (ρ, T, w, q_tot, q_lcl, q_icl, q_rai, q_sno, Δt))...,
+            )
+            # the tendencies are differences of the species (up to 1e-2 kg/kg) over the step divided by its width
+            atol = 64 * eps(FT) * FT(1e-2) / Array(Δt)[1]
+            TT.@test all(map((a, b) -> isapprox(a, b; rtol = FT(1e-4), atol), Array(output)[1], expected))
+        end
 
         # 1M LinearizedAverageVerbose: rate of one process
         (; output) = setup_output(ndrange, FT)

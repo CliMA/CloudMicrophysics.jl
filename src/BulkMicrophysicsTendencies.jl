@@ -370,10 +370,12 @@ With the default option `JointVaporRelaxation` the four vapor-driven phase chang
 the linearization through the transfers solved by one joint, Γ-consistent relaxation of the
 shared vapor excess (`_joint_vapor_transfers`, Morrison & Milbrandt 2015, Appendix C), as
 [`JointVaporTransfer`](@ref) terms; with `PerProcessVaporRelaxation` the per-process terms
-stay as they are (`_vapor_terms`). Up to two backward Euler steps are then taken. The first, with
-the donor-based linearization of the terms, gives the realized transfers and the realized
-heating of all phase changes (with the latent-heat factors of the substep temperature
-update, `_latent_heating`). From them:
+stay as they are (`_vapor_terms`). The donor-based linearization of the terms is then advanced
+over the substep as the option `substep_solver` of the processes selects: by backward Euler
+steps with `BackwardEulerSubstep` (the default, `_backward_euler_donor_step`), or by its
+solution in time with `ExponentialSubstep` (`_exponential_donor_step`). A first solve gives
+the realized transfers and the realized heating of all phase changes (with the latent-heat
+factors of the substep temperature update, `_latent_heating`). From them:
 
 - vapor limiter: if the solved vapor would fall below the lower saturation at the updated
   temperature (linearized, `q_smin + λ_min ΔT`, `_saturation_state`), the vapor sources are
@@ -381,16 +383,16 @@ update, `_latent_heating`). From them:
   and lowers the saturation by `(Γ_min - 1) R`). This removes deposition that a pool exhausted
   within the substep (e.g. liquid taken by freezing) could not feed.
 - latent-heating limiter: if the realized heating or cooling of all phase changes exceeds
-  `max_latent_heating_rate × Δt`, the vapor sources are scaled by `f_lim` and the decays of every
-  donor's terms that change phase by the factor `f_k` of [`_donor_limiter_scale`](@ref), which
-  scales their realized transfer by `f_lim`; transfers within one phase are not scaled.
+  `max_latent_heating_rate × Δt`, the realized transfers of the terms that change phase are
+  scaled by `f_lim`; transfers within one phase are not scaled. In the exponential substep,
+  `f_lim` also bounds the mass lost to the vapor from pools that are refilled within the substep.
 
-The second step applies both factors; it is taken only when one of them is below 1, since it
-would otherwise repeat the first. Should the realized heating still exceed the bound
-(pools feeding each other) or the condensate grow by more than the available vapor, the
-substep tendencies and rates are scaled uniformly by `g_uniform` (heating and the vapor budget are
-linear in them, so both bounds are then met exactly; the condensate pools are non-negative by
-construction of the implicit decays). Negative species are clamped to zero on input.
+Each solver applies the two factors in its own way. Should the realized heating still exceed
+the bound (pools feeding each other in the backward Euler step) or the condensate grow by more
+than the available vapor, the substep tendencies and rates are scaled uniformly by `g_uniform`
+(heating and the vapor budget are linear in them, so both bounds are then met exactly; the
+condensate pools are non-negative by construction of the decays). Negative species are clamped
+to zero on input.
 
 # Arguments
 - `q`: species, as a [`Condensates1M`](@ref) [kg/kg].
@@ -406,15 +408,51 @@ construction of the implicit decays). Negative species are clamped to zero on in
     FT = eltype(q)
     q = max.(q, zero(FT))   # non-negative pools (hosts may pass slightly negative reconstructed values)
     q_min = TDI.TD.Parameters.q_min(tps)
+    solver = mp.processes.substep_solver
     state = _source_state(mp, tps, ρ, T, w, q_tot, q...)
     vapor = _vapor_source_terms(mp, tps, state)
     (vapor, sf) = _vapor_terms(_vapor_coupling(mp.processes), vapor, tps, ρ, T, q_tot, q, Δt, state.thermo)
-    init = (LinearizedTendency(Q), zero(q), (;))
-    (lin, Dpc, terms) = _foldl_source_terms(init, mp, tps, state, vapor) do (lin, Dpc, terms), new_terms
+    init = (LinearizedTendency(Q), (;))
+    (lin, terms) = _foldl_source_terms(init, mp, tps, state, vapor) do (lin, terms), new_terms
         @inline
-        donor_linearization!(lin, new_terms, q, q_min, Δt)
-        (lin, first(limiter_decay_totals(new_terms, q, q_min, Δt, (Dpc, zero(q)))), merge(terms, new_terms))
+        (donor_linearization!(lin, new_terms, q, q_min, Δt, solver), merge(terms, new_terms))
     end
+    (; q2, rates, α_cap, f_lim) = _donor_step(solver, mp, tps, lin, terms, q, sf, q_tot, q_min, Δt)
+    g_uniform = _uniform_scale(solver, mp, tps, q, q2, q_tot, Δt)
+
+    dq_dt = (q2 - q) * (g_uniform / Δt)
+    return (; dq_dt, rates = UU.unrolled_map(r -> g_uniform * r, rates), α_cap, f_lim, g_uniform)
+end
+
+"""
+    _donor_step(solver, mp, tps, lin, terms, q, sf, q_tot, q_min, Δt)
+
+Advance the species `q` over a substep of width `Δt` with the donor-based linearization `lin`
+of the `terms` and the vapor and latent-heating limiters of `linearized_step_1m`, and return
+`(; q2, rates, α_cap, f_lim)`: the species at the end of the substep, the rate of each term
+over it [kg/kg/s], and the factors of the two limiters. `sf` holds the saturation quantities
+of the vapor limiter (`_vapor_terms`).
+
+`_backward_euler_donor_step` and `_exponential_donor_step` describe the two solvers.
+"""
+@inline _donor_step(::CMP.BackwardEulerSubstep, args...) = _backward_euler_donor_step(args...)
+@inline _donor_step(::CMP.ExponentialSubstep, args...) = _exponential_donor_step(args...)
+
+"""
+    _backward_euler_donor_step(mp, tps, lin, terms, q, sf, q_tot, q_min, Δt)
+
+[`_donor_step`](@ref) with up to two backward Euler steps ([`backward_euler_solve`](@ref)).
+
+The first step gives the factors `α_cap` and `f_lim` of the limiters (`_limiter_factors`).
+The second step scales the vapor sources by `α_cap f_lim` and the decays of every donor's
+terms that change phase by the factor `f_k` of [`_donor_limiter_scale`](@ref), which scales
+their realized transfer by `f_lim`. It is taken only when one of the factors is below 1, since
+it would otherwise repeat the first.
+"""
+@inline function _backward_euler_donor_step(mp, tps, lin, terms, q::Q, sf, q_tot, q_min, Δt) where {Q}
+    FT = eltype(q)
+    # total decay of each donor by its terms that change phase
+    Dpc = first(limiter_decay_totals(terms, q, q_min, Δt))
     # A transfer changes phase if its donor (column of M) and its receiver (row) differ in phase. The decay of the
     # donor's other terms is the sum of its column over the other species of its phase: its total decay minus its
     # phase-change decay would lose it to rounding where the phase changes decay the donor much faster.
@@ -423,7 +461,8 @@ construction of the implicit decays). Negative species are clamped to zero on in
     is_diagonal = SA.SMatrix{length(Q), length(Q), Bool}(SA.I)
     Dcol = Q(vec(sum(ifelse.(.!changes_phase .& .!is_diagonal, lin.M, zero(FT)); dims = 1)))
     q1 = backward_euler_solve(lin, q, one(FT), Δt)
-    (; α_cap, f_lim, f_k) = _limiter_factors(mp, tps, lin, Dpc, Dcol, q, q1, sf, q_tot, Δt)
+    (; α_cap, f_lim) = _limiter_factors(mp, tps, lin, q, q1, sf, q_tot, Δt)
+    f_k = _donor_limiter_scale.(f_lim, Dpc, Dcol, Δt)
 
     # The second step scales the decays of the terms that change phase by the factor of their donor, which makes the
     # diagonal entry of a donor minus its total decay, f_k Dpc + Dcol; with both limiters inactive, it is the first.
@@ -434,11 +473,73 @@ construction of the implicit decays). Negative species are clamped to zero on in
         M_lim = ifelse.(is_diagonal, -D', ifelse.(changes_phase, f_k' .* lin.M, lin.M))
         backward_euler_solve(LinearizedTendency{Q, typeof(M_lim), typeof(lin.e)}(M_lim, lin.e), q, α_cap * f_lim, Δt)
     end
-    g_uniform = _uniform_scale(mp, tps, q, q2, q_tot, Δt)
+    rates = donor_rates(terms, q, q2, q2, α_cap * f_lim, q_min, Δt, f_k)
+    return (; q2, rates, α_cap, f_lim)
+end
 
-    dq_dt = (q2 - q) * (g_uniform / Δt)
-    rates = UU.unrolled_map(r -> g_uniform * r, donor_rates(terms, q, q2, α_cap * f_lim, q_min, Δt, f_k))
-    return (; dq_dt, rates, α_cap, f_lim, g_uniform)
+"""
+    _exponential_donor_step(mp, tps, lin, terms, q, sf, q_tot, q_min, Δt)
+
+[`_donor_step`](@ref) with the solution in time of the linearization
+([`exponential_solve`](@ref)). The matrix functions of the linearization are evaluated once
+([`ExponentialPropagator`](@ref)), and the limiters use that the solution is linear in the
+sources and in the initial species:
+
+- The solve with the unscaled sources gives the factor `α_cap` of the vapor limiter
+  (`_vapor_limiter_factor`), and the solve with the sources scaled by `α_cap` the species
+  `q_α` and their heating `ΔT_α`.
+- The substep ends at `f_lim q_α + (1 - f_lim) q_0`, where `q_0` is the end of the substep
+  without phase changes ([`exponential_solve_within_phase`](@ref)), which does not heat. The
+  realized transfer of every term that changes phase is then `f_lim` times that of the solve
+  with `α_cap`, also for pools that feed each other. The species are a convex combination of
+  two non-negative states, and the transfers within a phase act on the corresponding
+  combination of the means of the species.
+- `f_lim` is the smaller of two factors. The first, `min(1, ΔT_max / |ΔT_α|)`, bounds the
+  heating `f_lim ΔT_α` by `ΔT_max = max_latent_heating_rate × Δt`, to the rounding of the
+  species in `ΔT_α`. The second bounds the mass that the species lose to the vapor by what
+  their decays remove from the initial pools alone (`_vapor_sink_factor`).
+"""
+@inline function _exponential_donor_step(mp, tps, lin, terms, q::Q, sf, q_tot, q_min, Δt) where {Q}
+    FT = eltype(q)
+    propagator = ExponentialPropagator(lin, Δt)
+    (q1, _) = exponential_solve(propagator, q, lin.e)
+    α_cap = _vapor_limiter_factor(tps, lin, q, q1, sf, q_tot, Δt).α_cap
+    (q_α, q_α_mean) = exponential_solve(propagator, q, α_cap * lin.e)
+    f_heat = _heating_limiter_factor(mp, _latent_heating(q_α - q, tps), Δt)
+    f_lim = min(f_heat, _vapor_sink_factor(lin, q, q_α_mean, Δt))
+
+    (q_0, q_0_mean) = exponential_solve_within_phase(lin, q, Δt)
+    w = one(FT) - f_lim
+    q2 = f_lim * q_α + w * q_0
+    q_within = f_lim * q_α_mean + w * q_0_mean
+    q_phase = f_lim * q_α_mean
+    solver = CMP.ExponentialSubstep()
+    rates = donor_rates(terms, q, q_within, q_phase, α_cap * f_lim, q_min, Δt, one.(q), solver)
+    return (; q2, rates, α_cap, f_lim)
+end
+
+"""
+    _vapor_sink_factor(lin, q, q_mean, Δt)
+
+Factor that scales the mass lost to the vapor over an exponential substep to what the decays
+of the [`LinearizedTendency`](@ref) `lin` remove from the initial pools `q` alone; 1 if the
+substep loses less.
+
+The decay of a species to the vapor, `D`, is the negative sum of its column of `M`. It
+removes `q (1 - exp(-D Δt))` from the initial pool, which is the transfer that a matched decay
+represents (`_transfer_coefficients`), and `D q_mean Δt` over the substep with the mean
+`q_mean` of the species. The two differ where other species or sources refill the pool within
+the substep. A pool that the vapor exchange empties has a fast matched decay, which then also
+takes what the pool gains: rain that evaporates entirely into subsaturated air would lose the
+rain that autoconversion adds within the substep, and the vapor would end above saturation.
+"""
+@inline function _vapor_sink_factor((; M)::LinearizedTendency{Q}, q::Q, q_mean, Δt) where {Q}
+    FT = eltype(q)
+    D = max.(-Q(vec(sum(M; dims = 1))), zero(FT))
+    x = D * Δt
+    from_pools = sum(q .* x .* EI.phi1_neg.(x))  # q (1 - exp(-x))
+    realized = sum(x .* q_mean)
+    return ifelse(realized > from_pools, from_pools / max(realized, floatmin(FT)), one(FT))
 end
 
 """
@@ -494,17 +595,14 @@ end
 end
 
 """
-    _limiter_factors(mp, tps, lin, Dpc, Dcol, q, q1, sf, q_tot, Δt)
+    _vapor_limiter_factor(tps, lin, q, q1, sf, q_tot, Δt)
 
-Factors of the vapor limiter and of the latent-heating limiter of `linearized_step_1m`,
-from the first backward Euler step `q1` of the linearization `lin` of the terms at `q`,
-their decay totals `(Dpc, Dcol)` ([`limiter_decay_totals`](@ref)), and the saturation
-quantities `sf` of the vapor limiter (`q_smin`, `λ_min`, `Γ_min`, `q_tol` of
-`_saturation_state`): `(; α_cap, f_lim, f_k)`, the scale of the vapor sources, the scale of
-the realized heating, and the per-donor scale of the phase-change decays
-([`_donor_limiter_scale`](@ref)).
+Factor `α_cap` of the vapor limiter of `linearized_step_1m`, from the first solve `q1` of the
+linearization `lin` of the terms at `q` and the saturation quantities `sf` (`q_smin`, `λ_min`,
+`Γ_min`, `q_tol` of `_saturation_state`), together with the heating `ΔT1` of the first solve
+[K] and the sources `e` of `lin` as a state: `(; α_cap, ΔT1, e)`.
 """
-@inline function _limiter_factors(mp, tps, lin, Dpc, Dcol, q, q1, sf, q_tot, Δt)
+@inline function _vapor_limiter_factor(tps, lin, q, q1, sf, q_tot, Δt)
     FT = eltype(q)
     ΔT1 = _latent_heating(q1 - q, tps)
 
@@ -516,37 +614,66 @@ the realized heating, and the per-donor scale of the phase-change decays
     e = Condensates1M(lin.e...)
     Σe = sum(e) * Δt
     α_cap = ifelse(Σe > sf.q_tol, max(zero(FT), one(FT) - gap / (sf.Γ_min * max(Σe, sf.q_tol))), one(FT))
-
-    # latent-heating limiter on the realized heating (after the vapor limiter)
-    ΔT_α = ΔT1 - (one(FT) - α_cap) * _latent_heating(e, tps) * Δt
-    ΔT_max = mp.max_latent_heating_rate * Δt
-    f_lim = ifelse(abs(ΔT_α) > ΔT_max, ΔT_max / max(abs(ΔT_α), eps(FT)), one(FT))
-    f_k = _donor_limiter_scale.(f_lim, Dpc, Dcol, Δt)
-    return (; α_cap, f_lim, f_k)
+    return (; α_cap, ΔT1, e)
 end
 
 """
-    _uniform_scale(mp, tps, q, q2, q_tot, Δt)
+    _heating_limiter_factor(mp, ΔT, Δt)
 
-Uniform scale `g_uniform` of the substep tendencies of `linearized_step_1m` after its second
-backward Euler step `q2`: the smaller of the scale that bounds the realized heating by
-`max_latent_heating_rate × Δt` and the scale that keeps the condensate from growing by more
-than the available vapor; 1 when neither bound is exceeded.
+Factor that scales the temperature change `ΔT` [K] of the phase changes over a substep of width
+`Δt` to the bound `max_latent_heating_rate × Δt` of `mp`; 1 if `ΔT` is within the bound.
 """
-@inline function _uniform_scale(mp, tps, q, q2, q_tot, Δt)
-    FT = eltype(q)
-    # the per-donor scaling is exact for a donor whose pool is not refilled by another phase change; when
-    # pools feed each other the realized heating can still exceed the
-    # bound, in which case all substep tendencies are scaled uniformly to it (exact: heating is linear in them)
-    ΔT2 = _latent_heating(q2 - q, tps)
+@inline function _heating_limiter_factor(mp, ΔT, Δt)
+    FT = typeof(ΔT)
     ΔT_max = mp.max_latent_heating_rate * Δt
-    g_heat = ifelse(abs(ΔT2) > ΔT_max, ΔT_max / max(abs(ΔT2), eps(FT)), one(FT))
-    # hard positivity guard for the vapor: the condensate may not grow by more than the vapor available
-    # (the condensate pools are non-negative by construction of the implicit decays)
+    return ifelse(abs(ΔT) > ΔT_max, ΔT_max / max(abs(ΔT), eps(FT)), one(FT))
+end
+
+"""
+    _limiter_factors(mp, tps, lin, q, q1, sf, q_tot, Δt)
+
+Factors of the vapor limiter and of the latent-heating limiter of the backward Euler substep,
+from its first step `q1`: `(; α_cap, f_lim)`, the scale of the vapor sources
+(`_vapor_limiter_factor`) and the scale of the realized heating (`_heating_limiter_factor`).
+The heating after the vapor limiter is taken as that of the first step minus the heating of the
+sources that the vapor limiter removes.
+"""
+@inline function _limiter_factors(mp, tps, lin, q, q1, sf, q_tot, Δt)
+    FT = eltype(q)
+    (; α_cap, ΔT1, e) = _vapor_limiter_factor(tps, lin, q, q1, sf, q_tot, Δt)
+    ΔT_α = ΔT1 - (one(FT) - α_cap) * _latent_heating(e, tps) * Δt
+    return (; α_cap, f_lim = _heating_limiter_factor(mp, ΔT_α, Δt))
+end
+
+"""
+    _uniform_scale(solver, mp, tps, q, q2, q_tot, Δt)
+
+Uniform scale `g_uniform` of the substep tendencies of `linearized_step_1m` after the species
+`q2` of its `solver`: the scale that keeps the condensate from growing by more than the
+available vapor (`_vapor_budget_scale`) and, for the backward Euler substep, also the scale
+that bounds the realized heating by `max_latent_heating_rate × Δt`; 1 when no bound is exceeded.
+
+The per-donor scaling of the backward Euler substep is exact for a donor whose pool is not
+refilled by another phase change. When pools feed each other, the realized heating can still
+exceed the bound, and all substep tendencies are scaled uniformly to it (heating is linear in
+them). The exponential substep bounds the heating in its limiter (`_exponential_donor_step`).
+"""
+@inline _uniform_scale(::CMP.BackwardEulerSubstep, mp, tps, q, q2, q_tot, Δt) =
+    min(_heating_limiter_factor(mp, _latent_heating(q2 - q, tps), Δt), _vapor_budget_scale(q, q2, q_tot))
+@inline _uniform_scale(::CMP.ExponentialSubstep, mp, tps, q, q2, q_tot, Δt) = _vapor_budget_scale(q, q2, q_tot)
+
+"""
+    _vapor_budget_scale(q, q2, q_tot)
+
+Scale of the change of the species from `q` to `q2` that keeps the condensate from growing by
+more than the vapor `q_tot - sum(q)` available at the start of the substep; 1 if it grows by
+less. The condensate pools are non-negative by construction of the decays.
+"""
+@inline function _vapor_budget_scale(q, q2, q_tot)
+    FT = eltype(q)
     Δq_cond = sum(q2 - q)
     q_v0 = max(q_tot - sum(q), zero(FT))
-    g_vap = ifelse(Δq_cond > q_v0, q_v0 / max(Δq_cond, eps(FT)), one(FT))
-    return min(g_heat, g_vap)
+    return ifelse(Δq_cond > q_v0, q_v0 / max(Δq_cond, eps(FT)), one(FT))
 end
 
 """

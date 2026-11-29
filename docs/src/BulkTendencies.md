@@ -394,6 +394,76 @@ Negative species are clamped to zero on input.
 
 ---
 
+## Exponential substep
+
+The option `substep_solver = ExponentialSubstep()` of `Microphysics1MOptions` (default
+`BackwardEulerSubstep()`) replaces the backward Euler steps of the last two sections by the
+solution in time of the linearized tendency over the substep,
+
+```math
+\frac{dq}{dt} = M q + \alpha\, e, \qquad
+q(\Delta t) = e^{\Delta t M} q^n + \Delta t\, \varphi_1(\Delta t M)\, \alpha\, e, \qquad
+\bar q = \varphi_1(\Delta t M)\, q^n + \Delta t\, \varphi_2(\Delta t M)\, \alpha\, e ,
+```
+with $\varphi_1(z) = (e^z - 1)/z$, $\varphi_2(z) = (e^z - 1 - z)/z^2$ and $\bar q$ the mean of
+the species over the substep. A donor with the decay $D$ keeps $e^{-D\Delta t}$ of its pool, where
+the backward Euler step keeps $1/(1 + D\Delta t)$ (37% against 50% at $D\Delta t = 1$, 5% against
+25% at $D\Delta t = 3$).
+
+The solve uses the block structure of $M$ (next section). The cloud species are integrated
+exactly, with the exponential of their $2\times 2$ block and its $\varphi$ functions
+(`ExponentialIntegrators.metzler_2x2_exp_phi1_phi2`). The precipitation species are integrated
+exactly with the transfer from the cloud species at its mean rate over the substep,
+$M_{pc}\,\bar q_c$, as a constant source. The species then change by
+$q^{n+1} - q^n = \Delta t\,(M \bar q + \alpha e)$: a transfer moves mass at the rate
+$D\,\bar q_{\text{donor}}$, each transfer removes from its donor what it adds to its receiver,
+and all species stay non-negative.
+
+The decay matched to a negative vapor transfer $\Delta q$ of a pool $q$ is the one that removes
+$|\Delta q|$ under exponential decay when acting alone,
+$D = \ln\!\big(q / (q + \Delta q)\big)/\Delta t$.
+
+The limiters use that the solution is linear in the sources and in the initial species:
+
+- The vapor limiter scales the sources by $\alpha$ as above; the solve with the scaled sources
+  reuses the matrix functions and gives the species $q_\alpha$ and their heating $\Delta T_\alpha$.
+- The latent heating limiter ends the substep at
+  ```math
+  q^{n+1} = f\, q_\alpha + (1 - f)\, q_0, \qquad f \le \min\!\left(1, \frac{\Delta T_{\max}}{|\Delta T_\alpha|}\right),
+  ```
+  where $q_0$ is the end of the substep without phase changes (the transfers within a phase
+  only: autoconversion, accretion), which does not heat. The realized transfer of every
+  term that changes phase is $f$ times that of the solve with $\alpha$, and the heating is
+  $f\,\Delta T_\alpha$: the bound holds also for pools that feed each other, to the rounding
+  of the species in $\Delta T_\alpha$. The species are a convex combination of two
+  non-negative states.
+- The same factor $f$ bounds the mass lost to the vapor by what the decays remove from the
+  initial pools alone, $\sum_k q^n_k\,(1 - e^{-D^{\mathrm{vap}}_k \Delta t})$ with $D^{\mathrm{vap}}_k$ the
+  decay of species $k$ to the vapor. A pool that its vapor exchange empties has a fast matched
+  decay, which would also take what other species add to the pool within the substep (rain
+  from autoconversion in subsaturated air) and leave the vapor above saturation.
+- The uniform factor $g$ bounds the condensate growth by the vapor available.
+
+Accuracy in a box (`test/bulk_step_accuracy_tests.jl`): seven states (warm rain, evaporating
+rain, condensation onset, mixed phase, melting snow, ice cloud with snow, all four species),
+steps of 10 s to 600 s in $n$ substeps, against 20,000 substeps. The error of a step is the
+largest species error relative to the largest species change; the table gives its median, mean
+and maximum over the 42 cases, with the limiters active.
+
+| $n$ | Backward Euler | Exponential |
+|:--- |:--- |:--- |
+| 1 | 0.096, 0.119, 0.439 | 0.055, 0.080, 0.310 |
+| 2 | 0.051, 0.064, 0.271 | 0.015, 0.032, 0.170 |
+| 3 | 0.032, 0.045, 0.194 | 0.011, 0.022, 0.116 |
+| 8 | 0.013, 0.018, 0.083 | 0.004, 0.009, 0.045 |
+
+The gain is largest where decays dominate (melting snow, ice cloud with snow) and absent where
+the vapor relaxation dominates, which both solvers integrate with the same averaged excess.
+Both solvers are first order in $n$: the error that remains is that of the linearization held
+over the substep, since collection rates also depend on the receiver.
+
+---
+
 ## Sparse 4×4 structure
 
 The matrix $A = I/\Delta t - M$ of the implicit solve has a fixed sparse structure,
