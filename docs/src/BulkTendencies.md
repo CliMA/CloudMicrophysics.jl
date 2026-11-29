@@ -464,6 +464,38 @@ over the substep, since collection rates also depend on the receiver.
 
 ---
 
+## Average 2-moment warm rain tendencies
+
+`bulk_microphysics_tendencies(LinearizedAverage(), Microphysics2Moment(), mp, tps, ρ, T, q_tot,
+q_lcl, n_lcl, q_rai, n_rai, Δt, nsub)` returns the average tendencies of the 2-moment warm rain
+scheme over $\Delta t$, with the fields of the instantaneous method. Each of the `nsub` substeps
+uses the machinery of the exponential substep above for the masses of cloud liquid and rain:
+
+- The relaxation of cloud liquid toward saturation (timescale `condevap.τ_relax`, 10 s by
+  default) and rain evaporation relax the vapor excess over liquid together, with the averaged
+  excess of the joint relaxation. Cloud liquid approaches saturation monotonically for any
+  $\Delta t$, to the linearization of the saturation in the temperature change of the step
+  (below 1% of the excess for excesses up to 5% of the saturation content). The instantaneous
+  tendency holds the rate $(q_v - q_{\mathrm{sat}})/(\tau\Gamma)$ over the step, which passes
+  saturation for $\Delta t > \tau$ and oscillates with growing amplitude for
+  $\Delta t > 2\tau$: added over 30 s, an excess of $10^{-3}$ g/kg in a cloud of 0.5 g/kg
+  grows by more than a factor of 100 in twelve steps.
+- Autoconversion and accretion decay the cloud liquid and feed the rain.
+- The mass lost to the vapor is bounded as in the exponential substep, so rain that forms
+  within the substep does not evaporate past saturation.
+- Each number decays at the rate of its sinks and gains its sources; the rain drops from
+  autoconversion and the drops lost to evaporation are scaled by the realized fraction of the
+  mass of their process. The relaxation toward the limits of the mean particle mass is
+  integrated over the substep, so a number ends between its value and the nearest number
+  within the limits.
+
+The temperature changes between the substeps by the latent heat of the condensate, with the
+latent heat and the moist heat capacity of the factor $\Gamma$.
+The average tendencies are those of the warm rain processes; the scheme with P3 ice has the
+instantaneous method only.
+
+---
+
 ## Sparse 4×4 structure
 
 The matrix $A = I/\Delta t - M$ of the implicit solve has a fixed sparse structure,
