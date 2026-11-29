@@ -154,16 +154,39 @@ end
 @inline _matched_decay(::CMP.BackwardEulerSubstep, Δq, q_left, Δt) = -Δq / (q_left * Δt)
 @inline _matched_decay(::CMP.ExponentialSubstep, Δq, q_left, Δt) = log1p(max(zero(Δq), -Δq) / q_left) / Δt
 
-@inline function _add_donor_term!(lin, t::Transfer{Donor, Receiver}, q, q_min, Δt, solver) where {Donor, Receiver}
+"""
+    LinearizationPools{Q}
+
+The species at which the decays of the terms of a cell step are formed
+([`donor_coefficients`](@ref)), where they differ between the kinds of terms:
+
+- `rate`: the species at which the rates of the processes are evaluated. A [`Transfer`](@ref)
+  and a [`VaporExchange`](@ref) have the decay `S / q_rate` of their rate `S`.
+- `pool`: the mass available to a vapor transfer over the step. The decay matched to a
+  [`VaporRelaxation`](@ref) or [`JointVaporTransfer`](@ref) removes the transfer from it.
+
+A state `q` in place of the pools stands for `rate = pool = q`.
+"""
+struct LinearizationPools{Q}
+    rate::Q
+    pool::Q
+end
+@inline _pool(::Any, q) = q
+@inline _pool(::Union{Transfer, VaporExchange}, pools::LinearizationPools) = pools.rate
+@inline _pool(::Union{VaporRelaxation, JointVaporTransfer}, pools::LinearizationPools) = pools.pool
+
+@inline function _add_donor_term!(lin, t::Transfer{Donor, Receiver}, pools, q_min, Δt, solver) where {Donor, Receiver}
+    q = _pool(t, pools)
     (_, D) = donor_coefficients(t, q, q_min, Δt, one.(q), solver)
     lin[Donor, Donor] -= D
     lin[Receiver, Donor] += D
     return nothing
 end
 @inline function _add_donor_term!(
-    lin, t::Union{VaporExchange{Condensate}, VaporRelaxation{Condensate}, JointVaporTransfer{Condensate}}, q, q_min, Δt,
-    solver,
+    lin, t::Union{VaporExchange{Condensate}, VaporRelaxation{Condensate}, JointVaporTransfer{Condensate}}, pools,
+    q_min, Δt, solver,
 ) where {Condensate}
+    q = _pool(t, pools)
     (s, D) = donor_coefficients(t, q, q_min, Δt, one.(q), solver)
     lin[Condensate] += s
     lin[Condensate, Condensate] -= D
@@ -183,13 +206,16 @@ one of the species, and `s` to the entry of `e` of its receiver.
 
 # Arguments
 - `terms`: `NamedTuple` of process terms, such as the output of `_microphysics_source_terms`.
-- `q`: species, such as a [`Condensates1M`](@ref) [kg/kg].
+- `q`: species, such as a [`Condensates1M`](@ref) [kg/kg], or the [`LinearizationPools`](@ref) of a
+  cell step.
 - `q_min`: lower bound of the donor in the decay coefficients [kg/kg].
 - `Δt`: width of the substep [s].
 - `solver`: substep solver, which sets the decay matched to a vapor transfer.
 """
 @inline donor_linearization(terms, q::Q, q_min, Δt, solver = CMP.BackwardEulerSubstep()) where {Q} =
     donor_linearization!(LinearizedTendency(Q), terms, q, q_min, Δt, solver)
+@inline donor_linearization(terms, pools::LinearizationPools{Q}, q_min, Δt, solver) where {Q} =
+    donor_linearization!(LinearizedTendency(Q), terms, pools, q_min, Δt, solver)
 @inline donor_linearization!(lin, terms, q, q_min, Δt, solver = CMP.BackwardEulerSubstep()) =
     (UU.unrolled_foreach(t -> (@inline; _add_donor_term!(lin, t, q, q_min, Δt, solver)), values(terms)); lin)
 
@@ -237,39 +263,45 @@ the donor's terms that change phase and `Dcol` that of its other terms
 end
 
 """
-    donor_rates(terms, q, q_within, q_phase, α, q_min, Δt, f_k = one.(q), solver = BackwardEulerSubstep())
+    donor_rates(
+        terms, q, q_within, q_phase, q_vapor, α, q_min, Δt, f_k = one.(q), solver = BackwardEulerSubstep(),
+    )
 
 Return the rate of each term over a donor-based substep of width `Δt` that starts from `q`.
 
-`q_within` and `q_phase` hold the species that the decays act on over the substep: `q_within`
-for the transfers within a phase, and `q_phase` for the terms that change phase
-(`_changes_phase`). For the backward Euler step, both are the species at its end. For the
-exponential step, they are means of the species over the substep
-(`_exponential_donor_step`). The rates are positive in the direction of the term [kg/kg/s].
-With the coefficients of [`donor_coefficients`](@ref) (with the decays scaled by the optional
-`f_k`) and the factor `α` that scales the source `e` [-], the rate is:
+`q_within`, `q_phase` and `q_vapor` hold the species that the decays act on over the substep:
+`q_within` for the transfers within a phase, `q_phase` for the transfers that change phase
+(`_changes_phase`), and `q_vapor` for the exchanges with the vapor. For the backward Euler
+step, all three are the species at its end. For the exponential step, they are means of the
+species over the substep (`_exponential_cell_solve`). `q` holds the species at which the
+decays were formed, or their [`LinearizationPools`](@ref). The rates are positive in the
+direction of the term [kg/kg/s]. With the coefficients of [`donor_coefficients`](@ref) (with
+the decays scaled by the optional `f_k`) and the factor `α` that scales the source `e` [-],
+the rate is:
 - `Transfer(:Donor => :Receiver, S)`: `D q_phase[Donor]` if it changes phase, and
   `D q_within[Donor]` otherwise.
 - `VaporExchange(:Condensate, S)` and `VaporRelaxation(:Condensate, S, τ)`:
-  `α s - D q_phase[Condensate]`.
+  `α s - D q_vapor[Condensate]`.
 
 [`species_tendency`](@ref) of the terms with these rates is the change of the species over the
 substep divided by `Δt`.
 """
 @inline donor_rates(
-    terms, q, q_within, q_phase, α, q_min, Δt, f_k = one.(q), solver = CMP.BackwardEulerSubstep(),
-) = UU.unrolled_map(t -> _donor_rate(t, q, q_within, q_phase, α, q_min, Δt, f_k, solver), terms)
+    terms, q, q_within, q_phase, q_vapor, α, q_min, Δt, f_k = one.(q_within), solver = CMP.BackwardEulerSubstep(),
+) = UU.unrolled_map(t -> _donor_rate(t, q, q_within, q_phase, q_vapor, α, q_min, Δt, f_k, solver), terms)
 
-@inline function _donor_rate(t::Transfer{Donor}, q, q_within, q_phase, _, q_min, Δt, f_k, solver) where {Donor}
-    (_, D) = donor_coefficients(t, q, q_min, Δt, f_k, solver)
+@inline function _donor_rate(
+    t::Transfer{Donor}, pools, q_within, q_phase, _, _, q_min, Δt, f_k, solver,
+) where {Donor}
+    (_, D) = donor_coefficients(t, _pool(t, pools), q_min, Δt, f_k, solver)
     return D * ifelse(_changes_phase(t), q_phase[Donor], q_within[Donor])
 end
 @inline function _donor_rate(
-    t::Union{VaporExchange{Condensate}, VaporRelaxation{Condensate}, JointVaporTransfer{Condensate}}, q, q_within,
-    q_phase, α, q_min, Δt, f_k, solver,
+    t::Union{VaporExchange{Condensate}, VaporRelaxation{Condensate}, JointVaporTransfer{Condensate}}, pools,
+    _, _, q_vapor, α, q_min, Δt, f_k, solver,
 ) where {Condensate}
-    (s, D) = donor_coefficients(t, q, q_min, Δt, f_k, solver)
-    return α * s - D * q_phase[Condensate]
+    (s, D) = donor_coefficients(t, _pool(t, pools), q_min, Δt, f_k, solver)
+    return α * s - D * q_vapor[Condensate]
 end
 
 """
@@ -338,10 +370,12 @@ end
 
 """
     ExponentialPropagator
-    ExponentialPropagator(lin, Δt)
+    ExponentialPropagator(lin, Δt, D_sed = zero(lin.e))
 
 Matrix functions of the solution in time of the [`LinearizedTendency`](@ref) `lin` of the
-1-moment species over a substep of width `Δt`, for [`exponential_solve`](@ref).
+1-moment species over a substep of width `Δt`, for [`exponential_solve`](@ref). The optional
+`D_sed` holds a further decay rate of each species [1/s], such as that of sedimentation out of
+a cell, which is subtracted from the diagonal of `M`.
 
 With the cloud species `c = (q_lcl, q_icl)` and the precipitation species
 `p = (q_rai, q_sno)`, the system `dq/dt = M q + b` is block lower triangular:
@@ -365,10 +399,13 @@ struct ExponentialPropagator{Q, F, MT, FT}
     M_pc::MT
     Δt::FT
 end
-@inline function ExponentialPropagator((; M)::LinearizedTendency{Q}, Δt) where {Q <: Condensates1M}
+@inline function ExponentialPropagator(
+    lin::LinearizedTendency{Q}, Δt, D_sed = zero(lin.e),
+) where {Q <: Condensates1M}
+    (; M) = lin
     (c, p) = _cloud_and_precip_indices(Q)
-    cloud = _metzler_block_functions(M[c, c], Δt)
-    precip = _metzler_block_functions(M[p, p], Δt)
+    cloud = _metzler_block_functions(M[c, c], D_sed[c], Δt)
+    precip = _metzler_block_functions(M[p, p], D_sed[p], Δt)
     M_pc = M[p, c]
     return ExponentialPropagator{Q, typeof(cloud), typeof(M_pc), typeof(Δt)}(cloud, precip, M_pc, Δt)
 end
@@ -383,9 +420,10 @@ end
 # `p = (q_rai, q_sno)`, in the order of the fields of `Condensates1M`
 @inline _from_cloud_and_precip(::Type{Q}, c, p) where {Q <: Condensates1M} = Q(c[1], c[2], p[1], p[2])
 
-# matrix functions of a `2 × 2` diagonal block of `M`, whose off-diagonal entries are part of the decay of their
-# donor on the diagonal
-@inline _metzler_block_functions(M, Δt) = EI.metzler_2x2_exp_phi1_phi2(-M[1, 1], -M[2, 2], M[2, 1], M[1, 2], Δt)
+# matrix functions of a `2 × 2` diagonal block of `M` with the further decays `D` of its two species; the
+# off-diagonal entries of the block are part of the decay of their donor on the diagonal
+@inline _metzler_block_functions(M, D, Δt) =
+    EI.metzler_2x2_exp_phi1_phi2(-M[1, 1] + D[1], -M[2, 2] + D[2], M[2, 1], M[1, 2], Δt)
 
 # end state and mean over the substep of `dy/dt = M y + b` from the matrix functions of `M`
 @inline _exponential_block_solve((E, Φ₁, Φ₂), y, b, Δt) = (E * y + Δt * (Φ₁ * b), Φ₁ * y + Δt * (Φ₂ * b))
@@ -418,28 +456,39 @@ the species stay non-negative for `q ≥ 0` and `b ≥ 0`. The solution is linea
 end
 
 """
-    exponential_solve_within_phase(lin, q, Δt)
+    exponential_solve_within_phase(lin, q, Δt, S_in = zero(q), D_sed = zero(q))
 
 Return `(q_new, q_mean)` as [`exponential_solve`](@ref), for the transfers within a phase of
 the [`LinearizedTendency`](@ref) `lin` alone: the terms that change phase and the sources of
-`lin` are left out, so the step neither heats nor exchanges mass with the vapor.
+`lin` are left out, so the step neither heats nor exchanges mass with the vapor. The optional
+`S_in` and `D_sed` are a source [kg/kg/s] and a further decay rate [1/s] of each species, such
+as the sedimentation into and out of a cell.
 
 The two species of a pair (cloud liquid and cloud ice, rain and snow) differ in phase, so the
-transfers within a phase go from a cloud species to the precipitation species of its phase.
-A cloud species with the sum `D` of these transfers goes to `exp(-D Δt) c`, with the mean
-`φ₁(-D Δt) c` over the substep, and the precipitation species gain what the cloud species lose,
-at a constant rate.
+transfers within a phase go from a cloud species to the precipitation species of its phase,
+and each species decays on its own: a cloud species at the sum of these transfers and of its
+`D_sed`, a precipitation species at its `D_sed`. The precipitation species gain what the
+cloud species lose to them, at its mean rate over the substep.
 """
-@inline function exponential_solve_within_phase((; M)::LinearizedTendency{Q}, q::Q, Δt) where {Q <: Condensates1M}
+@inline function exponential_solve_within_phase(
+    (; M)::LinearizedTendency{Q}, q::Q, Δt, S_in = zero(q), D_sed = zero(q),
+) where {Q <: Condensates1M}
     FT = eltype(q)
     (c, p) = _cloud_and_precip_indices(Q)
     is_ice = SA.SVector(map(_is_ice, fieldnames(Q)))
     M_pc = ifelse.(is_ice[p] .== is_ice[c]', M[p, c], zero(FT))  # transfers within a phase
-    D = vec(sum(M_pc; dims = 1))
+    D_c = vec(sum(M_pc; dims = 1)) + D_sed[c]
 
-    f_c = map(x -> EI.exp_phi1_phi2_neg(x), D * Δt)
-    c_new = map((f, y) -> f[1] * y, f_c, q[c])
-    c_mean = map((f, y) -> f[2] * y, f_c, q[c])
-    Δp = Δt * (M_pc * c_mean)
-    return (_from_cloud_and_precip(Q, c_new, q[p] + Δp), _from_cloud_and_precip(Q, c_mean, q[p] + Δp / 2))
+    (c_new, c_mean) = _decay_solve(D_c, q[c], S_in[c], Δt)
+    (p_new, p_mean) = _decay_solve(D_sed[p], q[p], S_in[p] + M_pc * c_mean, Δt)
+    return (_from_cloud_and_precip(Q, c_new, p_new), _from_cloud_and_precip(Q, c_mean, p_mean))
+end
+
+# end state and mean over the substep of species `y` that each decay at their rate `D` and have the constant
+# source `b`: `y_new = exp(-D Δt) y + Δt φ₁(-D Δt) b`, `y_mean = φ₁(-D Δt) y + Δt φ₂(-D Δt) b`
+@inline function _decay_solve(D, y, b, Δt)
+    f = map(x -> EI.exp_phi1_phi2_neg(x), D * Δt)
+    y_new = map((f, y, b) -> f[1] * y + Δt * f[2] * b, f, y, b)
+    y_mean = map((f, y, b) -> f[2] * y + Δt * f[3] * b, f, y, b)
+    return (y_new, y_mean)
 end

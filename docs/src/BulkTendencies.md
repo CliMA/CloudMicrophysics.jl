@@ -438,12 +438,14 @@ The limiters use that the solution is linear in the sources and in the initial s
   $f\,\Delta T_\alpha$: the bound holds also for pools that feed each other, to the rounding
   of the species in $\Delta T_\alpha$. The species are a convex combination of two
   non-negative states.
-- The same factor $f$ bounds the mass lost to the vapor by what the decays remove from the
-  initial pools alone, $\sum_k q^n_k\,(1 - e^{-D^{\mathrm{vap}}_k \Delta t})$ with $D^{\mathrm{vap}}_k$ the
-  decay of species $k$ to the vapor. A pool that its vapor exchange empties has a fast matched
-  decay, which would also take what other species add to the pool within the substep (rain
-  from autoconversion in subsaturated air) and leave the vapor above saturation.
-- The uniform factor $g$ bounds the condensate growth by the vapor available.
+- The mass that each species loses to the vapor is bounded by what its decay removes from its
+  initial pool alone, $q^n_k\,(1 - e^{-D^{\mathrm{vap}}_k \Delta t})$ with $D^{\mathrm{vap}}_k$ the decay
+  of species $k$ to the vapor; the mass beyond the bound stays in the species. A pool that its
+  vapor exchange empties has a fast matched decay, which would also take what other species
+  add to the pool within the substep (rain from autoconversion in subsaturated air) and leave
+  the vapor above saturation. The bound applies in both solves, so the vapor limiter sees
+  the vapor that the bounded sinks leave.
+- The factor $f$ also bounds the gain of the condensate by the vapor available.
 
 Accuracy in a box (`test/bulk_step_accuracy_tests.jl`): seven states (warm rain, evaporating
 rain, condensation onset, mixed phase, melting snow, ice cloud with snow, all four species),
@@ -453,10 +455,10 @@ and maximum over the 42 cases, with the limiters active.
 
 | $n$ | Backward Euler | Exponential |
 |:--- |:--- |:--- |
-| 1 | 0.096, 0.119, 0.439 | 0.055, 0.080, 0.310 |
-| 2 | 0.051, 0.064, 0.271 | 0.015, 0.032, 0.170 |
-| 3 | 0.032, 0.045, 0.194 | 0.011, 0.022, 0.116 |
-| 8 | 0.013, 0.018, 0.083 | 0.004, 0.009, 0.045 |
+| 1 | 0.096, 0.119, 0.439 | 0.055, 0.081, 0.310 |
+| 2 | 0.051, 0.064, 0.271 | 0.016, 0.033, 0.170 |
+| 3 | 0.032, 0.045, 0.194 | 0.009, 0.023, 0.116 |
+| 8 | 0.013, 0.018, 0.083 | 0.003, 0.009, 0.045 |
 
 The gain is largest where decays dominate (melting snow, ice cloud with snow) and absent where
 the vapor relaxation dominates, which both solvers integrate with the same averaged excess.

@@ -390,8 +390,7 @@ factors of the substep temperature update, `_latent_heating`). From them:
   within the substep (e.g. liquid taken by freezing) could not feed.
 - latent-heating limiter: if the realized heating or cooling of all phase changes exceeds
   `max_latent_heating_rate × Δt`, the realized transfers of the terms that change phase are
-  scaled by `f_lim`; transfers within one phase are not scaled. In the exponential substep,
-  `f_lim` also bounds the mass lost to the vapor from pools that are refilled within the substep.
+  scaled by `f_lim`; transfers within one phase are not scaled.
 
 Each solver applies the two factors in its own way. Should the realized heating still exceed
 the bound (pools feeding each other in the backward Euler step) or the condensate grow by more
@@ -479,7 +478,7 @@ it would otherwise repeat the first.
         M_lim = ifelse.(is_diagonal, -D', ifelse.(changes_phase, f_k' .* lin.M, lin.M))
         backward_euler_solve(LinearizedTendency{Q, typeof(M_lim), typeof(lin.e)}(M_lim, lin.e), q, α_cap * f_lim, Δt)
     end
-    rates = donor_rates(terms, q, q2, q2, α_cap * f_lim, q_min, Δt, f_k)
+    rates = donor_rates(terms, q, q2, q2, q2, α_cap * f_lim, q_min, Δt, f_k)
     return (; q2, rates, α_cap, f_lim)
 end
 
@@ -491,9 +490,12 @@ end
 ([`ExponentialPropagator`](@ref)), and the limiters use that the solution is linear in the
 sources and in the initial species:
 
+- The mass that each species loses to the vapor in a solve is bounded by what its decay
+  removes from its initial pool alone (`_vapor_sink_bound`); the mass beyond the bound stays
+  in the species.
 - The solve with the unscaled sources gives the factor `α_cap` of the vapor limiter
-  (`_vapor_limiter_factor`), and the solve with the sources scaled by `α_cap` the species
-  `q_α` and their heating `ΔT_α`.
+  (`_vapor_limiter_α`), and the solve with the sources scaled by `α_cap` the species `q_α` and
+  their heating `ΔT_α`.
 - The substep ends at `f_lim q_α + (1 - f_lim) q_0`, where `q_0` is the end of the substep
   without phase changes ([`exponential_solve_within_phase`](@ref)), which does not heat. The
   realized transfer of every term that changes phase is then `f_lim` times that of the solve
@@ -502,50 +504,124 @@ sources and in the initial species:
   combination of the means of the species.
 - `f_lim` is the smaller of two factors. The first, `min(1, ΔT_max / |ΔT_α|)`, bounds the
   heating `f_lim ΔT_α` by `ΔT_max = max_latent_heating_rate × Δt`, to the rounding of the
-  species in `ΔT_α`. The second bounds the mass that the species lose to the vapor by what
-  their decays remove from the initial pools alone (`_vapor_sink_factor`).
+  species in `ΔT_α`. The second bounds the gain of the condensate by the vapor available at
+  the start of the substep.
+
+The substep is the cell step without sedimentation (`_exponential_cell_solve`).
 """
 @inline function _exponential_donor_step(mp, tps, lin, terms, q::Q, sf, q_tot, q_min, Δt) where {Q}
     FT = eltype(q)
-    propagator = ExponentialPropagator(lin, Δt)
-    (q1, _) = exponential_solve(propagator, q, lin.e)
-    α_cap = _vapor_limiter_factor(tps, lin, q, q1, sf, q_tot, Δt).α_cap
-    (q_α, q_α_mean) = exponential_solve(propagator, q, α_cap * lin.e)
-    f_heat = _heating_limiter_factor(mp, _latent_heating(q_α - q, tps), Δt)
-    f_lim = min(f_heat, _vapor_sink_factor(lin, q, q_α_mean, Δt))
-
-    (q_0, q_0_mean) = exponential_solve_within_phase(lin, q, Δt)
-    w = one(FT) - f_lim
-    q2 = f_lim * q_α + w * q_0
-    q_within = f_lim * q_α_mean + w * q_0_mean
-    q_phase = f_lim * q_α_mean
-    solver = CMP.ExponentialSubstep()
-    rates = donor_rates(terms, q, q_within, q_phase, α_cap * f_lim, q_min, Δt, one.(q), solver)
-    return (; q2, rates, α_cap, f_lim)
+    ΔT_max = mp.max_latent_heating_rate * Δt
+    return _exponential_cell_solve(
+        ReferenceHeating(tps), ΔT_max, FT(Inf), lin, terms, q, q, zero(q), zero(q), sf, q_tot, q_min, Δt,
+    )
 end
 
 """
-    _vapor_sink_factor(lin, q, q_mean, Δt)
+    _exponential_cell_solve(heating, ΔT_max, melt_max, lin, terms, q, pools, S_in, D_sed, sf, q_tot, q_min, Δt)
 
-Factor that scales the mass lost to the vapor over an exponential substep to what the decays
-of the [`LinearizedTendency`](@ref) `lin` remove from the initial pools `q` alone; 1 if the
-substep loses less.
+The solution in time of the donor-based linearization `lin` of the `terms` over a step of
+width `Δt`, with the sources `S_in` [kg/kg/s] and the decay rates `D_sed` [1/s] of the
+sedimentation into and out of a cell, and with the limiters of `_exponential_donor_step`,
+which is this solve without sedimentation. Returns `(; q2, q_mean, rates, α_cap, f_lim)`: the
+species at the end of the step, the means over the step that the transfers within a phase
+act on (the species leave the cell at the rate `D_sed q_mean`), the rate of each term
+[kg/kg/s], and the factors of the vapor limiter and of the phase changes.
+
+The limiters act on the microphysical change of the species, `q_new - q - S_in Δt + D_sed
+q_mean Δt`, which leaves out the sedimentation:
+
+- `heating` gives the temperature change of the phase changes ([`phase_change_ΔT`](@ref)) for
+  the vapor limiter and for the bound `ΔT_max` [K] on it (`_heating_factor`).
+- `melt_max` bounds the mass of ice that melts [kg/kg] (`_bound_melt`).
+- The condensate gains at most the vapor `q_tot - sum(q)` of the start of the step.
+- The mass that each species loses to the vapor is bounded by what its decay removes from
+  the pool `q + S_in Δt` (`_vapor_sink_bound`); the mass beyond the bound stays in the species.
+
+`pools` holds the species at which the decays of the terms were formed
+([`LinearizationPools`](@ref), or `q`), and `sf` the saturation quantities of the vapor
+limiter (`_vapor_terms`).
+"""
+@inline function _exponential_cell_solve(
+    heating, ΔT_max, melt_max, lin, terms, q::Q, pools, S_in, D_sed, sf, q_tot, q_min, Δt,
+) where {Q}
+    FT = eltype(q)
+    e = Q(lin.e...)
+    inflow = S_in * Δt
+    propagator = ExponentialPropagator(lin, Δt, D_sed)
+    # change of the species by the microphysics, from their end state and their mean over the step
+    microphysical_change(q_end, q_mean) = q_end - q - inflow + D_sed .* q_mean * Δt
+
+    # In both solves, the excess of the vapor sinks over their transfers stays in the species: the vapor limiter
+    # sees the vapor that the bounded sinks leave.
+    (q1, q1_mean) = exponential_solve(propagator, q, e + S_in)
+    q1 += last(_vapor_sink_bound(lin, q + inflow, q1_mean, Δt))
+    Δq1 = microphysical_change(q1, q1_mean)
+    q_v1 = q_tot - sum(q1) + sum(inflow - D_sed .* q1_mean * Δt)
+    α_cap = _vapor_limiter_α(phase_change_ΔT(heating, Δq1), q_v1, e, sf, Δt)
+
+    (q_α, q_α_mean) = exponential_solve(propagator, q, α_cap * e + S_in)
+    (sink_fraction, sink_excess) = _vapor_sink_bound(lin, q + inflow, q_α_mean, Δt)
+    q_α += sink_excess
+    Δq_α = microphysical_change(q_α, q_α_mean)
+    f_lim = min(
+        _heating_factor(heating, Δq_α, ΔT_max),
+        _bounded_fraction(_melted_mass(lin, q_α_mean, Δt), melt_max),
+        _bounded_fraction(sum(Δq_α), max(q_tot - sum(q), zero(FT))),
+    )
+
+    (q_0, q_0_mean) = exponential_solve_within_phase(lin, q, Δt, S_in, D_sed)
+    w = one(FT) - f_lim
+    q2 = f_lim * q_α + w * q_0
+    q_mean = f_lim * q_α_mean + w * q_0_mean
+    q_phase = f_lim * q_α_mean
+    q_vapor = sink_fraction .* q_phase
+    solver = CMP.ExponentialSubstep()
+    rates = donor_rates(terms, pools, q_mean, q_phase, q_vapor, α_cap * f_lim, q_min, Δt, one.(q), solver)
+    return (; q2, q_mean, rates, α_cap, f_lim)
+end
+
+# fraction of `x` that is within the bound `x_max ≥ 0`; 1 if `x ≤ x_max`
+@inline _bounded_fraction(x, x_max) = ifelse(x > x_max, x_max / max(x, floatmin(typeof(x))), one(x))
+
+"""
+    _melted_mass(lin, q_mean, Δt)
+
+Mass of ice that melts over a step of width `Δt` [kg/kg]: the transfers of the
+[`LinearizedTendency`](@ref) `lin` from the ice species to the liquid species, acting on the
+means `q_mean` of the species over the step.
+"""
+@inline function _melted_mass((; M)::LinearizedTendency{Q}, q_mean, Δt) where {Q}
+    FT = eltype(q_mean)
+    is_ice = SA.SVector(map(_is_ice, fieldnames(Q)))
+    M_melt = ifelse.(.!is_ice .& is_ice', M, zero(FT))  # rows of liquid receivers, columns of ice donors
+    return sum(M_melt * q_mean) * Δt
+end
+
+"""
+    _vapor_sink_bound(lin, q, q_mean, Δt)
+
+Bound of the mass that each species loses to the vapor over an exponential substep by what its
+decay removes from its pool `q` alone. Returns `(fraction, excess)`, two states like `q`: the
+fraction of the loss of each species within the bound, and the mass beyond it [kg/kg], which
+stays in the species.
 
 The decay of a species to the vapor, `D`, is the negative sum of its column of `M`. It
-removes `q (1 - exp(-D Δt))` from the initial pool, which is the transfer that a matched decay
+removes `q (1 - exp(-D Δt))` from the pool `q`, which is the transfer that a matched decay
 represents (`_transfer_coefficients`), and `D q_mean Δt` over the substep with the mean
 `q_mean` of the species. The two differ where other species or sources refill the pool within
 the substep. A pool that the vapor exchange empties has a fast matched decay, which then also
 takes what the pool gains: rain that evaporates entirely into subsaturated air would lose the
 rain that autoconversion adds within the substep, and the vapor would end above saturation.
 """
-@inline function _vapor_sink_factor((; M)::LinearizedTendency{Q}, q::Q, q_mean, Δt) where {Q}
+@inline function _vapor_sink_bound((; M)::LinearizedTendency{Q}, q::Q, q_mean, Δt) where {Q}
     FT = eltype(q)
-    D = max.(-Q(vec(sum(M; dims = 1))), zero(FT))
-    x = D * Δt
-    from_pools = sum(q .* x .* EI.phi1_neg.(x))  # q (1 - exp(-x))
-    realized = sum(x .* q_mean)
-    return ifelse(realized > from_pools, from_pools / max(realized, floatmin(FT)), one(FT))
+    x = max.(-Q(vec(sum(M; dims = 1))), zero(FT)) * Δt
+    from_pool = q .* x .* EI.phi1_neg.(x)  # q (1 - exp(-x))
+    realized = x .* q_mean
+    is_within = realized .<= from_pool
+    fraction = ifelse.(is_within, one(FT), from_pool ./ max.(realized, floatmin(FT)))
+    return (fraction, ifelse.(is_within, zero(FT), realized - from_pool))
 end
 
 """
@@ -614,18 +690,25 @@ linearization `lin` of the terms at `q` and the saturation quantities `sf` (`q_s
 [K] and the sources `e` of `lin` as a state: `(; α_cap, ΔT1, e)`.
 """
 @inline function _vapor_limiter_factor(tps, lin, q, q1, sf, q_tot, Δt)
-    FT = eltype(q)
     ΔT1 = _latent_heating(q1 - q, tps)
-
-    # vapor limiter on the solved state: the sources may not leave less vapor than the lower
-    # saturation at the corrected temperature (linearized in ΔT); scaling the sources by α raises
-    # the vapor by (1-α) Σe and lowers the floor by (Γ_min-1)(1-α) Σe, hence Γ_min below
-    q_v1 = q_tot - sum(q1)
-    gap = max(zero(FT), sf.q_smin + sf.λ_min * ΔT1 - q_v1)
     e = Condensates1M(lin.e...)
+    return (; α_cap = _vapor_limiter_α(ΔT1, q_tot - sum(q1), e, sf, Δt), ΔT1, e)
+end
+
+"""
+    _vapor_limiter_α(ΔT1, q_v1, e, sf, Δt)
+
+Factor `α_cap` of the vapor limiter from the temperature change `ΔT1` [K] and the vapor `q_v1`
+[kg/kg] of a solve with the unscaled vapor sources `e` [kg/kg/s], and the saturation quantities
+`sf`: the sources may not leave less vapor than the lower saturation at the changed temperature
+(linearized in `ΔT1`). Scaling the sources by `α` raises the vapor by `(1 - α) Σe Δt` and lowers
+the saturation by `(Γ_min - 1) (1 - α) Σe Δt`, hence `Γ_min` in the factor.
+"""
+@inline function _vapor_limiter_α(ΔT1, q_v1, e, sf, Δt)
+    FT = typeof(q_v1)
+    gap = max(zero(FT), sf.q_smin + sf.λ_min * ΔT1 - q_v1)
     Σe = sum(e) * Δt
-    α_cap = ifelse(Σe > sf.q_tol, max(zero(FT), one(FT) - gap / (sf.Γ_min * max(Σe, sf.q_tol))), one(FT))
-    return (; α_cap, ΔT1, e)
+    return ifelse(Σe > sf.q_tol, max(zero(FT), one(FT) - gap / (sf.Γ_min * max(Σe, sf.q_tol))), one(FT))
 end
 
 """

@@ -220,23 +220,36 @@ function test_exponential_substep_1m(FT)
         # evaporating it past saturation.
         ρ, T = FT(1), FT(285)
         q_sat = TDI.saturation_vapor_specific_content_over_liquid(tps, T, ρ)
-        for Δt in FT[600, 2000], q_rai in FT[1e-9, 0]
-            q0 = BMT.Condensates1M{FT}(3e-3, 0, q_rai, 0)
-            q_tot = FT(0.87) * q_sat + sum(q0)
-            substep = BMT._substep_1m(mp, tps, ρ, T, zero(FT), q_tot, q0, Δt)
-            excess₀ = q_tot - sum(q0) - q_sat
-            excess₁ = q_tot - sum(substep.q) - TDI.saturation_vapor_specific_content_over_liquid(tps, substep.T, ρ)
-            # the vapor ends between its initial deficit and saturation (measured: 0.5% of the
-            # deficit left with the trace of rain), to the linearized saturation
-            @test -FT(0.02) <= excess₁ / excess₀ <= 1
-            (; f_lim) = BMT.linearized_step_1m(mp, tps, ρ, T, zero(FT), q_tot, q0, Δt)
-            @test (f_lim < 1) == (q_rai > 0)
+        for Δt in FT[600, 2000]
+            excesses = map(FT[1e-9, 0]) do q_rai
+                q0 = BMT.Condensates1M{FT}(3e-3, 0, q_rai, 0)
+                q_tot = FT(0.87) * q_sat + sum(q0)
+                substep = BMT._substep_1m(mp, tps, ρ, T, zero(FT), q_tot, q0, Δt)
+                # the rain loses to the vapor at most its initial mass
+                @test -substep.increments.S_phase_change_vap_rai <= q_rai * (1 + 8 * eps(FT))
+                excess₀ = q_tot - sum(q0) - q_sat
+                q_sat₁ = TDI.saturation_vapor_specific_content_over_liquid(tps, substep.T, ρ)
+                (q_tot - sum(substep.q) - q_sat₁) / excess₀
+            end
+            # the vapor ends between its initial deficit and saturation, with and without the trace
+            @test all(e -> 0 <= e <= 1, excesses)
+            @test excesses[1] ≈ excesses[2] rtol = FT(1e-3)
         end
-        # a pool that only decays loses to the vapor what its decay removes from it: factor 1
+        # a pool that only decays loses to the vapor what its decay removes from it
         (lin, _) = linearization_1m(mp, tps, mixed, FT(120))
         lin_decay = BMT.LinearizedTendency{typeof(q), typeof(lin.M), typeof(lin.e)}(lin.M, zero(lin.e))
         (_, q_mean) = BMT.exponential_solve(BMT.ExponentialPropagator(lin_decay, FT(120)), q, lin_decay.e)
-        @test BMT._vapor_sink_factor(lin_decay, q, q_mean, FT(120)) == 1
+        (fraction, excess) = BMT._vapor_sink_bound(lin_decay, q, q_mean, FT(120))
+        @test all(==(1), fraction) && all(iszero, excess)
+        # a pool that gains mass within the substep loses the mass of its decay acting on the pool
+        refilled = 3 * q_mean
+        (fraction, excess) = BMT._vapor_sink_bound(lin_decay, q, refilled, FT(120))
+        D_vap = -vec(sum(lin.M; dims = 1))
+        for k in 1:4
+            D_vap[k] > 64 * eps(FT) * maximum(abs, lin.M) || continue
+            @test fraction[k] < 1 && excess[k] > 0
+            @test fraction[k] * D_vap[k] * refilled[k] * 120 ≈ -q[k] * expm1(-D_vap[k] * 120) rtol = FT(1e-4)
+        end
     end
 
     @testset "agrees with the backward Euler substep for short substeps ($FT)" begin

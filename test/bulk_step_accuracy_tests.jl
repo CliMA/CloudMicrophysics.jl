@@ -126,8 +126,8 @@ const BOX_ERRORS = (;
         max = (0.4389, 0.2706, 0.1941, 0.1530, 0.1264, 0.1078, 0.0939, 0.0832),
     ),
     exponential = (;
-        median = (0.0547, 0.0151, 0.0106, 0.0067, 0.0054, 0.0047, 0.0043, 0.0042),
-        mean = (0.0803, 0.0323, 0.0223, 0.0168, 0.0136, 0.0115, 0.0100, 0.0088),
+        median = (0.0547, 0.0157, 0.0090, 0.0053, 0.0038, 0.0036, 0.0034, 0.0030),
+        mean = (0.0814, 0.0330, 0.0226, 0.0170, 0.0135, 0.0113, 0.0098, 0.0085),
         max = (0.3100, 0.1699, 0.1160, 0.0880, 0.0709, 0.0593, 0.0510, 0.0447),
     ),
 )
@@ -160,7 +160,7 @@ const BOX_SOLVERS = (; backward_euler = CMP.BackwardEulerSubstep(), exponential 
                 # least-squares slope of log(mean error) against log(n)
                 x = log.(BOX_SUBSTEPS) .- box_mean(log.(BOX_SUBSTEPS))
                 slope = sum(x .* log.(st.mean)) / sum(abs2, x)
-                @test -1.15 < slope < -0.85  # measured -0.92 and -1.05
+                @test -1.15 < slope < -0.85  # measured -0.92 and -1.08
             end
 
             @testset "error statistics" begin
@@ -196,7 +196,7 @@ const BOX_SOLVERS = (; backward_euler = CMP.BackwardEulerSubstep(), exponential 
             # two exponential substeps against three backward Euler substeps
             @test ex[name][2] < be[name][3]
         end
-        # median over the states and step widths: 0.011 against 0.032 at three substeps
+        # median over the states and step widths: 0.009 against 0.032 at three substeps
         @test ex.median[3] < 0.4 * be.median[3]
     end
 end
