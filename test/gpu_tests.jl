@@ -11,6 +11,7 @@ import SpecialFunctions as SF
 
 # Modules to test
 import CloudMicrophysics.Utilities as UT
+import CloudMicrophysics.ExponentialIntegrators as EI
 import CloudMicrophysics.Parameters as CMP
 import CloudMicrophysics.ThermodynamicsInterface as TDI
 import CloudMicrophysics.AerosolModel as AM
@@ -433,6 +434,29 @@ end
     )
 end
 
+# The 1-moment cell step with sedimentation, under a thermodynamic constraint
+@kernel inbounds = true function test_coupled_step_1m_kernel!(
+    constraint, mp, tps, output, ρ, T, q_tot, q_lcl, q_icl, q_rai, q_sno, S_rai, D_rai, Δt,
+)
+    i = @index(Global, Linear)
+    FT = eltype(ρ)
+    q = BMT.Condensates1M(q_lcl[i], q_icl[i], q_rai[i], q_sno[i])
+    S_in = BMT.Condensates1M(zero(FT), zero(FT), S_rai[i], S_rai[i] / 2)
+    D_sed = BMT.Condensates1M(D_rai[i] / 100, D_rai[i] / 10, D_rai[i], D_rai[i] / 4)
+    step = BMT.coupled_step_1m(constraint, mp, tps, ρ[i], T[i], zero(FT), q_tot[i], q, S_in, D_sed, Δt[i])
+    output[i] = (; q_new = Tuple(step.q_new), q_out = Tuple(step.q_out), step.ΔT, step.f_melt)
+end
+
+@kernel inbounds = true function test_average_bulk_tendencies_2m_warm_kernel!(
+    mp, tps, output, ρ, T, q_tot, q_lcl, n_lcl, q_rai, n_rai, Δt,
+)
+    i = @index(Global, Linear)
+    output[i] = BMT.bulk_microphysics_tendencies(
+        BMT.LinearizedAverage(), BMT.Microphysics2Moment(), mp, tps,
+        ρ[i], T[i], q_tot[i], q_lcl[i], n_lcl[i], q_rai[i], n_rai[i], Δt[i], 2,
+    )
+end
+
 @kernel inbounds = true function test_bulk_tendencies_2m_p3_kernel!(
     mp, tps, output, ρ, T, q_tot, q_lcl, n_lcl, q_rai, n_rai, q_ice, n_ice, q_rim, b_rim,
 )
@@ -470,6 +494,14 @@ end
     P, Q = UT.gamma_inc(a[i], x[i])
     x_inv = UT.gamma_inc_inv(a[i], p[i], q[i])
     output[i] = (; P, Q, x_inv)
+end
+
+# The matrix functions of `ExponentialIntegrators`, which call its scalar functions and divided differences
+@kernel inbounds = true function test_metzler_exponential_kernel!(output, D1, D2, D12, D21, Δt)
+    i = @index(Global, Linear)
+    (E, Φ₁, Φ₂) = EI.metzler_2x2_exp_phi1_phi2(D1[i], D2[i], D12[i], D21[i], Δt[i])
+    (ψ₁, ψ₂) = EI.psi1_psi2_neg(D1[i] * Δt[i])
+    output[i] = (; E = Tuple(E), Φ₁ = Tuple(Φ₁), Φ₂ = Tuple(Φ₂), φ₁ = EI.phi1_neg(D1[i] * Δt[i]), ψ₁, ψ₂)
 end
 
 @kernel inbounds = true function test_rain_freezing_kernel!(
@@ -1276,6 +1308,48 @@ function test_gpu(FT)
             tendencies = Array(output)[1]
             TT.@test all(isfinite, tendencies)
         end
+        TT.@testset "1M cell step with sedimentation" begin
+            # a mixed-phase cell, and snow melting above freezing
+            states = (
+                (FT(0.9), FT(265), FT(4.3e-3), FT(8e-4), FT(2e-4), FT(3e-4), FT(5e-4)),
+                (FT(1.1), FT(273.65), FT(4.6e-3), FT(0), FT(0), FT(1e-4), FT(1e-3)),
+            )
+            cell_ndrange = (length(states),)
+            DT_cell = @NamedTuple{q_new::NTuple{4, FT}, q_out::NTuple{4, FT}, ΔT::FT, f_melt::FT}
+            (; output) = setup_output(cell_ndrange, DT_cell)
+            host = (map(k -> FT[s[k] for s in states], 1:7)..., FT[2e-6, 1e-6], FT[4e-3, 1e-3], FT[120, 300])
+            cell_kernel! = test_coupled_step_1m_kernel!(backend, work_groups)
+            for constraint in (BMT.FixedDensityEnergy(), BMT.FixedPressureEnthalpy())
+                cell_kernel!(constraint, mp_1m, tps, output, map(ArrayType, host)...; ndrange = cell_ndrange)
+                result = Array(output)
+                for i in eachindex(states)
+                    (ρ_i, T_i, q_tot_i, q_i...) = states[i]
+                    S_i, D_i, Δt_i = host[8][i], host[9][i], host[10][i]
+                    step = BMT.coupled_step_1m(
+                        constraint, mp_1m, tps, ρ_i, T_i, zero(FT), q_tot_i, BMT.Condensates1M(q_i...),
+                        BMT.Condensates1M(zero(FT), zero(FT), S_i, S_i / 2),
+                        BMT.Condensates1M(D_i / 100, D_i / 10, D_i, D_i / 4), Δt_i,
+                    )
+                    atol = 64 * eps(FT) * FT(1e-2)
+                    TT.@test all(isapprox.(result[i].q_new, Tuple(step.q_new); rtol = FT(1e-4), atol))
+                    TT.@test all(isapprox.(result[i].q_out, Tuple(step.q_out); rtol = FT(1e-4), atol))
+                    TT.@test isapprox(result[i].ΔT, step.ΔT; rtol = FT(1e-4), atol = 64 * eps(FT))
+                    TT.@test isapprox(result[i].f_melt, step.f_melt; rtol = FT(1e-4))
+                end
+            end
+        end
+        TT.@testset "1M average, exponential substep" begin
+            mp_1m_exp = CMP.Microphysics1MParams(FT; substep_solver = CMP.ExponentialSubstep())
+            kernel!(mp_1m_exp, tps, output, ρ, T, w, q_tot, q_lcl, q_icl, q_rai, q_sno, Δt; ndrange)
+            TT.@test allequal(Array(output))
+            expected = BMT.bulk_microphysics_tendencies(
+                BMT.LinearizedAverage(), BMT.Microphysics1Moment(), mp_1m_exp, tps,
+                map(x -> Array(x)[1], (ρ, T, w, q_tot, q_lcl, q_icl, q_rai, q_sno, Δt))...,
+            )
+            # the tendencies are differences of the species (up to 1e-2 kg/kg) over the step divided by its width
+            atol = 64 * eps(FT) * FT(1e-2) / Array(Δt)[1]
+            TT.@test all(map((a, b) -> isapprox(a, b; rtol = FT(1e-4), atol), Array(output)[1], expected))
+        end
 
         # 1M LinearizedAverageVerbose: rate of one process
         (; output) = setup_output(ndrange, FT)
@@ -1317,6 +1391,24 @@ function test_gpu(FT)
             tendencies = Array(output)[1]
             TT.@test all(isfinite, tendencies)
             TT.@test iszero(tendencies.dq_ice_dt)  # Ice tendency is zero for warm-only
+        end
+
+        kernel! = test_average_bulk_tendencies_2m_warm_kernel!(backend, work_groups)
+        TT.@testset "2M warm average" begin
+            Δt_2m = constant_data(FT(60); ndrange)
+            kernel!(mp_2m_warm, tps, output, ρ, T, q_tot, q_lcl, n_lcl, q_rai, n_rai, Δt_2m; ndrange)
+            TT.@test allequal(Array(output))
+            expected = BMT.bulk_microphysics_tendencies(
+                BMT.LinearizedAverage(), BMT.Microphysics2Moment(), mp_2m_warm, tps,
+                map(x -> Array(x)[1], (ρ, T, q_tot, q_lcl, n_lcl, q_rai, n_rai, Δt_2m))..., 2,
+            )
+            # the tendencies are differences of the masses (up to 1e-2 kg/kg) and of the numbers (up to 1e8 /kg)
+            # over the step divided by its width
+            result = Array(output)[1]
+            for name in keys(expected)
+                scale = name in (:dn_lcl_dt, :dn_rai_dt) ? FT(1e8) : FT(1e-2)
+                TT.@test isapprox(result[name], expected[name]; rtol = FT(1e-4), atol = 64 * eps(FT) * scale / 60)
+            end
         end
 
         # 2M+P3 tests (the P3 path additionally returns `dn_ice_dt`)
@@ -1488,6 +1580,31 @@ function test_gpu(FT)
             TT.@test isapprox(out[i].Q, Q_sf; atol = atol_PQ)
             x_sf = SF.gamma_inc_inv(avals[i], pvals[i], FT(1) - pvals[i])
             TT.@test isapprox(out[i].x_inv, x_sf; rtol = rtol_inv, atol = rtol_inv)
+        end
+    end
+
+    TT.@testset "exponential integrators on device" begin
+        # zero matrix, diagonal, one-way transfer, equal decay rates, two-way transfer, stiff
+        D1 = FT[0, 1e-3, 2e-3, 3e-3, 2e-2, 250]
+        D2 = FT[0, 5e-3, 1e-3, 3e-3, 5e-2, 180]
+        D12 = FT[0, 0, 2e-3, 1e-3, 1e-2, 120]
+        D21 = FT[0, 0, 0, 0, 3e-2, 90]
+        Δt = FT[300, 60, 600, 100, 20, 400]
+        DT = @NamedTuple{E::NTuple{4, FT}, Φ₁::NTuple{4, FT}, Φ₂::NTuple{4, FT}, φ₁::FT, ψ₁::FT, ψ₂::FT}
+        (; output, ndrange) = setup_output(length(D1), DT)
+        kernel! = test_metzler_exponential_kernel!(backend, work_groups)
+        kernel!(output, map(ArrayType, (D1, D2, D12, D21, Δt))...; ndrange)
+        out = Array(output)
+        for i in eachindex(D1)
+            (E, Φ₁, Φ₂) = EI.metzler_2x2_exp_phi1_phi2(D1[i], D2[i], D12[i], D21[i], Δt[i])
+            (ψ₁, ψ₂) = EI.psi1_psi2_neg(D1[i] * Δt[i])
+            rtol = 16 * eps(FT)
+            TT.@test all(isapprox.(out[i].E, Tuple(E); rtol, atol = floatmin(FT)))
+            TT.@test all(isapprox.(out[i].Φ₁, Tuple(Φ₁); rtol))
+            TT.@test all(isapprox.(out[i].Φ₂, Tuple(Φ₂); rtol))
+            TT.@test isapprox(out[i].φ₁, EI.phi1_neg(D1[i] * Δt[i]); rtol)
+            TT.@test isapprox(out[i].ψ₁, ψ₁; rtol)
+            TT.@test isapprox(out[i].ψ₂, ψ₂; rtol = 64 * eps(FT))
         end
     end
 end  # function test_gpu(FT)

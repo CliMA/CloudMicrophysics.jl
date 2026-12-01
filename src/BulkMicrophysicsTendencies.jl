@@ -26,6 +26,7 @@ module BulkMicrophysicsTendencies
 
 import ..Parameters as CMP
 import ..Utilities as UT
+import ..ExponentialIntegrators as EI
 import ..Microphysics0M as CM0
 import ..Microphysics1M as CM1
 import ..Microphysics2M as CM2
@@ -34,7 +35,6 @@ import ..P3Scheme as CMP3
 import ..HetIceNucleation as CM_HetIce
 import ...ThermodynamicsInterface as TDI
 import ..Common as CO
-import ForwardDiff as FD
 import StaticArrays as SA
 import UnrolledUtilities as UU
 
@@ -48,7 +48,11 @@ export MicrophysicsScheme,
     LinearizedAverage,
     LinearizedAverageVerbose,
     bulk_microphysics_tendencies,
-    no_rates
+    no_rates,
+    ThermodynamicConstraint,
+    FixedDensityEnergy,
+    FixedPressureEnthalpy,
+    coupled_step_1m
 
 #####
 ##### Singleton types for dispatch
@@ -151,6 +155,7 @@ SA.similar_type(::Type{<:Condensates1M}, ::Type{FT}, ::SA.Size{(4,)}) where {FT}
 @inline Base.setindex(q::Q, v, species::Symbol) where {Q <: Condensates1M} =
     Base.setindex(q, v, Base.fieldindex(Q, species))
 
+include("bulk_phase_change_thermodynamics.jl")
 include("bulk_donor_step.jl")
 include("bulk_joint_relaxation.jl")
 
@@ -225,7 +230,8 @@ end
 
 The terms of the four vapor-driven phase changes of the 1-moment scheme at the `state` of
 `_source_state`: the two cloud phase changes (bidirectional, with their relaxation timescales
-without Γ, `Inf` when disabled) and the two exchanges of the precipitation with the vapor.
+without Γ, `Inf` when disabled; for cloud ice, also the timescale of the other direction) and the
+two exchanges of the precipitation with the vapor.
 """
 @inline function _vapor_source_terms(mp::CMP.Microphysics1MParams, tps, (; micro, thermo, sd))
     procs = mp.processes
@@ -241,6 +247,7 @@ without Γ, `Inf` when disabled) and the two exchanges of the precipitation with
             CMNonEq.INP_limiter(
                 one(FT), tps, T; micro.q_lcl, CMNonEq._ice_deposition_limits(procs.cloud_ice_formation, mp)...,
             ),
+            CMNonEq.τ_reverse_vap_to_q_icl(procs.cloud_ice_formation, mp, tps, micro, thermo),
         ),
         S_phase_change_vap_rai = VaporExchange(:q_rai,
             CM1.conv_q_rai_to_q_vap(procs.rain_condensation_evaporation, mp, tps, micro, thermo, sd),
@@ -370,10 +377,12 @@ With the default option `JointVaporRelaxation` the four vapor-driven phase chang
 the linearization through the transfers solved by one joint, Γ-consistent relaxation of the
 shared vapor excess (`_joint_vapor_transfers`, Morrison & Milbrandt 2015, Appendix C), as
 [`JointVaporTransfer`](@ref) terms; with `PerProcessVaporRelaxation` the per-process terms
-stay as they are (`_vapor_terms`). Up to two backward Euler steps are then taken. The first, with
-the donor-based linearization of the terms, gives the realized transfers and the realized
-heating of all phase changes (with the latent-heat factors of the substep temperature
-update, `_latent_heating`). From them:
+stay as they are (`_vapor_terms`). The donor-based linearization of the terms is then advanced
+over the substep as the option `substep_solver` of the processes selects: by backward Euler
+steps with `BackwardEulerSubstep` (the default, `_backward_euler_donor_step`), or by its
+solution in time with `ExponentialSubstep` (`_exponential_donor_step`). A first solve gives
+the realized transfers and the realized heating of all phase changes (with the latent-heat
+factors of the substep temperature update, `_latent_heating`). From them:
 
 - vapor limiter: if the solved vapor would fall below the lower saturation at the updated
   temperature (linearized, `q_smin + λ_min ΔT`, `_saturation_state`), the vapor sources are
@@ -381,16 +390,15 @@ update, `_latent_heating`). From them:
   and lowers the saturation by `(Γ_min - 1) R`). This removes deposition that a pool exhausted
   within the substep (e.g. liquid taken by freezing) could not feed.
 - latent-heating limiter: if the realized heating or cooling of all phase changes exceeds
-  `max_latent_heating_rate × Δt`, the vapor sources are scaled by `f_lim` and the decays of every
-  donor's terms that change phase by the factor `f_k` of [`_donor_limiter_scale`](@ref), which
-  scales their realized transfer by `f_lim`; transfers within one phase are not scaled.
+  `max_latent_heating_rate × Δt`, the realized transfers of the terms that change phase are
+  scaled by `f_lim`; transfers within one phase are not scaled.
 
-The second step applies both factors; it is taken only when one of them is below 1, since it
-would otherwise repeat the first. Should the realized heating still exceed the bound
-(pools feeding each other) or the condensate grow by more than the available vapor, the
-substep tendencies and rates are scaled uniformly by `g_uniform` (heating and the vapor budget are
-linear in them, so both bounds are then met exactly; the condensate pools are non-negative by
-construction of the implicit decays). Negative species are clamped to zero on input.
+Each solver applies the two factors in its own way. Should the realized heating still exceed
+the bound (pools feeding each other in the backward Euler step) or the condensate grow by more
+than the available vapor, the substep tendencies and rates are scaled uniformly by `g_uniform`
+(heating and the vapor budget are linear in them, so both bounds are then met exactly; the
+condensate pools are non-negative by construction of the decays). Negative species are clamped
+to zero on input.
 
 # Arguments
 - `q`: species, as a [`Condensates1M`](@ref) [kg/kg].
@@ -406,15 +414,51 @@ construction of the implicit decays). Negative species are clamped to zero on in
     FT = eltype(q)
     q = max.(q, zero(FT))   # non-negative pools (hosts may pass slightly negative reconstructed values)
     q_min = TDI.TD.Parameters.q_min(tps)
+    solver = mp.processes.substep_solver
     state = _source_state(mp, tps, ρ, T, w, q_tot, q...)
     vapor = _vapor_source_terms(mp, tps, state)
     (vapor, sf) = _vapor_terms(_vapor_coupling(mp.processes), vapor, tps, ρ, T, q_tot, q, Δt, state.thermo)
-    init = (LinearizedTendency(Q), zero(q), (;))
-    (lin, Dpc, terms) = _foldl_source_terms(init, mp, tps, state, vapor) do (lin, Dpc, terms), new_terms
+    init = (LinearizedTendency(Q), (;))
+    (lin, terms) = _foldl_source_terms(init, mp, tps, state, vapor) do (lin, terms), new_terms
         @inline
-        donor_linearization!(lin, new_terms, q, q_min, Δt)
-        (lin, first(limiter_decay_totals(new_terms, q, q_min, Δt, (Dpc, zero(q)))), merge(terms, new_terms))
+        (donor_linearization!(lin, new_terms, q, q_min, Δt, solver), merge(terms, new_terms))
     end
+    (; q2, rates, α_cap, f_lim) = _donor_step(solver, mp, tps, lin, terms, q, sf, q_tot, q_min, Δt)
+    g_uniform = _uniform_scale(solver, mp, tps, q, q2, q_tot, Δt)
+
+    dq_dt = (q2 - q) * (g_uniform / Δt)
+    return (; dq_dt, rates = UU.unrolled_map(r -> g_uniform * r, rates), α_cap, f_lim, g_uniform)
+end
+
+"""
+    _donor_step(solver, mp, tps, lin, terms, q, sf, q_tot, q_min, Δt)
+
+Advance the species `q` over a substep of width `Δt` with the donor-based linearization `lin`
+of the `terms` and the vapor and latent-heating limiters of `linearized_step_1m`, and return
+`(; q2, rates, α_cap, f_lim)`: the species at the end of the substep, the rate of each term
+over it [kg/kg/s], and the factors of the two limiters. `sf` holds the saturation quantities
+of the vapor limiter (`_vapor_terms`).
+
+`_backward_euler_donor_step` and `_exponential_donor_step` describe the two solvers.
+"""
+@inline _donor_step(::CMP.BackwardEulerSubstep, args...) = _backward_euler_donor_step(args...)
+@inline _donor_step(::CMP.ExponentialSubstep, args...) = _exponential_donor_step(args...)
+
+"""
+    _backward_euler_donor_step(mp, tps, lin, terms, q, sf, q_tot, q_min, Δt)
+
+[`_donor_step`](@ref) with up to two backward Euler steps ([`backward_euler_solve`](@ref)).
+
+The first step gives the factors `α_cap` and `f_lim` of the limiters (`_limiter_factors`).
+The second step scales the vapor sources by `α_cap f_lim` and the decays of every donor's
+terms that change phase by the factor `f_k` of [`_donor_limiter_scale`](@ref), which scales
+their realized transfer by `f_lim`. It is taken only when one of the factors is below 1, since
+it would otherwise repeat the first.
+"""
+@inline function _backward_euler_donor_step(mp, tps, lin, terms, q::Q, sf, q_tot, q_min, Δt) where {Q}
+    FT = eltype(q)
+    # total decay of each donor by its terms that change phase
+    Dpc = first(limiter_decay_totals(terms, q, q_min, Δt))
     # A transfer changes phase if its donor (column of M) and its receiver (row) differ in phase. The decay of the
     # donor's other terms is the sum of its column over the other species of its phase: its total decay minus its
     # phase-change decay would lose it to rounding where the phase changes decay the donor much faster.
@@ -423,7 +467,8 @@ construction of the implicit decays). Negative species are clamped to zero on in
     is_diagonal = SA.SMatrix{length(Q), length(Q), Bool}(SA.I)
     Dcol = Q(vec(sum(ifelse.(.!changes_phase .& .!is_diagonal, lin.M, zero(FT)); dims = 1)))
     q1 = backward_euler_solve(lin, q, one(FT), Δt)
-    (; α_cap, f_lim, f_k) = _limiter_factors(mp, tps, lin, Dpc, Dcol, q, q1, sf, q_tot, Δt)
+    (; α_cap, f_lim) = _limiter_factors(mp, tps, lin, q, q1, sf, q_tot, Δt)
+    f_k = _donor_limiter_scale.(f_lim, Dpc, Dcol, Δt)
 
     # The second step scales the decays of the terms that change phase by the factor of their donor, which makes the
     # diagonal entry of a donor minus its total decay, f_k Dpc + Dcol; with both limiters inactive, it is the first.
@@ -434,12 +479,389 @@ construction of the implicit decays). Negative species are clamped to zero on in
         M_lim = ifelse.(is_diagonal, -D', ifelse.(changes_phase, f_k' .* lin.M, lin.M))
         backward_euler_solve(LinearizedTendency{Q, typeof(M_lim), typeof(lin.e)}(M_lim, lin.e), q, α_cap * f_lim, Δt)
     end
-    g_uniform = _uniform_scale(mp, tps, q, q2, q_tot, Δt)
-
-    dq_dt = (q2 - q) * (g_uniform / Δt)
-    rates = UU.unrolled_map(r -> g_uniform * r, donor_rates(terms, q, q2, α_cap * f_lim, q_min, Δt, f_k))
-    return (; dq_dt, rates, α_cap, f_lim, g_uniform)
+    rates = donor_rates(terms, q, q2, q2, q2, α_cap * f_lim, q_min, Δt, f_k)
+    return (; q2, rates, α_cap, f_lim)
 end
+
+"""
+    _exponential_donor_step(mp, tps, lin, terms, q, sf, q_tot, q_min, Δt)
+
+[`_donor_step`](@ref) with the solution in time of the linearization
+([`exponential_solve`](@ref)). The matrix functions of the linearization are evaluated once
+([`ExponentialPropagator`](@ref)), and the limiters use that the solution is linear in the
+sources and in the initial species:
+
+- The mass that each species loses to the vapor in a solve is bounded by what its decay
+  removes from its initial pool alone (`_vapor_sink_bound`); the mass beyond the bound stays
+  in the species.
+- The solve with the unscaled sources gives the factor `α_cap` of the vapor limiter
+  (`_vapor_limiter_α`), and the solve with the sources scaled by `α_cap` the species `q_α` and
+  their heating `ΔT_α`.
+- The substep ends at `f_lim q_α + (1 - f_lim) q_0`, where `q_0` is the end of the substep
+  without phase changes ([`exponential_solve_within_phase`](@ref)), which does not heat. The
+  realized transfer of every term that changes phase is then `f_lim` times that of the solve
+  with `α_cap`, also for pools that feed each other. The species are a convex combination of
+  two non-negative states, and the transfers within a phase act on the corresponding
+  combination of the means of the species.
+- `f_lim` is the smaller of two factors. The first, `min(1, ΔT_max / |ΔT_α|)`, bounds the
+  heating `f_lim ΔT_α` by `ΔT_max = max_latent_heating_rate × Δt`, to the rounding of the
+  species in `ΔT_α`. The second bounds the gain of the condensate by the vapor available at
+  the start of the substep.
+
+The substep is the cell step without sedimentation (`_exponential_cell_solve`).
+"""
+@inline function _exponential_donor_step(mp, tps, lin, terms, q::Q, sf, q_tot, q_min, Δt) where {Q}
+    FT = eltype(q)
+    ΔT_max = mp.max_latent_heating_rate * Δt
+    return _exponential_cell_solve(
+        ReferenceHeating(tps), ΔT_max, FT(Inf), lin, terms, q, q, zero(q), zero(q), sf, q_tot, q_min, Δt,
+    )
+end
+
+"""
+    _exponential_cell_solve(heating, ΔT_max, melt_max, lin, terms, q, pools, S_in, D_sed, sf, q_tot, q_min, Δt)
+
+The solution in time of the donor-based linearization `lin` of the `terms` over a step of
+width `Δt`, with the sources `S_in` [kg/kg/s] and the decay rates `D_sed` [1/s] of the
+sedimentation into and out of a cell, and with the limiters of `_exponential_donor_step`,
+which is this solve without sedimentation. Returns `(; q2, q_mean, rates, α_cap, f_lim)`: the
+species at the end of the step, the means over the step that the transfers within a phase
+act on (the species leave the cell at the rate `D_sed q_mean`), the rate of each term
+[kg/kg/s], and the factors of the vapor limiter and of the phase changes.
+
+The limiters act on the microphysical change of the species, `q_new - q - S_in Δt + D_sed
+q_mean Δt`, which leaves out the sedimentation:
+
+- `heating` gives the temperature change of the phase changes ([`phase_change_ΔT`](@ref)) for
+  the vapor limiter and for the bound `ΔT_max` [K] on it (`_heating_factor`).
+- `melt_max` bounds the mass of ice that melts [kg/kg] (`_bound_melt`).
+- The condensate gains at most the vapor `q_tot - sum(q)` of the start of the step.
+- The mass that each species loses to the vapor is bounded by what its decay removes from
+  the pool `q + S_in Δt` (`_vapor_sink_bound`); the mass beyond the bound stays in the species.
+
+`pools` holds the species at which the decays of the terms were formed
+([`LinearizationPools`](@ref), or `q`), and `sf` the saturation quantities of the vapor
+limiter (`_vapor_terms`).
+"""
+@inline function _exponential_cell_solve(
+    heating, ΔT_max, melt_max, lin, terms, q::Q, pools, S_in, D_sed, sf, q_tot, q_min, Δt,
+) where {Q}
+    FT = eltype(q)
+    e = Q(lin.e...)
+    inflow = S_in * Δt
+    propagator = ExponentialPropagator(lin, Δt, D_sed)
+    # change of the species by the microphysics, from their end state and their mean over the step
+    microphysical_change(q_end, q_mean) = q_end - q - inflow + D_sed .* q_mean * Δt
+
+    # In both solves, the excess of the vapor sinks over their transfers stays in the species: the vapor limiter
+    # sees the vapor that the bounded sinks leave.
+    (q1, q1_mean) = exponential_solve(propagator, q, e + S_in)
+    q1 += last(_vapor_sink_bound(lin, q + inflow, q1_mean, Δt))
+    Δq1 = microphysical_change(q1, q1_mean)
+    q_v1 = q_tot - sum(q1) + sum(inflow - D_sed .* q1_mean * Δt)
+    α_cap = _vapor_limiter_α(phase_change_ΔT(heating, Δq1), q_v1, e, sf, Δt)
+
+    (q_α, q_α_mean) = exponential_solve(propagator, q, α_cap * e + S_in)
+    (sink_fraction, sink_excess) = _vapor_sink_bound(lin, q + inflow, q_α_mean, Δt)
+    q_α += sink_excess
+    Δq_α = microphysical_change(q_α, q_α_mean)
+    f_lim = min(
+        _heating_factor(heating, Δq_α, ΔT_max),
+        _bounded_fraction(_melted_mass(lin, q_α_mean, Δt), melt_max),
+        _bounded_fraction(sum(Δq_α), max(q_tot - sum(q), zero(FT))),
+    )
+
+    (q_0, q_0_mean) = exponential_solve_within_phase(lin, q, Δt, S_in, D_sed)
+    w = one(FT) - f_lim
+    q2 = f_lim * q_α + w * q_0
+    q_mean = f_lim * q_α_mean + w * q_0_mean
+    q_phase = f_lim * q_α_mean
+    q_vapor = sink_fraction .* q_phase
+    solver = CMP.ExponentialSubstep()
+    rates = donor_rates(terms, pools, q_mean, q_phase, q_vapor, α_cap * f_lim, q_min, Δt, one.(q), solver)
+    return (; q2, q_mean, rates, α_cap, f_lim)
+end
+
+# fraction of `x` that is within the bound `x_max ≥ 0`; 1 if `x ≤ x_max`
+@inline _bounded_fraction(x, x_max) = ifelse(x > x_max, x_max / max(x, floatmin(typeof(x))), one(x))
+
+"""
+    _melted_mass(lin, q_mean, Δt)
+
+Mass of ice that melts over a step of width `Δt` [kg/kg]: the transfers of the
+[`LinearizedTendency`](@ref) `lin` from the ice species to the liquid species, acting on the
+means `q_mean` of the species over the step.
+"""
+@inline function _melted_mass((; M)::LinearizedTendency{Q}, q_mean, Δt) where {Q}
+    FT = eltype(q_mean)
+    is_ice = SA.SVector(map(_is_ice, fieldnames(Q)))
+    M_melt = ifelse.(.!is_ice .& is_ice', M, zero(FT))  # rows of liquid receivers, columns of ice donors
+    return sum(M_melt * q_mean) * Δt
+end
+
+"""
+    _vapor_sink_bound(lin, q, q_mean, Δt)
+
+Bound of the mass that each species loses to the vapor over an exponential substep by what its
+decay removes from its pool `q` alone. Returns `(fraction, excess)`, two states like `q`: the
+fraction of the loss of each species within the bound, and the mass beyond it [kg/kg], which
+stays in the species.
+
+The decay of a species to the vapor, `D`, is the negative sum of its column of `M`. It
+removes `q (1 - exp(-D Δt))` from the pool `q`, which is the transfer that a matched decay
+represents (`_transfer_coefficients`), and `D q_mean Δt` over the substep with the mean
+`q_mean` of the species. The two differ where other species or sources refill the pool within
+the substep. A pool that the vapor exchange empties has a fast matched decay, which then also
+takes what the pool gains: rain that evaporates entirely into subsaturated air would lose the
+rain that autoconversion adds within the substep, and the vapor would end above saturation.
+"""
+@inline function _vapor_sink_bound((; M)::LinearizedTendency{Q}, q::Q, q_mean, Δt) where {Q}
+    FT = eltype(q)
+    x = max.(-Q(vec(sum(M; dims = 1))), zero(FT)) * Δt
+    from_pool = q .* x .* EI.phi1_neg.(x)  # q (1 - exp(-x))
+    realized = x .* q_mean
+    is_within = realized .<= from_pool
+    fraction = ifelse.(is_within, one(FT), from_pool ./ max.(realized, floatmin(FT)))
+    return (fraction, ifelse.(is_within, zero(FT), realized - from_pool))
+end
+
+"""
+    coupled_step_1m(constraint, mp, tps, ρ, T, w, q_tot, q, S_in, D_sed, Δt)
+
+Advance the 1-moment species `q` of one grid cell over a step of width `Δt` with the
+microphysics and the sedimentation through the cell acting together, and return their end
+state, the mass that leaves the cell, and the temperature change of the phase changes.
+
+Sedimentation enters as two rates per species: the inflow `S_in` from above and the decay
+`D_sed` of the species by fall-out through the bottom face of the cell (the fall speed over
+the depth of the cell). With them, the donor-based linearization of the processes
+(`donor_linearization`) is integrated in time as in the substep with `ExponentialSubstep`
+(`_exponential_cell_solve`): `D_sed` adds to the decays of the species, and `S_in` to their
+sources. With `S_in = 0` and `D_sed = 0`, the step is that substep with the thermodynamics of
+`constraint`. The step is taken once per call; a host that takes several steps within its
+time step updates the temperature, the total water and the inflow between them.
+
+- Rates: the process rates are evaluated at the means of the species over the step under
+  sedimentation alone, `q φ₁(-D_sed Δt) + S_in Δt φ₂(-D_sed Δt)` (`ExponentialIntegrators`),
+  with the vapor content `q_tot - sum(q)` of the start of the step. A species that enters an
+  empty cell takes part in the processes of the step: rain that falls into subsaturated air
+  evaporates in the step in which it arrives.
+- Vapor sinks: the transfer of a species to the vapor is bounded by the pool `q + S_in Δt`,
+  and the decay matched to the transfer removes it from this pool. The mass that a species
+  loses to the vapor is bounded by its transfer, also where other species feed the species
+  within the step (`_vapor_sink_bound`); the mass beyond the bound stays in the species.
+- Thermodynamics: `constraint` is [`FixedDensityEnergy`](@ref) for a grid cell of a model
+  with density and energy as prognostic variables, or [`FixedPressureEnthalpy`](@ref) for a
+  subdomain at the pressure of its environment. It sets the latent-heat feedback of the
+  vapor-driven phase changes (`_saturation_state`) and the temperature change
+  ([`phase_change_ΔT`](@ref)).
+- Melt: the melting ends where it has cooled the cell to freezing. The transfers from ice
+  to liquid are bounded by a closed form of the fall of the temperature to freezing under
+  the melting and the exchanges with the vapor (`_bound_melt`).
+- Limiters: the vapor limiter and the bounds on the heating and on the gain of the
+  condensate of `_exponential_cell_solve` act on the change of the species by the
+  microphysics, `q_new - q - S_in Δt + q_out`.
+
+# Arguments
+- `constraint`: [`ThermodynamicConstraint`](@ref) of the step.
+- `mp`: 1-moment microphysics parameters; `tps`: thermodynamics parameters.
+- `ρ`: air density [kg/m³]; `T`: temperature [K]; `w`: vertical velocity [m/s].
+- `q_tot`: specific content of total water at the start of the step, the vapor plus `q`
+  [kg/kg].
+- `q`: species at the start of the step, as a [`Condensates1M`](@ref) [kg/kg].
+- `S_in`: sedimentation inflow rate of each species, as a state like `q` [kg/kg/s].
+- `D_sed`: sedimentation decay rate of each species, as a state like `q` [1/s].
+- `Δt`: width of the step [s], positive.
+
+Negative `q`, `S_in` and `D_sed` are treated as zero. Arguments of several number types are
+promoted to one; a step width of another float type takes that of the state.
+
+# Returns
+`NamedTuple` with the fields:
+- `q_new`: species at the end of the step [kg/kg].
+- `q_out`: mass of each species that leaves the cell through its bottom face over the step,
+  `D_sed q_mean Δt` with the mean of the species over the step [kg/kg]. The species change by
+  `q_new - q = S_in Δt - q_out` plus the change by the microphysics, and the vapor changes
+  by minus the sum of the latter.
+- `ΔT`: temperature change of the cell by the phase changes of the step [K].
+- `rates`: mean rate of each process over the step [kg/kg/s], with the names of
+  `InstantaneousVerbose`.
+- `α_cap`, `f_lim`, `f_melt`: factor of the vapor limiter, factor of the phase changes
+  (`_exponential_cell_solve`), and the fraction of the melt that its bound leaves [-].
+"""
+@inline function coupled_step_1m(
+    constraint::ThermodynamicConstraint, mp::CMP.Microphysics1MParams, tps, ρ, T, w, q_tot, q::Condensates1M,
+    S_in, D_sed, Δt,
+)
+    # one number type for the state and the step width: that of the state for a step width of another float type
+    FT_state = UT.promote_typeof(ρ, T, w, q_tot, zero(eltype(q)), zero(eltype(S_in)), zero(eltype(D_sed)))
+    Δt_state = _step_width(FT_state, Δt)
+    FT = UT.promote_typeof(zero(FT_state), Δt_state)
+    Q = Condensates1M{FT}
+    return _coupled_step_1m(
+        constraint, mp, tps, FT(ρ), FT(T), FT(w), FT(q_tot),
+        max.(Q(q...), zero(FT)), max.(Q(S_in...), zero(FT)), max.(Q(D_sed...), zero(FT)), FT(Δt_state),
+    )
+end
+
+# `coupled_step_1m` for non-negative species, inflows and decays of one number type
+@inline function _coupled_step_1m(constraint, mp, tps, ρ, T, w, q_tot_start, q::Q, S_in::Q, D_sed::Q, Δt) where {Q}
+    FT = eltype(q)
+    q_min = TDI.TD.Parameters.q_min(tps)
+    q_vap = max(q_tot_start - sum(q), zero(FT))
+    q_tot = q_vap + sum(q)
+
+    # means of the species over the step under sedimentation alone, at which the rates are evaluated
+    q_rate = Q(map((x, y, s) -> _residence_mean(x, y, s, Δt), D_sed * Δt, q, S_in))
+    q_tot_rate = q_vap + sum(q_rate)
+    state = _source_state(mp, tps, ρ, T, w, q_tot_rate, q_rate...)
+    vapor_rates = _vapor_source_terms(mp, tps, state)
+    coupling = _vapor_coupling(mp.processes)
+    # The vapor sinks remove at most the mass that is in the cell at the start of the step or enters it.
+    pool = q + S_in * Δt
+    (vapor, sf) =
+        _vapor_terms(coupling, vapor_rates, tps, ρ, T, q_tot_rate, q_rate, Δt, state.thermo, constraint, pool)
+    terms = _foldl_source_terms(merge, (;), mp, tps, state, vapor)
+
+    heating = _heating(constraint, tps, T, q_tot, q.q_lcl + q.q_rai, q.q_icl + q.q_sno)
+    (terms, f_melt, melt_max) = _bound_melt(heating, tps, terms, vapor_rates, T, q_rate, q_min, Δt)
+
+    pools = LinearizationPools(q_rate, pool)
+    lin = donor_linearization(terms, pools, q_min, Δt, CMP.ExponentialSubstep())
+    ΔT_max = mp.max_latent_heating_rate * Δt
+    (; q2, q_mean, rates, α_cap, f_lim) =
+        _exponential_cell_solve(heating, ΔT_max, melt_max, lin, terms, q, pools, S_in, D_sed, sf, q_tot, q_min, Δt)
+    q_new = max.(q2, zero(FT))  # the sums of the solve can leave a species negative by rounding
+    q_out = D_sed .* q_mean * Δt
+    ΔT = phase_change_ΔT(heating, q_new - q - S_in * Δt + q_out)
+    return (; q_new, q_out, ΔT, rates, α_cap, f_lim, f_melt)
+end
+
+# step width in the float type of the number type `FT` of a state; a step width of another number type, such as a
+# `ForwardDiff.Dual`, stays as it is
+@inline _step_width(::Type{FT}, Δt::AbstractFloat) where {FT} = UT.real_float_type(FT)(Δt)
+@inline _step_width(::Type, Δt) = Δt
+
+# mean over a step of width `Δt` of a species that starts at `q`, has the inflow rate `S_in` and decays at the
+# rate `x / Δt`
+@inline function _residence_mean(x, q, S_in, Δt)
+    (_, p1, p2) = EI.exp_phi1_phi2_neg(x)
+    return p1 * q + Δt * p2 * S_in
+end
+
+"""
+    _bound_melt(heating, tps, terms, vapor_rates, T, q, q_min, Δt)
+
+Scale the rates of the transfers from an ice species to a liquid species (melting of cloud ice
+and of snow, and the melting in collisions) so that the melting of a step of width `Δt` ends
+where it has cooled the cell to freezing, and return `(terms, f_melt, melt_max)`: the terms
+with the scaled rates, the fraction of the melt that the bound leaves, and the bound on the
+melted mass [kg/kg]. `q` holds the species at which the rates of `terms` were evaluated, and
+`vapor_rates` the terms of the exchanges with the vapor with their rates at the start of the
+step (`_vapor_source_terms`).
+
+The excess `θ = T - T_freeze` of the temperature over freezing is taken to follow
+
+    dθ/dt = -ν θ - r,
+
+with `ν θ` the cooling rate of the melting, whose rate falls with `θ` from that of the start
+of the step, and `r ≥ 0` the cooling rate of the exchanges with the vapor. The exchanges cool
+at their rate of the start of the step until they have cooled the cell by as much as their
+transfers over the step do (`_vapor_transfer`), and not thereafter: a relaxation toward
+saturation cools early in the step. Exchanges that warm the cell enter with `r = 0`: the
+limiters of the solve can scale their warming, and the bound holds without it. While `r`
+acts, `θ` reaches zero after the time `t = log(1 + ν θ / r) / ν`.
+Until the time `t`, the melting cools the cell by
+
+    y φ₁(-y) θ - r t y φ₂(-y),    y = ν t,
+
+which is `θ` minus the cooling of the exchanges with the vapor where `θ` reaches zero, and at
+most `θ` in total: the melting ends at freezing, and exchanges with the vapor that cool the
+cell can take it below freezing. A cell that starts at freezing does not melt. `melt_max` is
+the mass whose melting cools the cell by this amount.
+
+At their rates of the start of the step, the melt terms of an ice species with the decay
+`D = S / q` remove `q (1 - exp(-D Δt))` from it. If the sum `P` of these masses exceeds
+`melt_max`, the decay of each ice species is replaced by the decay that removes the fraction
+`f_melt = melt_max / P` of its mass (the matched decay of `_transfer_coefficients`).
+The solve bounds the melted mass by `melt_max` also where the ice species gain mass within the
+step (`_exponential_cell_solve`).
+
+The [`ReferenceHeating`](@ref) of the substep of `linearized_step_1m` leaves the rates as they
+are: its temperature changes between the substeps.
+"""
+@inline function _bound_melt(heating::PhaseChangeHeating, tps, terms, vapor_rates, T, q::Q, q_min, Δt) where {Q}
+    FT = eltype(q)
+    S_melt = UU.unrolled_reduce(_add_melt_rate, values(terms), zero(Q))  # melt rate of each ice species
+    θ = max(T - TDI.T_freeze(tps), zero(FT))
+    is_warm = θ > zero(FT)
+    x = _fusion_cooling(heating, sum(S_melt) * Δt) / ifelse(is_warm, θ, one(FT))  # ν Δt
+
+    # Cooling by the exchanges with the vapor: by their transfers over the step, and at their initial
+    # rates over the step. They cool at the initial rate for the fraction `s_vap` of the step.
+    Δq_vap = UU.unrolled_reduce((acc, t) -> _add_vapor_transfer(acc, t, Δt), values(terms), zero(Q))
+    Δq_vap_initial = UU.unrolled_reduce((acc, t) -> acc + _vapor_rate(t, Q), values(vapor_rates), zero(Q)) * Δt
+    cooling_vap = max(-phase_change_ΔT(heating, Δq_vap), zero(FT))
+    cooling_vap_initial = -phase_change_ΔT(heating, Δq_vap_initial)
+    cools_early = cooling_vap_initial > cooling_vap
+    r = ifelse(cools_early, cooling_vap_initial, cooling_vap)  # r Δt
+    s_vap = ifelse(cools_early, cooling_vap / ifelse(cools_early, cooling_vap_initial, one(FT)), one(FT))
+
+    # fraction of the step until the cell reaches freezing under the melting and the cooling `r`
+    reaches_freezing = (r > zero(FT)) & (x > zero(FT))
+    s_freeze = ifelse(
+        reaches_freezing,
+        log1p(x * θ / ifelse(reaches_freezing, r, one(FT))) / ifelse(reaches_freezing, x, one(FT)),
+        FT(Inf),
+    )
+    # cooling by the melting while `r` acts, and thereafter from the remaining excess, which decays
+    s = min(s_vap, s_freeze)
+    (_, p1, p2) = EI.exp_phi1_phi2_neg(x * s)
+    ΔT_first = max(x * s * p1 * θ - r * s * x * s * p2, zero(FT))
+    θ_left = max(θ - ΔT_first - r * s, zero(FT))
+    x_rest = x * (one(FT) - s_vap)
+    ΔT_rest = ifelse(s_freeze < s_vap, zero(FT), θ_left * x_rest * EI.phi1_neg(x_rest))
+    melt_max = _melt_mass(heating, ifelse(is_warm, ΔT_first + ΔT_rest, zero(FT)))
+
+    # mass that the melt decays remove from the ice species, and the decays that remove the fraction f_melt of it
+    x_k = S_melt ./ max.(q, q_min) * Δt
+    removed = x_k .* EI.phi1_neg.(x_k)  # 1 - exp(-x_k)
+    pooled = sum(q .* removed)
+    is_bounded = pooled > melt_max
+    f_melt = ifelse(is_bounded, melt_max / ifelse(is_bounded, pooled, one(FT)), one(FT))
+    has_melt = x_k .> zero(FT)
+    scale = ifelse.(
+        is_bounded .& has_melt, -log1p.(-f_melt .* removed) ./ ifelse.(has_melt, x_k, one(FT)), one(FT),
+    )
+    return (UU.unrolled_map(t -> _scale_melt(t, scale), terms), f_melt, melt_max)
+end
+@inline _bound_melt(::ReferenceHeating, tps, terms, vapor_rates, T, q, q_min, Δt) =
+    (terms, one(T), oftype(T, Inf))
+
+# rate of an exchange with the vapor as a state of the type `Q` with the rate at its species
+@inline _vapor_rate(t::Union{VaporExchange{Condensate}, VaporRelaxation{Condensate}}, ::Type{Q}) where {Condensate, Q} =
+    Base.setindex(zero(Q), t.S, Condensate)
+
+# whether a term melts ice: a transfer from an ice to a liquid species
+@inline _melts(::Transfer{Donor, Receiver}) where {Donor, Receiver} = _is_ice(Donor) & !_is_ice(Receiver)
+@inline _melts(::Any) = false
+# rate of a melt term added to its donor in `S`, and a melt term with its rate scaled by the factor of its donor
+@inline _add_melt_rate(S, t::Transfer{Donor}) where {Donor} =
+    Base.setindex(S, S[Donor] + ifelse(_melts(t), t.S, zero(t.S)), Donor)
+@inline _add_melt_rate(S, ::Any) = S
+@inline _scale_melt(t::Transfer{Donor, Receiver}, scale) where {Donor, Receiver} =
+    Transfer(Donor => Receiver, ifelse(_melts(t), scale[Donor] * t.S, t.S))
+@inline _scale_melt(t, scale) = t
+
+# transfer of an exchange with the vapor over a step of width `Δt` at its rate of the start of the step, added to
+# its species in `Δq`
+@inline _add_vapor_transfer(Δq, ::Transfer, Δt) = Δq
+@inline _add_vapor_transfer(Δq, t::VaporExchange{Condensate}, Δt) where {Condensate} =
+    Base.setindex(Δq, Δq[Condensate] + t.S * Δt, Condensate)
+@inline _add_vapor_transfer(Δq, t::VaporRelaxation{Condensate}, Δt) where {Condensate} =
+    Base.setindex(Δq, Δq[Condensate] + _relaxation_transfer(t.S, t.τ, Δt), Condensate)
+@inline _add_vapor_transfer(Δq, t::JointVaporTransfer{Condensate}, Δt) where {Condensate} =
+    Base.setindex(Δq, Δq[Condensate] + t.Δq, Condensate)
 
 """
     _vapor_coupling(procs)
@@ -453,7 +875,7 @@ options `procs`, or `nothing` if all four of them are disabled.
     nothing : procs.vapor_relaxation
 
 """
-    _vapor_terms(coupling, terms, tps, ρ, T, q_tot, q, Δt, thermo)
+    _vapor_terms(coupling, terms, tps, ρ, T, q_tot, q, Δt, thermo, constraint = SubstepThermodynamics())
 
 The process terms of the substep and the saturation quantities of the vapor limiter
 (`q_smin`, `λ_min`, `Γ_min`, `q_tol`), for the option `coupling` and `terms` that hold the
@@ -463,9 +885,13 @@ with `JointVaporRelaxation` these are replaced by the
 `PerProcessVaporRelaxation` the terms are returned unchanged. With `nothing` (`_vapor_coupling`)
 the terms are zero transfers and no saturation is evaluated: without a vapor source the limiter
 is inactive, which the infinite tolerance `q_tol` states. `thermo` is the thermodynamic state of
-`_source_state`, whose saturation vapor pressures are used if it holds them.
+`_source_state`, whose saturation vapor pressures are used if it holds them, and `constraint`
+the [`ThermodynamicConstraint`](@ref) of the latent-heat feedback (`_saturation_state`). `pool`
+bounds the sinks of the joint transfers (`_joint_vapor_transfers`).
 """
-@inline function _vapor_terms(::Nothing, terms, tps, ρ, T, q_tot, q, Δt, thermo)
+@inline function _vapor_terms(
+    ::Nothing, terms, tps, ρ, T, q_tot, q, Δt, thermo, constraint = SubstepThermodynamics(), pool = q,
+)
     FT = eltype(q)
     terms = (;
         S_phase_change_vap_lcl = JointVaporTransfer(:q_lcl, zero(FT)),
@@ -475,8 +901,11 @@ is inactive, which the infinite tolerance `q_tol` states. `thermo` is the thermo
     )
     return (terms, (; q_smin = zero(FT), λ_min = zero(FT), Γ_min = one(FT), q_tol = FT(Inf)))
 end
-@inline function _vapor_terms(::CMP.JointVaporRelaxation, terms, tps, ρ, T, q_tot, q, Δt, thermo)
-    jv = _joint_vapor_transfers(terms, tps, ρ, T, q_tot, q..., Δt, thermo)
+@inline function _vapor_terms(
+    ::CMP.JointVaporRelaxation, terms, tps, ρ, T, q_tot, q, Δt, thermo, constraint = SubstepThermodynamics(),
+    pool = q,
+)
+    jv = _joint_vapor_transfers(terms, tps, ρ, T, q_tot, q..., Δt, thermo, constraint, pool)
     terms = merge(
         terms,
         (;
@@ -488,65 +917,101 @@ end
     )
     return (terms, (; jv.q_smin, jv.λ_min, jv.Γ_min, jv.q_tol))
 end
-@inline function _vapor_terms(::CMP.PerProcessVaporRelaxation, terms, tps, ρ, T, q_tot, q, Δt, thermo)
-    st = _saturation_state(tps, ρ, T, q_tot, q..., thermo)
+@inline function _vapor_terms(
+    ::CMP.PerProcessVaporRelaxation, terms, tps, ρ, T, q_tot, q, Δt, thermo, constraint = SubstepThermodynamics(),
+    pool = q,
+)
+    st = _saturation_state(constraint, tps, ρ, T, q_tot, q..., thermo)
     return (terms, (; st.q_smin, st.λ_min, st.Γ_min, st.q_tol))
 end
 
 """
-    _limiter_factors(mp, tps, lin, Dpc, Dcol, q, q1, sf, q_tot, Δt)
+    _vapor_limiter_factor(tps, lin, q, q1, sf, q_tot, Δt)
 
-Factors of the vapor limiter and of the latent-heating limiter of `linearized_step_1m`,
-from the first backward Euler step `q1` of the linearization `lin` of the terms at `q`,
-their decay totals `(Dpc, Dcol)` ([`limiter_decay_totals`](@ref)), and the saturation
-quantities `sf` of the vapor limiter (`q_smin`, `λ_min`, `Γ_min`, `q_tol` of
-`_saturation_state`): `(; α_cap, f_lim, f_k)`, the scale of the vapor sources, the scale of
-the realized heating, and the per-donor scale of the phase-change decays
-([`_donor_limiter_scale`](@ref)).
+Factor `α_cap` of the vapor limiter of `linearized_step_1m`, from the first solve `q1` of the
+linearization `lin` of the terms at `q` and the saturation quantities `sf` (`q_smin`, `λ_min`,
+`Γ_min`, `q_tol` of `_saturation_state`), together with the heating `ΔT1` of the first solve
+[K] and the sources `e` of `lin` as a state: `(; α_cap, ΔT1, e)`.
 """
-@inline function _limiter_factors(mp, tps, lin, Dpc, Dcol, q, q1, sf, q_tot, Δt)
-    FT = eltype(q)
+@inline function _vapor_limiter_factor(tps, lin, q, q1, sf, q_tot, Δt)
     ΔT1 = _latent_heating(q1 - q, tps)
-
-    # vapor limiter on the solved state: the sources may not leave less vapor than the lower
-    # saturation at the corrected temperature (linearized in ΔT); scaling the sources by α raises
-    # the vapor by (1-α) Σe and lowers the floor by (Γ_min-1)(1-α) Σe, hence Γ_min below
-    q_v1 = q_tot - sum(q1)
-    gap = max(zero(FT), sf.q_smin + sf.λ_min * ΔT1 - q_v1)
     e = Condensates1M(lin.e...)
-    Σe = sum(e) * Δt
-    α_cap = ifelse(Σe > sf.q_tol, max(zero(FT), one(FT) - gap / (sf.Γ_min * max(Σe, sf.q_tol))), one(FT))
-
-    # latent-heating limiter on the realized heating (after the vapor limiter)
-    ΔT_α = ΔT1 - (one(FT) - α_cap) * _latent_heating(e, tps) * Δt
-    ΔT_max = mp.max_latent_heating_rate * Δt
-    f_lim = ifelse(abs(ΔT_α) > ΔT_max, ΔT_max / max(abs(ΔT_α), eps(FT)), one(FT))
-    f_k = _donor_limiter_scale.(f_lim, Dpc, Dcol, Δt)
-    return (; α_cap, f_lim, f_k)
+    return (; α_cap = _vapor_limiter_α(ΔT1, q_tot - sum(q1), e, sf, Δt), ΔT1, e)
 end
 
 """
-    _uniform_scale(mp, tps, q, q2, q_tot, Δt)
+    _vapor_limiter_α(ΔT1, q_v1, e, sf, Δt)
 
-Uniform scale `g_uniform` of the substep tendencies of `linearized_step_1m` after its second
-backward Euler step `q2`: the smaller of the scale that bounds the realized heating by
-`max_latent_heating_rate × Δt` and the scale that keeps the condensate from growing by more
-than the available vapor; 1 when neither bound is exceeded.
+Factor `α_cap` of the vapor limiter from the temperature change `ΔT1` [K] and the vapor `q_v1`
+[kg/kg] of a solve with the unscaled vapor sources `e` [kg/kg/s], and the saturation quantities
+`sf`: the sources may not leave less vapor than the lower saturation at the changed temperature
+(linearized in `ΔT1`). Scaling the sources by `α` raises the vapor by `(1 - α) Σe Δt` and lowers
+the saturation by `(Γ_min - 1) (1 - α) Σe Δt`, hence `Γ_min` in the factor.
 """
-@inline function _uniform_scale(mp, tps, q, q2, q_tot, Δt)
-    FT = eltype(q)
-    # the per-donor scaling is exact for a donor whose pool is not refilled by another phase change; when
-    # pools feed each other the realized heating can still exceed the
-    # bound, in which case all substep tendencies are scaled uniformly to it (exact: heating is linear in them)
-    ΔT2 = _latent_heating(q2 - q, tps)
+@inline function _vapor_limiter_α(ΔT1, q_v1, e, sf, Δt)
+    FT = typeof(q_v1)
+    gap = max(zero(FT), sf.q_smin + sf.λ_min * ΔT1 - q_v1)
+    Σe = sum(e) * Δt
+    return ifelse(Σe > sf.q_tol, max(zero(FT), one(FT) - gap / (sf.Γ_min * max(Σe, sf.q_tol))), one(FT))
+end
+
+"""
+    _heating_limiter_factor(mp, ΔT, Δt)
+
+Factor that scales the temperature change `ΔT` [K] of the phase changes over a substep of width
+`Δt` to the bound `max_latent_heating_rate × Δt` of `mp`; 1 if `ΔT` is within the bound.
+"""
+@inline function _heating_limiter_factor(mp, ΔT, Δt)
+    FT = typeof(ΔT)
     ΔT_max = mp.max_latent_heating_rate * Δt
-    g_heat = ifelse(abs(ΔT2) > ΔT_max, ΔT_max / max(abs(ΔT2), eps(FT)), one(FT))
-    # hard positivity guard for the vapor: the condensate may not grow by more than the vapor available
-    # (the condensate pools are non-negative by construction of the implicit decays)
+    return ifelse(abs(ΔT) > ΔT_max, ΔT_max / max(abs(ΔT), eps(FT)), one(FT))
+end
+
+"""
+    _limiter_factors(mp, tps, lin, q, q1, sf, q_tot, Δt)
+
+Factors of the vapor limiter and of the latent-heating limiter of the backward Euler substep,
+from its first step `q1`: `(; α_cap, f_lim)`, the scale of the vapor sources
+(`_vapor_limiter_factor`) and the scale of the realized heating (`_heating_limiter_factor`).
+The heating after the vapor limiter is taken as that of the first step minus the heating of the
+sources that the vapor limiter removes.
+"""
+@inline function _limiter_factors(mp, tps, lin, q, q1, sf, q_tot, Δt)
+    FT = eltype(q)
+    (; α_cap, ΔT1, e) = _vapor_limiter_factor(tps, lin, q, q1, sf, q_tot, Δt)
+    ΔT_α = ΔT1 - (one(FT) - α_cap) * _latent_heating(e, tps) * Δt
+    return (; α_cap, f_lim = _heating_limiter_factor(mp, ΔT_α, Δt))
+end
+
+"""
+    _uniform_scale(solver, mp, tps, q, q2, q_tot, Δt)
+
+Uniform scale `g_uniform` of the substep tendencies of `linearized_step_1m` after the species
+`q2` of its `solver`: the scale that keeps the condensate from growing by more than the
+available vapor (`_vapor_budget_scale`) and, for the backward Euler substep, also the scale
+that bounds the realized heating by `max_latent_heating_rate × Δt`; 1 when no bound is exceeded.
+
+The per-donor scaling of the backward Euler substep is exact for a donor whose pool is not
+refilled by another phase change. When pools feed each other, the realized heating can still
+exceed the bound, and all substep tendencies are scaled uniformly to it (heating is linear in
+them). The exponential substep bounds the heating in its limiter (`_exponential_donor_step`).
+"""
+@inline _uniform_scale(::CMP.BackwardEulerSubstep, mp, tps, q, q2, q_tot, Δt) =
+    min(_heating_limiter_factor(mp, _latent_heating(q2 - q, tps), Δt), _vapor_budget_scale(q, q2, q_tot))
+@inline _uniform_scale(::CMP.ExponentialSubstep, mp, tps, q, q2, q_tot, Δt) = _vapor_budget_scale(q, q2, q_tot)
+
+"""
+    _vapor_budget_scale(q, q2, q_tot)
+
+Scale of the change of the species from `q` to `q2` that keeps the condensate from growing by
+more than the vapor `q_tot - sum(q)` available at the start of the substep; 1 if it grows by
+less. The condensate pools are non-negative by construction of the decays.
+"""
+@inline function _vapor_budget_scale(q, q2, q_tot)
+    FT = eltype(q)
     Δq_cond = sum(q2 - q)
     q_v0 = max(q_tot - sum(q), zero(FT))
-    g_vap = ifelse(Δq_cond > q_v0, q_v0 / max(Δq_cond, eps(FT)), one(FT))
-    return min(g_heat, g_vap)
+    return ifelse(Δq_cond > q_v0, q_v0 / max(Δq_cond, eps(FT)), one(FT))
 end
 
 """
@@ -732,9 +1197,6 @@ end
            (qᵥ <= TDI.saturation_vapor_specific_content_over_ice(tps, T, ρ))
 end
 
-@inline _real_float_type(::Type{FT}) where {FT <: Real} = FT
-@inline _real_float_type(::Type{FD.Dual{T, V, N}}) where {T, V, N} = _real_float_type(V)
-
 # Zero output matching the return type of `_output_1m` in all four `TendencyMode`s,
 # preserving `ForwardDiff.Dual` promotion across mixed real and `Dual` inputs.
 @inline function _zero_output_1m(
@@ -743,7 +1205,7 @@ end
     FT = UT.promote_typeof(ρ, T, w, q_tot, q_lcl, q_icl, q_rai, q_sno)
     z = Condensates1M(zero(FT), zero(FT), zero(FT), zero(FT))
     rates = if mode isa Union{InstantaneousVerbose, LinearizedAverageVerbose}
-        _zero_increments_1m(mp, tps, FT(ρ), FT(T), FT(w), FT(q_tot), z, one(_real_float_type(FT)))
+        _zero_increments_1m(mp, tps, FT(ρ), FT(T), FT(w), FT(q_tot), z, one(UT.real_float_type(FT)))
     else
         (;)
     end
@@ -882,7 +1344,7 @@ is present and vapor cannot nucleate cloud condensate.
     FT = UT.promote_typeof(ρ, T, w, q_tot, q_lcl, q_icl, q_rai, q_sno)
     ρ, T, w, q_tot, q_lcl, q_icl, q_rai, q_sno =
         FT(ρ), FT(T), FT(w), FT(q_tot), FT(q_lcl), FT(q_icl), FT(q_rai), FT(q_sno)
-    Δt_ft = _real_float_type(FT)(Δt)
+    Δt_ft = UT.real_float_type(FT)(Δt)
     # Clear subsaturated warps skip the `nsub` implicit substep solves.
     if no_rates(s, mp, tps, T, q_lcl, q_icl, q_rai, q_sno) ||
        _clear_and_subsaturated_1m(mp, tps, ρ, T, q_tot, q_lcl, q_icl, q_rai, q_sno)
@@ -979,77 +1441,165 @@ Used by both warm-only and warm+ice dispatch methods to reduce code duplication.
     warm_rain, tps, T, q_tot, q_lcl, q_rai, q_ice, ρ, n_lcl, n_rai,
     w = zero(ρ), p = zero(ρ),
 )
+    r = _warm_rain_rates_2m(warm_rain, tps, T, q_tot, q_lcl, q_rai, q_ice, ρ, n_lcl, n_rai)
+    FT = typeof(ρ)
+    dq_lcl_dt = zero(FT) + r.∂ₜq_lcl_cond + r.acnv.dq_lcl_dt + r.accr.dq_lcl_dt
+    dq_rai_dt = zero(FT) + r.evap.∂ₜq_rai + r.acnv.dq_rai_dt + r.accr.dq_rai_dt
+    dn_lcl_dt =
+        zero(FT) + zero(r.∂ₜq_lcl_cond) + r.acnv.dN_lcl_dt / ρ + r.∂ₜN_lcl_sc / ρ + r.accr.dN_lcl_dt / ρ +
+        r.∂ₜn_lcl_numadj
+    dn_rai_dt =
+        zero(FT) + r.evap.∂ₜρn_rai / ρ + r.acnv.dN_rai_dt / ρ + r.∂ₜN_rai_sc / ρ + r.∂ₜN_rai_br / ρ +
+        r.∂ₜn_rai_numadj
+    dn_lcl_activation_dt = zero(FT)
+    return (; dq_lcl_dt, dq_rai_dt, dn_lcl_dt, dn_rai_dt, dn_lcl_activation_dt)
+end
 
-    # Unpack parameters
+"""
+    _warm_rain_rates_2m(warm_rain, tps, T, q_tot, q_lcl, q_rai, q_ice, ρ, n_lcl, n_rai)
+
+The rates of the 2-moment warm rain processes at a state, with the arguments of
+[`warm_rain_tendencies_2m`](@ref), which sums them into the tendencies of the species:
+
+- `∂ₜq_lcl_cond`, `τ_cond`: condensation or evaporation of cloud liquid, the relaxation toward
+  saturation over liquid [kg/kg/s], and its timescale [s]. The number of cloud droplets does
+  not change with it.
+- `evap`: rain evaporation (`Microphysics2M.rain_evaporation`).
+- `acnv`, `accr`: autoconversion and accretion (`Microphysics2M.autoconversion`,
+  `Microphysics2M.accretion`).
+- `∂ₜN_lcl_sc`, `∂ₜN_rai_sc`, `∂ₜN_rai_br`: self-collection of cloud liquid and of rain, and
+  rain breakup [1/m³/s].
+- `∂ₜn_lcl_numadj`, `∂ₜn_rai_numadj`: relaxation of the numbers toward the limits of the mean
+  particle mass (`Microphysics2M.number_tendency_from_mass_limits`) [1/kg/s].
+"""
+@inline function _warm_rain_rates_2m(warm_rain, tps, T, q_tot, q_lcl, q_rai, q_ice, ρ, n_lcl, n_rai)
     sb = warm_rain.seifert_beheng
     aps = warm_rain.air_properties
-    condevap = warm_rain.condevap
+    τ_cond = warm_rain.condevap.τ_relax
 
-    # Convert to number densities for CM2 functions
+    # Number densities for the `Microphysics2M` functions
     N_lcl = ρ * n_lcl
     N_rai = ρ * n_rai
 
-    # Initialize tendencies
-    FT = typeof(ρ)
-    dq_lcl_dt = zero(FT)
-    dq_rai_dt = zero(FT)
-    dn_lcl_dt = zero(FT)
-    dn_rai_dt = zero(FT)
-
-    # --- Aerosol activation ---
-    dn_lcl_activation_dt = zero(FT)
-
-    # --- Condensation of vapor / evaporation of cloud liquid water ---
     micro_mock = (; q_tot, q_lcl, q_icl = q_ice, q_rai, q_sno = zero(q_ice))
     thermo_mock = (; ρ, T)
-    ∂ₜq_lcl_cond = CMNonEq._conv_q_vap_to_q_lcl_const(
-        condevap.τ_relax, tps, micro_mock, thermo_mock,
-    )
-    ∂ₜn_lcl_cond = zero(∂ₜq_lcl_cond)  # neglect number change from condensation/evaporation
-    dq_lcl_dt += ∂ₜq_lcl_cond
-    dn_lcl_dt += ∂ₜn_lcl_cond
-
-    # --- Evaporation of rain ---
+    ∂ₜq_lcl_cond = CMNonEq._conv_q_vap_to_q_lcl_const(τ_cond, tps, micro_mock, thermo_mock)
     evap = CM2.rain_evaporation(sb, aps, tps, q_tot, q_lcl, q_ice, q_rai, zero(q_ice), ρ, N_rai, T)
-    dq_rai_dt += evap.∂ₜq_rai
-    dn_rai_dt += evap.∂ₜρn_rai / ρ
-
-    # --- Autoconversion ---
     acnv = CM2.autoconversion(sb.acnv, sb.pdf_c, q_lcl, q_rai, ρ, N_lcl)
-    dq_lcl_dt += acnv.dq_lcl_dt
-    dq_rai_dt += acnv.dq_rai_dt
-    dn_lcl_dt += acnv.dN_lcl_dt / ρ
-    dn_rai_dt += acnv.dN_rai_dt / ρ
-
-    # --- Cloud liquid self-collection ---
     ∂ₜN_lcl_sc = CM2.cloud_liquid_self_collection(sb.acnv, sb.pdf_c, q_lcl, ρ, acnv.dN_lcl_dt)
-    dn_lcl_dt += ∂ₜN_lcl_sc / ρ
-
-    # --- Accretion ---
     accr = CM2.accretion(sb, q_lcl, q_rai, ρ, N_lcl)
-    dq_lcl_dt += accr.dq_lcl_dt
-    dq_rai_dt += accr.dq_rai_dt
-    dn_lcl_dt += accr.dN_lcl_dt / ρ
+    ∂ₜN_rai_sc = CM2.rain_self_collection(sb.pdf_r, sb.self, q_rai, ρ, N_rai)
+    ∂ₜN_rai_br = CM2.rain_breakup(sb.pdf_r, sb.brek, q_rai, ρ, N_rai, ∂ₜN_rai_sc)
+    ∂ₜn_lcl_numadj = CM2.number_tendency_from_mass_limits(_mass_limits_lcl(sb), q_lcl, n_lcl)
+    ∂ₜn_rai_numadj = CM2.number_tendency_from_mass_limits(_mass_limits_rai(sb), q_rai, n_rai)
+    return (;
+        ∂ₜq_lcl_cond, τ_cond, evap, acnv, ∂ₜN_lcl_sc, accr, ∂ₜN_rai_sc, ∂ₜN_rai_br, ∂ₜn_lcl_numadj, ∂ₜn_rai_numadj,
+    )
+end
 
-    # --- Rain self-collection ---
-    ∂ρn_rai_sc_∂t = CM2.rain_self_collection(sb.pdf_r, sb.self, q_rai, ρ, N_rai)
-    dn_rai_dt += ∂ρn_rai_sc_∂t / ρ
+# limits of the mean particle mass of cloud liquid and of rain, with the timescale of the relaxation of the number
+@inline _mass_limits_lcl(sb) = (; sb.numadj.τ, x_min = sb.pdf_c.xc_min, x_max = sb.pdf_c.xc_max)
+@inline _mass_limits_rai(sb) = (; sb.numadj.τ, x_min = sb.pdf_r.xr_min, x_max = sb.pdf_r.xr_max)
 
-    # --- Rain breakup ---
-    ∂ρn_rai_br_∂t = CM2.rain_breakup(sb.pdf_r, sb.brek, q_rai, ρ, N_rai, ∂ρn_rai_sc_∂t)
-    dn_rai_dt += ∂ρn_rai_br_∂t / ρ
+"""
+    _substep_2m_warm(warm_rain, tps, ρ, T, q_tot, q_lcl, n_lcl, q_rai, n_rai, Δt)
 
-    # --- Number adjustment for mass limits ---
-    # Cloud liquid
-    numadj_lcl = (; sb.numadj.τ, x_min = sb.pdf_c.xc_min, x_max = sb.pdf_c.xc_max)
-    ∂ₜn_lcl_numadj = CM2.number_tendency_from_mass_limits(numadj_lcl, q_lcl, n_lcl)
-    dn_lcl_dt += ∂ₜn_lcl_numadj
-    # Rain
-    numadj_rai = (; sb.numadj.τ, x_min = sb.pdf_r.xr_min, x_max = sb.pdf_r.xr_max)
-    ∂ₜn_rai_numadj = CM2.number_tendency_from_mass_limits(numadj_rai, q_rai, n_rai)
-    dn_rai_dt += ∂ₜn_rai_numadj
+Advance cloud liquid and rain of the 2-moment warm rain scheme and the temperature over one
+substep of width `Δt`, and return `(; q_lcl, n_lcl, q_rai, n_rai, T)` at its end.
 
-    return (; dq_lcl_dt, dq_rai_dt, dn_lcl_dt, dn_rai_dt, dn_lcl_activation_dt)
+Masses: the rates of [`_warm_rain_rates_2m`](@ref) become the terms of a donor-based
+linearization (`donor_linearization`), which is integrated in time (`exponential_solve`):
+- the relaxation of cloud liquid toward saturation and rain evaporation relax the vapor excess
+  over liquid together, as in the 1-moment substep (`_joint_vapor_transfers`): the excess
+  decays exponentially at the rate of both, with their latent heat, and their transfers over
+  the substep follow from its mean. The cloud liquid then approaches saturation monotonically
+  for any `Δt`, to the linearization of the saturation in the temperature change of the
+  substep. The rate `(q_v - q_sat) / (τ Γ)` held over a substep passes saturation for
+  `Δt > τ` and oscillates with growing amplitude for `Δt > 2τ`;
+- autoconversion and accretion are [`Transfer`](@ref)s from cloud liquid to rain, which decay
+  the cloud liquid.
+The substep bounds the mass lost to the vapor as the 1-moment exponential substep does
+(`_exponential_donor_step`), which keeps rain that forms within the substep from evaporating
+past saturation. The change of the masses is scaled so that the condensate grows by at most
+the available vapor.
+
+Numbers: each number decays at the rate of its sinks (autoconversion, self-collection and
+accretion for cloud droplets; self-collection and evaporation for rain drops, the latter scaled
+by the realized fraction of the evaporated mass) and gains its sources (rain drops from
+autoconversion, scaled by the realized fraction of the autoconversion mass, and from
+breakup). The relaxation toward the limits of the mean particle mass is then
+integrated over the substep with the masses at its end, so the number ends between its value
+and the nearest number within the limits.
+
+The temperature changes by the latent heat of the mass changes, with the latent heat `L_v(T)`
+and the moist heat capacity of the relaxation toward saturation.
+"""
+@inline function _substep_2m_warm(warm_rain, tps, ρ, T, q_tot, q_lcl, n_lcl, q_rai, n_rai, Δt)
+    FT = typeof(ρ)
+    sb = warm_rain.seifert_beheng
+    r = _warm_rain_rates_2m(warm_rain, tps, T, q_tot, q_lcl, q_rai, zero(FT), ρ, n_lcl, n_rai)
+
+    # masses: cloud liquid and rain as the liquid species of the 1-moment state
+    q = Condensates1M(q_lcl, zero(FT), q_rai, zero(FT))
+    q_min = TDI.TD.Parameters.q_min(tps)
+    solver = CMP.ExponentialSubstep()
+    vapor = (;
+        S_phase_change_vap_lcl = VaporRelaxation(:q_lcl, r.∂ₜq_lcl_cond, r.τ_cond),
+        S_phase_change_vap_icl = VaporRelaxation(:q_icl, zero(FT), FT(Inf)),
+        S_phase_change_vap_rai = VaporExchange(:q_rai, r.evap.∂ₜq_rai),
+        S_phase_change_vap_sno = VaporExchange(:q_sno, zero(FT)),
+    )
+    jv = _joint_vapor_transfers(vapor, tps, ρ, T, q_tot, q..., Δt)
+    # The vapor limiter removes deposition that a pool exhausted within the substep could not feed. The liquid
+    # species have one saturation, which the joint relaxation approaches; the infinite tolerance leaves it inactive.
+    sf = (; q_smin = zero(FT), λ_min = zero(FT), Γ_min = one(FT), q_tol = FT(Inf))
+    terms = (;
+        cond = JointVaporTransfer(:q_lcl, jv.Δq_lcl),
+        acnv = Transfer(:q_lcl => :q_rai, r.acnv.dq_rai_dt),
+        accr = Transfer(:q_lcl => :q_rai, r.accr.dq_rai_dt),
+        evap = JointVaporTransfer(:q_rai, jv.Δq_rai),
+    )
+    lin = donor_linearization(terms, q, q_min, Δt, solver)
+    limits = (; max_latent_heating_rate = FT(Inf))  # the 2-moment parameters have no bound on the heating
+    (; q2, rates) = _exponential_donor_step(limits, tps, lin, terms, q, sf, q_tot, q_min, Δt)
+    g = _vapor_budget_scale(q, q2, q_tot)
+    q_new = q + g * (q2 - q)
+
+    # numbers: decay by the sinks, and the sources as constant rates
+    realized_acnv = ifelse(r.acnv.dq_rai_dt > zero(FT), g * rates.acnv / max(r.acnv.dq_rai_dt, floatmin(FT)), zero(FT))
+    realized_evap = ifelse(r.evap.∂ₜq_rai < zero(FT), g * rates.evap / min(r.evap.∂ₜq_rai, -floatmin(FT)), zero(FT))
+    sink_lcl = -(r.acnv.dN_lcl_dt + r.∂ₜN_lcl_sc + r.accr.dN_lcl_dt) / ρ
+    sink_rai =
+        -(realized_evap * min(r.evap.∂ₜρn_rai, zero(FT)) + min(r.∂ₜN_rai_sc, zero(FT)) + min(r.∂ₜN_rai_br, zero(FT))) /
+        ρ
+    source_rai =
+        (realized_acnv * r.acnv.dN_rai_dt + max(r.∂ₜN_rai_sc, zero(FT)) + max(r.∂ₜN_rai_br, zero(FT))) / ρ
+    n_lcl_new = _number_step(n_lcl, sink_lcl, zero(FT), Δt)
+    n_rai_new = _number_step(n_rai, sink_rai, source_rai, Δt)
+    n_lcl_new = _relax_to_mass_limits(_mass_limits_lcl(sb), q_new.q_lcl, n_lcl_new, Δt)
+    n_rai_new = _relax_to_mass_limits(_mass_limits_rai(sb), q_new.q_rai, n_rai_new, Δt)
+
+    # latent heat and heat capacity of the factor Γ of the relaxation toward saturation
+    Δq_liq = sum(q_new - q)
+    T_new = T + TDI.Lᵥ(tps, T) / TDI.cpₘ(tps, q_tot, q_lcl + q_rai, zero(FT)) * Δq_liq
+    return (; q_lcl = q_new.q_lcl, n_lcl = n_lcl_new, q_rai = q_new.q_rai, n_rai = n_rai_new, T = T_new)
+end
+
+# number `n` after a substep of width `Δt` with the sink rate `sink ≥ 0` at its start, taken as a decay of `n`,
+# and the constant source rate `source ≥ 0` [1/kg/s]
+@inline function _number_step(n, sink, source, Δt)
+    FT = typeof(n)
+    x = ifelse(n > zero(FT), max(sink, zero(FT)) / max(n, floatmin(FT)), zero(FT)) * Δt
+    (e, p1, _) = EI.exp_phi1_phi2_neg(x)
+    return e * n + Δt * p1 * max(source, zero(FT))
+end
+
+# number `n` after the relaxation toward the limits of the mean particle mass `q / n` over a substep of width
+# `Δt`: the solution of `dn/dt = (n_target - n) / τ` (`Microphysics2M.number_tendency_from_mass_limits`)
+@inline function _relax_to_mass_limits((; x_min, x_max, τ), q, n, Δt)
+    FT = typeof(n)
+    n_target = ifelse(q < UT.ϵ_numerics(FT), zero(FT), clamp(n, q / x_max, q / x_min))
+    return n_target + (n - n_target) * exp(-Δt / τ)
 end
 
 # --- 2-Moment Microphysics (Unified Warm + Optional Ice) ---
@@ -1129,6 +1679,61 @@ For warm rain + P3 ice, see the method that accepts `Microphysics2MParams{WR, <:
 
     return (; dq_lcl_dt, dn_lcl_dt, dq_rai_dt, dn_rai_dt,
         dq_ice_dt, dq_rim_dt, db_rim_dt, dn_lcl_activation_dt)
+end
+
+"""
+    bulk_microphysics_tendencies(
+        ::LinearizedAverage, ::Microphysics2Moment,
+        mp::Microphysics2MParams{WR, Nothing}, tps,
+        ρ, T, q_tot, q_lcl, n_lcl, q_rai, n_rai, Δt, nsub = 1,
+    )
+
+Compute average 2-moment **warm rain only** microphysics tendencies over `Δt`, as the
+1-moment method with `LinearizedAverage` does: the interval is divided into `nsub` equal
+substeps, each of which starts from new process rates and integrates their donor-based
+linearization in time (`_substep_2m_warm`), with the temperature updated by the latent heat
+between the substeps.
+
+The relaxation of cloud liquid toward saturation (timescale `condevap.τ_relax`, 10 s by
+default) is integrated as the decay of the vapor excess, so the tendencies can be added
+over a step of any width: a cloud near saturation approaches it monotonically, to the
+linearization of the saturation in the temperature change of the step. The instantaneous
+tendencies hold the rate `(q_v - q_sat) / (τ Γ)` over the step, which passes saturation for
+steps longer than `τ` and oscillates with growing amplitude for steps longer than `2τ`.
+
+# Arguments
+- `Δt`: width of the interval [s], positive.
+- `nsub`: number of substeps.
+- The other arguments are those of the method without `LinearizedAverage`.
+
+# Returns
+`NamedTuple` with the net change of each species over `Δt` divided by `Δt`, with the fields of
+the method without `LinearizedAverage`: `dq_lcl_dt`, `dn_lcl_dt`, `dq_rai_dt`, `dn_rai_dt`, and
+the zero fields `dq_ice_dt`, `dq_rim_dt`, `db_rim_dt` and `dn_lcl_activation_dt`.
+"""
+@inline function bulk_microphysics_tendencies(
+    ::LinearizedAverage, ::Microphysics2Moment, mp::CMP.Microphysics2MParams{WR, Nothing}, tps,
+    ρ, T, q_tot, q_lcl, n_lcl, q_rai, n_rai, Δt::AbstractFloat, nsub::Integer = 1,
+) where {WR}
+    FT = UT.promote_typeof(ρ, T, q_tot, q_lcl, n_lcl, q_rai, n_rai)
+    ρ, T, q_tot = UT.clamp_to_nonneg(FT(ρ)), FT(T), UT.clamp_to_nonneg(FT(q_tot))
+    state₀ = (;
+        q_lcl = UT.clamp_to_nonneg(FT(q_lcl)), n_lcl = UT.clamp_to_nonneg(FT(n_lcl)),
+        q_rai = UT.clamp_to_nonneg(FT(q_rai)), n_rai = UT.clamp_to_nonneg(FT(n_rai)), T,
+    )
+    Δt = UT.real_float_type(FT)(Δt)
+    Δt_sub = Δt / nsub
+
+    state = state₀
+    for _ in 1:nsub
+        (; q_lcl, n_lcl, q_rai, n_rai, T) = state
+        state = _substep_2m_warm(mp.warm_rain, tps, ρ, T, q_tot, q_lcl, n_lcl, q_rai, n_rai, Δt_sub)
+    end
+    return (;
+        dq_lcl_dt = (state.q_lcl - state₀.q_lcl) / Δt, dn_lcl_dt = (state.n_lcl - state₀.n_lcl) / Δt,
+        dq_rai_dt = (state.q_rai - state₀.q_rai) / Δt, dn_rai_dt = (state.n_rai - state₀.n_rai) / Δt,
+        dq_ice_dt = zero(FT), dq_rim_dt = zero(FT), db_rim_dt = zero(FT), dn_lcl_activation_dt = zero(FT),
+    )
 end
 
 """

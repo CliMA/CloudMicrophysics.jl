@@ -37,6 +37,7 @@ Before making changes that are externally visible or scientifically consequentia
 | `src/DistributionTools.jl` | Generalized gamma and exponential distribution tools |
 | `src/ThermodynamicsInterface.jl` | Thin wrapper around Thermodynamics.jl |
 | `src/Utilities.jl` | Numerical utilities (`clamp_to_nonneg`, `ϵ_numerics`) |
+| `src/ExponentialIntegrators.jl` | φ functions, their divided differences, and the 2 × 2 Metzler matrix exponential for linear decay systems |
 | `src/PrecipitationSusceptibility.jl` | Precipitation susceptibility diagnostics |
 | `src/ArtifactCalling.jl` | Artifact (lookup table) loading |
 | `src/show.jl` | Pretty-printing for parameter structs |
