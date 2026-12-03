@@ -291,7 +291,7 @@ end
     return terminal_velocity(precip, vel, ρ, q, v0, λ_inv)
 end
 
-@inline function terminal_velocity(
+UT.@approx_ops @inline function terminal_velocity(
     (; pdf, mass)::CMP.Rain,
     vel::CMP.Chen2022VelTypeRain,
     ρₐ,
@@ -327,7 +327,7 @@ end
     return (; table, gammas = map(b -> SF.gamma(b + 4), table.bi), ϕ_κ = aspr.ϕ^aspr.κ)
 end
 
-@inline function terminal_velocity(
+UT.@approx_ops @inline function terminal_velocity(
     snow::CMP.Snow,
     vel::CMP.Chen2022VelTypeLargeIce,
     ρₐ,
@@ -358,7 +358,7 @@ end
     return ifelse(q > UT.ϵ_numerics(q), fall_w, zero(fall_w))
 end
 
-@inline function terminal_velocity(
+UT.@approx_ops @inline function terminal_velocity(
     (; pdf, mass, area, ρᵢ, ρᵢ_bulk, gamma_aspect_oblate, gamma_aspect_prolate)::CMP.Snow,
     vel::CMP.Chen2022VelTypeLargeIce,
     ρₐ,

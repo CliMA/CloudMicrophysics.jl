@@ -314,7 +314,7 @@ Compute the coefficients for the Chen 2022 terminal velocity parametrization.
 
 See [Chen2022](@cite) for more details.
 """
-@inline function Chen2022_vel_coeffs(coeffs::CMP.Chen2022VelTypeRain, ρₐ)
+UT.@approx_ops @inline function Chen2022_vel_coeffs(coeffs::CMP.Chen2022VelTypeRain, ρₐ)
     (; ρ0, a, a3_pow, b, b_ρ, c) = coeffs
     ρₐ = max(ρₐ, UT.ϵ_numerics(ρₐ))
     # Table B1
@@ -325,7 +325,7 @@ See [Chen2022](@cite) for more details.
     return chen2022_coeffs_si(ai, bi, ci)
 end
 
-@inline function Chen2022_vel_coeffs(coeffs::CMP.Chen2022VelTypeSmallIce, ρₐ, ρᵢ)
+UT.@approx_ops @inline function Chen2022_vel_coeffs(coeffs::CMP.Chen2022VelTypeSmallIce, ρₐ, ρᵢ)
     FT = eltype(coeffs)
     (; A, B, C, E, F, G) = coeffs
     ρₐ = max(ρₐ, UT.ϵ_numerics(ρₐ))
@@ -345,7 +345,7 @@ end
     return chen2022_coeffs_si(ai, bi, ci)
 end
 
-@inline function Chen2022_vel_coeffs(
+UT.@approx_ops @inline function Chen2022_vel_coeffs(
     coeffs::CMP.Chen2022VelTypeLargeIce, ρₐ, ρᵢ, table = Chen2022_large_ice_table(coeffs, ρᵢ),
 )
     (; Al, Bl, El, Hl, bi, ciu, scale) = table
@@ -451,7 +451,7 @@ Assumes exponential size distribution (μ=0).
 # Returns
 - Bulk fall speed component [m/s]
 """
-@inline function Chen2022_exponential_pdf(a, b, c, λ_inv, k::Int)
+UT.@approx_ops @inline function Chen2022_exponential_pdf(a, b, c, λ_inv, k::Int)
     FT = UT.promote_typeof(a, b, c, λ_inv)
     # μ = 0 for exponential distribution, δ = k + 1
     δ = FT(k + 1)
@@ -469,7 +469,7 @@ computed as `c λ_inv - log_λ_inv`, its first-order expansion in `c`, which
 equals `-log_λ_inv` and has the derivatives and the type of `log(1 / λ_inv + c)`
 at `c = 0`.
 """
-@inline Chen2022_log_inv(c, log_λ_inv, λ_inv) =
+UT.@approx_ops @inline Chen2022_log_inv(c, log_λ_inv, λ_inv) =
     iszero(c) ? c * λ_inv - log_λ_inv : log(1 / λ_inv + c)
 
 """
@@ -483,7 +483,7 @@ curve can share them:
 - `log_inv`: `log(1 / λ_inv + c)` ([`Chen2022_log_inv`](@ref))
 - `gamma_b_δ`: `gamma(b + 4)`
 """
-@inline Chen2022_exponential_pdf_k3(a, b, log_λ_inv, log_inv, gamma_b_δ) =
+UT.@approx_ops @inline Chen2022_exponential_pdf_k3(a, b, log_λ_inv, log_inv, gamma_b_δ) =
     a * exp(-4 * log_λ_inv - (b + 4) * log_inv) * gamma_b_δ / 6
 
 """
@@ -501,7 +501,7 @@ The bulk terminal velocities of rain, snow, and cloud ice use this bound. For ra
 hydrodynamic breakup (Gunn and Kinzer, 1949); for snow, it represents the breakup
 of aggregates.
 """
-@inline bounded_fall_speed(w, w_max) = w / hypot(one(w), w / w_max)
+UT.@approx_ops @inline bounded_fall_speed(w, w_max) = w / hypot(one(w), w / w_max)
 
 """
     particle_terminal_velocity(velocity_params, ρₐ)
@@ -537,7 +537,7 @@ regime (Re < 1).
  - `velocity_params`: set with free parameters
  - `ρ`: air density
 """
-function particle_terminal_velocity(velocity_params::CMP.StokesRegimeVelType, ρ)
+UT.@approx_ops function particle_terminal_velocity(velocity_params::CMP.StokesRegimeVelType, ρ)
     (; ρw, grav, ν_air) = velocity_params
     FT = eltype(ρ)
     ρ_safe = max(ρ, UT.ϵ_numerics(ρ))
