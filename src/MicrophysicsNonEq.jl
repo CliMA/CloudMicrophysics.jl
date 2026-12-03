@@ -438,7 +438,7 @@ assuming a monodisperse size distribution.
 # Returns
 - Mass-weighted terminal velocity [m/s]
 """
-function terminal_velocity(
+UT.@approx_ops function terminal_velocity(
     (; ρw, N_0)::CMP.CloudLiquid{FT},
     vel::CMP.StokesRegimeVelType{FT},
     ρₐ::FT,
@@ -456,7 +456,7 @@ function terminal_velocity(
     return ifelse(q > UT.ϵ_numerics(FT), fall_w, zero(FT))
 end
 
-function terminal_velocity(
+UT.@approx_ops function terminal_velocity(
     (; ρᵢ, N_0)::CMP.CloudIce{FT},
     vel::CMP.Chen2022VelTypeSmallIce{FT},
     ρₐ::FT,
