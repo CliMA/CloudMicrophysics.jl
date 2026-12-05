@@ -166,11 +166,13 @@ function test_cell_step(FT)
             n_limited += f_lim < 1
             n_arrested += f_melt < 1
         end
-        # the cells exercise the factor of the phase changes (613 cells) and the melt bound (40 cells)
+        # the cells exercise the factor of the phase changes (625 cells) and the melt bound (42 cells)
         @test n_limited > 100 && n_arrested > 20
-        # Measured over 41,331 such cells, as fractions of the liquid saturation: the vapor ends below
-        # the lower saturation by at most 0.075 (0.010 in 99% of the cells), and above liquid
-        # saturation by at most 0.004.
+        # Measured over 165,332 such cells, as fractions of the liquid saturation: the vapor ends below
+        # the lower saturation by at most 0.155 (0.010 in 99% of the cells), and above liquid
+        # saturation by at most 0.017 (0.005 in all cells but one, in which 5.8 g/kg of cloud liquid
+        # sediment into air at 75% relative humidity). For the 558 such cells of this test, the
+        # three numbers are 0.014, 0.009 and 0.
         @test length(below_floor) > 300
         @test maximum(below_floor) < 0.1 && sort(below_floor)[round(Int, 0.99 * end)] < 0.02
         @test maximum(above_saturation) < 0.01
@@ -194,11 +196,13 @@ function test_cell_step(FT)
             @test step.rates.S_phase_change_vap_rai * Δt ≈ -evaporated rtol = FT(1e-3)
             @test step.ΔT < 0
             # The vapor stays at or below saturation at the temperature after the step (at fixed
-            # density; with a strong inflow, the evaporation takes the vapor to saturation). The
-            # saturation is linear in the temperature change in the relaxation: measured 0.4% of the
-            # initial deficit above saturation at most.
+            # density; with a strong inflow, the evaporation takes the vapor to saturation).
+            # Measured 2.4% of the initial deficit above saturation at most, for the inflow of
+            # 60 g/kg over 600 s without fall-out: the relaxation has the heat capacity of the air
+            # with the mean rain content of the step (30 g/kg), and the temperature change that of
+            # the start of the step. The other cells end below saturation.
             excess = q_vap + evaporated - q_sat_liq(tps, T + step.ΔT, ρ)
-            constraint isa BMT.FixedDensityEnergy && @test excess <= FT(0.02) * (q_sat - q_vap)
+            constraint isa BMT.FixedDensityEnergy && @test excess <= FT(0.03) * (q_sat - q_vap)
             @test q_vap + evaporated <= q_sat
         end
         # a column of two cells: the rain that leaves the upper cell enters the lower, empty cell
@@ -222,6 +226,84 @@ function test_cell_step(FT)
         lower = BMT.coupled_step_1m(constraint, mp, tps, ρ, T, zero(FT), q_vap, zero(Q), upper.q_out / Δt, D_sed, Δt)
         @test lower.rates.S_phase_change_vap_rai < 0
         @test 0 < lower.q_new.q_rai + lower.q_out.q_rai < upper.q_out.q_rai
+    end
+
+    @testset "decay matched to a transfer under sedimentation ($FT)" begin
+        q_min = TD.Parameters.q_min(tps)
+        solver = CMP.ExponentialSubstep()
+        Δt = FT(60)
+        # mass that the decay number `x` removes from the start content `q` and the inflow `I`
+        # when acting alone with the sedimentation `z`
+        removed(x, z, q, I) = x * BMT._residence_mean(z + x, q, I)
+        lowest = FT(Inf)
+        for z in FT[0, 0.03, 1, 4, 40, 4000], (q, I) in ((FT(1e-3), FT(0)), (FT(1e-3), FT(4e-2)), (FT(0), FT(1e-3))),
+            u in FT[1e-4, 0.1, 0.3, 0.9, 1]
+
+            total = q + I
+            Δq = -u * total
+            pool = BMT.SedimentingPool(total, BMT._residence_mean(z, q, I))
+            (s, D) = BMT._transfer_coefficients(Δq, pool, q_min, Δt, one(FT), solver)
+            @test s == 0 && D > 0
+            # in a box that holds the pool, the decay is that of the substep
+            z == 0 && I == 0 && @test D == BMT._transfer_coefficients(Δq, total, q_min, Δt, one(FT), solver)[2]
+            # the decay removes at most the transfer (to the rounding of the mean of the species)
+            ratio = removed(D * Δt, z, q, I) / -Δq
+            @test ratio <= 1 + 8 * eps(FT)
+            lowest = min(lowest, ratio)
+            u <= FT(0.3) && @test ratio > FT(0.87)  # measured 0.876 at least
+        end
+        @test FT(0.77) < lowest < FT(0.8)  # measured 0.775: sedimentation of 40 per step, 0.9 of the pool
+        # a source has no decay, and an empty pool a finite one
+        pool = BMT.SedimentingPool(FT(1e-3), FT(2e-4))
+        @test BMT._transfer_coefficients(FT(1e-4), pool, q_min, Δt, one(FT), solver) == (FT(1e-4) / Δt, FT(0))
+        @test BMT._transfer_coefficients(FT(0), pool, q_min, Δt, one(FT), solver) == (FT(0), FT(0))
+        @test BMT._transfer_coefficients(FT(0), BMT.SedimentingPool(FT(0), FT(0)), q_min, Δt, one(FT), solver) ==
+              (FT(0), FT(0))
+    end
+
+    @testset "steady rain shaft ($FT)" begin
+        # A cell of a steady rain shaft in air at 50% relative humidity: rain falls through the
+        # cell at the rate `D` (10 m/s through 150 m), and its content `q_ss` is steady under the
+        # fall-out, the evaporation at the rate `rate` of the scheme, and the inflow
+        # `q_ss D + rate`. The rain passes through the cell in 15 s: the steps are up to 40 times
+        # as long. Over the step, the cell evaporates `rate Δt` where this is small against the
+        # saturation deficit of the cell. `x` is their ratio, with the latent cooling `Γ`.
+        ρ, T, D = FT(1), FT(283), FT(10) / FT(150)
+        q_sat = q_sat_liq(tps, T, ρ)
+        q_vap = q_sat / 2
+        for coupling in (CMP.JointVaporRelaxation(), CMP.PerProcessVaporRelaxation()),
+            constraint in CELL_CONSTRAINTS, q_ss in FT[1e-5, 1e-3]
+
+            mp_shaft = params_1m_cell(FT; vapor_relaxation = coupling)
+            q = Q(0, 0, q_ss, 0)
+            rate =
+                -BMT.bulk_microphysics_tendencies(
+                    BMT.InstantaneousVerbose(), sm, mp_shaft, tps, ρ, T, zero(FT), q_vap + q_ss, q...,
+                ).dq_rai_dt
+            S_in, D_sed = Q(0, 0, q_ss * D + rate, 0), Q(0, 0, D, 0)
+            Γ = BMT._saturation_state(constraint, tps, ρ, T, q_vap + q_ss, q..., (; ρ, T)).Γₗ
+            for Δt in FT[1, 10, 60, 300, 600]
+                step = BMT.coupled_step_1m(constraint, mp_shaft, tps, ρ, T, zero(FT), q_vap + q_ss, q, S_in, D_sed, Δt)
+                evaporated = -sum(step.q_new - q - S_in * Δt + step.q_out)
+                x = Γ * rate * Δt / (q_sat - q_vap)
+                # measured: within 4.2% (joint) and 7.3% (per process) for the light shaft, whose
+                # largest `x` is 0.08, and within 1% for `x < 0.1` of the heavy shaft (steps up to 10 s)
+                x < FT(0.1) && @test evaporated ≈ rate * Δt rtol = FT(0.09)
+                if coupling isa CMP.JointVaporRelaxation
+                    # The joint relaxation evaporates the rain at its rate per unit of the vapor
+                    # deficit, and the evaporation fills the deficit: `rate Δt φ₁(-x)`, which for the
+                    # heavy shaft is 0.53 `rate Δt` at 600 s (`x = 1.5`). Measured within 4.2%.
+                    @test evaporated ≈ rate * Δt * -expm1(-x) / x rtol = FT(0.06)
+                    constraint isa BMT.FixedDensityEnergy &&
+                        @test q_vap + evaporated < q_sat_liq(tps, T + step.ΔT, ρ)
+                else
+                    # The rain evaporation of the scheme has no feedback of the vapor: the cell
+                    # evaporates `rate Δt` for all `x`, and the heavy shaft ends above saturation at
+                    # 600 s. Measured within 7.3%.
+                    @test evaporated ≈ rate * Δt rtol = FT(0.09)
+                end
+            end
+        end
     end
 
     @testset "melt ends at freezing ($FT)" begin
@@ -440,18 +522,18 @@ cell_statistics(errors) =
 # `Microphysics1MParams` (ClimaParams 1.3.14). The test allows 10% above them.
 # The largest errors are those of the snow that melts at 70% relative humidity
 # 0.5 K above freezing: the evaporation cools the cell below freezing within a
-# step of 60 s, where the collected rain freezes, and one step holds the rates of
-# its start.
+# step of 60 s or 300 s, where the collected rain freezes, and one step holds the
+# rates of its start.
 const CELL_ERRORS = (;
     FixedDensityEnergy = (;
-        median = (0.0542, 0.0270, 0.0088),
-        mean = (0.108, 0.0366, 0.0181),
-        max = (0.873, 0.235, 0.0884),
+        median = (0.0542, 0.0202, 0.00854),
+        mean = (0.105, 0.0334, 0.0164),
+        max = (0.983, 0.225, 0.0896),
     ),
     FixedPressureEnthalpy = (;
-        median = (0.0386, 0.0234, 0.0090),
-        mean = (0.0959, 0.0328, 0.0163),
-        max = (0.818, 0.180, 0.0883),
+        median = (0.0336, 0.0194, 0.00866),
+        mean = (0.0933, 0.0294, 0.0142),
+        max = (0.857, 0.170, 0.0895),
     ),
 )
 
@@ -465,22 +547,22 @@ const CELL_ERRORS = (;
 # most of which the reference converts to snow within the step.
 const CELL_SCAN_ERRORS = (;
     FixedDensityEnergy = (;
-        median = (0.145, 0.0586, 0.0272),
-        mean = (0.255, 0.129, 0.0674),
-        max = (3.24, 2.35, 1.05),
+        median = (0.142, 0.0564, 0.0256),
+        mean = (0.249, 0.123, 0.0643),
+        max = (3.19, 2.33, 0.996),
     ),
     FixedPressureEnthalpy = (;
-        median = (0.137, 0.0611, 0.0280),
-        mean = (0.254, 0.128, 0.0649),
-        max = (3.44, 2.18, 1.04),
+        median = (0.132, 0.0593, 0.0260),
+        mean = (0.250, 0.123, 0.0617),
+        max = (3.39, 2.16, 0.975),
     ),
 )
 
 function test_cell_step_accuracy()
     cases = (
         # cells, pinned statistics, bound on the error of the reference
-        (accuracy_cells, CELL_ERRORS, 1e-3),      # measured 1.9e-4
-        (scan_cells, CELL_SCAN_ERRORS, 3e-3),     # measured 1.5e-3
+        (accuracy_cells, CELL_ERRORS, 1e-3),      # measured 1.0e-4
+        (scan_cells, CELL_SCAN_ERRORS, 3e-3),     # measured 7.1e-4
     )
     @testset "accuracy against a reference of many steps" begin
         for constraint in CELL_CONSTRAINTS, (cells, pinned, reference_bound) in cases

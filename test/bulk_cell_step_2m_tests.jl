@@ -135,7 +135,7 @@ function test_cell_step_2m(FT)
             end
         end
         @test n_evaporating > 300 && n_condensing > 300
-        # measured: at most 1.1% of the deficit at the start of the step (Float64 and Float32)
+        # measured: at most 0.15% of the deficit at the start of the step (Float32; none in Float64)
         @test maximum(overshoot) < 0.02
     end
 
@@ -167,6 +167,45 @@ function test_cell_step_2m(FT)
             @test FT(0.9) * n_new < saturated.x_new.n_rai <= n_new
             @test FT(0.9) * n_out < saturated.x_out.n_rai <= n_out
             @test abs(saturated.ΔT) <= 64 * eps(FT) * T && saturated.rates.evap == 0 && saturated.rates.accr == 0
+        end
+    end
+
+    @testset "steady rain shaft ($FT)" begin
+        # A cell of a steady rain shaft in air at 50% relative humidity: rain falls through the
+        # cell at the rate `D` (10 m/s through 150 m; the numbers at 3/4 of it), and its mass and
+        # number are steady under the fall-out, the evaporation at the rates of the scheme, and
+        # the inflow that balances them. Over a step, the cell evaporates `rate Δt φ₁(-x)`: the
+        # joint relaxation evaporates the rain at its rate per unit of the vapor deficit, and the
+        # evaporation fills the deficit, of which `x` is the part that `rate Δt` fills with the
+        # latent cooling `Γ`.
+        ρ, T, D = FT(1), FT(283), FT(10) / FT(150)
+        q_sat = q_sat_liq_2m(tps, T, ρ)
+        q_vap = q_sat / 2
+        for constraint in CELL_2M_CONSTRAINTS, q_ss in FT[3e-5, 1e-3]
+            n_ss = q_ss / FT(6.5e-8)
+            x_ss = X(0, 0, q_ss, n_ss)
+            tendencies =
+                BMT.bulk_microphysics_tendencies(BMT.Microphysics2Moment(), mp, tps, ρ, T, q_vap + q_ss, x_ss...)
+            rate = -tendencies.dq_rai_dt
+            D_sed = X(0, 0, D, 3 * D / 4)
+            S_in = X(0, 0, q_ss * D + rate, n_ss * 3 * D / 4 - tendencies.dn_rai_dt)
+            Γ =
+                BMT._saturation_state(constraint, tps, ρ, T, q_vap + q_ss, zero(FT), zero(FT), q_ss, zero(FT), (; ρ, T)).Γₗ
+            for Δt in FT[1, 10, 60, 300, 600]
+                step = BMT.coupled_step_2m(constraint, mp, tps, ρ, T, q_vap + q_ss, x_ss, S_in, D_sed, Δt)
+                change = step.x_new - x_ss - S_in * Δt + step.x_out
+                evaporated = -(change.q_lcl + change.q_rai)
+                x = Γ * rate * Δt / (q_sat - q_vap)
+                # The cell evaporates up to 20% more (measured: 14% for the light shaft, whose
+                # largest `x` is 0.04; 20% for the heavy shaft at 60 s). The rates are evaluated at
+                # the means of the masses and numbers under sedimentation alone. The numbers
+                # evaporate 3 to 5 times as fast as the mass, relative to their content, and their
+                # means under sedimentation alone exceed the steady numbers by up to 36%.
+                @test FT(0.99) < evaporated / (rate * Δt * -expm1(-x) / x) < FT(1.22)
+                x < FT(0.1) && @test FT(0.99) < evaporated / (rate * Δt) < FT(1.16)
+                constraint isa BMT.FixedDensityEnergy &&
+                    @test q_vap + evaporated < q_sat_liq_2m(tps, T + step.ΔT, ρ)
+            end
         end
     end
 
@@ -374,12 +413,12 @@ cell_2m_statistics(errors) = (;
 # reference (cloud and rain at 95% relative humidity without sedimentation).
 const CELL_2M_ERRORS = (;
     FixedDensityEnergy = (;
-        masses = (; median = (0.0157, 0.00735), mean = (0.105, 0.0380), max = (1.27, 0.628)),
-        numbers = (; median = (0.0743, 0.0293), mean = (0.223, 0.0816), max = (1.91, 0.597)),
+        masses = (; median = (0.0117, 0.00413), mean = (0.105, 0.0379), max = (1.27, 0.628)),
+        numbers = (; median = (0.0437, 0.0154), mean = (0.176, 0.0585), max = (1.91, 0.597)),
     ),
     FixedPressureEnthalpy = (;
-        masses = (; median = (0.0302, 0.00831), mean = (0.109, 0.0387), max = (1.32, 0.628)),
-        numbers = (; median = (0.0741, 0.0293), mean = (0.217, 0.0806), max = (1.71, 0.597)),
+        masses = (; median = (0.0228, 0.00451), mean = (0.111, 0.0386), max = (1.32, 0.628)),
+        numbers = (; median = (0.0453, 0.0149), mean = (0.170, 0.0574), max = (1.71, 0.597)),
     ),
 )
 

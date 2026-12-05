@@ -120,6 +120,10 @@ with the source `s` [kg/kg/s] and the decay `D` [1/s]:
   the exponential step, with `q_left = max(q[Condensate] + Δq, q_min)` the pool left.
 - `JointVaporTransfer(:Condensate, Δq)`: the same with the transfer `Δq` solved by the joint relaxation.
 
+With the [`LinearizationPools`](@ref) of a cell step in place of `q`, the decay matched to a
+transfer accounts for the sedimentation through the cell (`_matched_decay` of a
+[`SedimentingPool`](@ref)).
+
 The optional `f_k`, a state like `q`, scales the decay `D` of a term that changes phase
 (`_changes_phase`) by the entry of its donor; it holds the per-donor factors of the
 latent-heating limiter of `linearized_step_1m`. The default leaves the decays unscaled.
@@ -138,11 +142,12 @@ end
     t::VaporRelaxation{Condensate}, q, q_min, Δt, f_k = one.(q), solver = CMP.BackwardEulerSubstep(),
 ) where {Condensate}
     Δq = _relaxation_transfer(t.S, t.τ, Δt)
-    return _transfer_coefficients(Δq, q[Condensate], q_min, Δt, _decay_scale(t, f_k), solver)
+    return _transfer_coefficients(Δq, _transfer_pool(q, Val(Condensate)), q_min, Δt, _decay_scale(t, f_k), solver)
 end
 @inline donor_coefficients(
     t::JointVaporTransfer{Condensate}, q, q_min, Δt, f_k = one.(q), solver = CMP.BackwardEulerSubstep(),
-) where {Condensate} = _transfer_coefficients(t.Δq, q[Condensate], q_min, Δt, _decay_scale(t, f_k), solver)
+) where {Condensate} =
+    _transfer_coefficients(t.Δq, _transfer_pool(q, Val(Condensate)), q_min, Δt, _decay_scale(t, f_k), solver)
 # source and matched decay of a transfer `Δq` over the substep, the decay scaled by `f`: the unscaled
 # decay removes exactly `|Δq|` when acting alone (the `q_min` floor keeps it finite when the whole pool is removed)
 @inline function _transfer_coefficients(Δq, q_cond, q_min, Δt, f = one(Δq), solver = CMP.BackwardEulerSubstep())
@@ -157,23 +162,94 @@ end
 """
     LinearizationPools{Q}
 
-The species at which the decays of the terms of a cell step are formed
-([`donor_coefficients`](@ref)), where they differ between the kinds of terms:
+The species of a cell step with sedimentation at which the decays of its terms are formed
+([`donor_coefficients`](@ref)):
 
-- `rate`: the species at which the rates of the processes are evaluated. A [`Transfer`](@ref)
-  and a [`VaporExchange`](@ref) have the decay `S / q_rate` of their rate `S`.
-- `pool`: the mass available to a vapor transfer over the step. The decay matched to a
-  [`VaporRelaxation`](@ref) or [`JointVaporTransfer`](@ref) removes the transfer from it.
+- `rate`: the means of the species over the step under sedimentation alone
+  (`_residence_mean`), at which the rates of the processes are evaluated. A
+  [`Transfer`](@ref) and a [`VaporExchange`](@ref) have the decay `S / q_rate` of their rate
+  `S`.
+- `start`: the species at the start of the step.
+- `inflow`: the mass of each species that enters the cell by sedimentation over the step
+  [kg/kg].
 
-A state `q` in place of the pools stands for `rate = pool = q`.
+The decay matched to a [`VaporRelaxation`](@ref) or [`JointVaporTransfer`](@ref) removes the
+transfer from the mass `start + inflow` while it passes through the cell
+(`_matched_decay` of a [`SedimentingPool`](@ref)).
+
+A state `q` in place of the pools stands for a step without sedimentation that starts from
+`q`.
 """
 struct LinearizationPools{Q}
     rate::Q
-    pool::Q
+    start::Q
+    inflow::Q
 end
 @inline _pool(::Any, q) = q
 @inline _pool(::Union{Transfer, VaporExchange}, pools::LinearizationPools) = pools.rate
-@inline _pool(::Union{VaporRelaxation, JointVaporTransfer}, pools::LinearizationPools) = pools.pool
+@inline _pool(::Union{VaporRelaxation, JointVaporTransfer}, pools::LinearizationPools) = pools
+
+# factors that leave the decays of the terms at the species or pools `q` unscaled
+@inline _unit_scale(q) = one.(q)
+@inline _unit_scale(pools::LinearizationPools) = one.(pools.rate)
+
+"""
+    SedimentingPool{FT}
+
+One species of a cell step with sedimentation, as the pool of a vapor transfer: the mass
+`total` that is in the cell at the start of the step or enters it over the step, and the mean
+`mean` of the species over the step under sedimentation alone ([`LinearizationPools`](@ref)).
+"""
+struct SedimentingPool{FT}
+    total::FT
+    mean::FT
+end
+
+# pool of the species `Condensate` for the decay matched to a vapor transfer
+@inline _transfer_pool(q, ::Val{Condensate}) where {Condensate} = q[Condensate]
+@inline _transfer_pool(pools::LinearizationPools, ::Val{Condensate}) where {Condensate} =
+    SedimentingPool(pools.start[Condensate] + pools.inflow[Condensate], pools.rate[Condensate])
+
+# mean over a step of a species that starts at `q`, gains the mass `inflow` at a constant rate over the step, and
+# decays at the rate `x` per step width
+@inline function _residence_mean(x, q, inflow)
+    (_, p1, p2) = EI.exp_phi1_phi2_neg(x)
+    return p1 * q + p2 * inflow
+end
+
+"""
+    _matched_decay(::ExponentialSubstep, Δq, pool::SedimentingPool, q_min, Δt)
+
+Decay rate [1/s] matched to the transfer `-Δq ≥ 0` out of a [`SedimentingPool`](@ref) over a
+step of width `Δt`:
+
+    D Δt = (q_total / q_mean) log(1 + r),    r = -Δq / q_left,
+
+with `q_left = max(q_total + Δq, q_min)` the pool left. `log(1 + r)` is the decay that
+removes the transfer from a box that holds `q_total` (the `q_min` floor keeps it finite when
+the transfer is the whole pool). `q_total / q_mean ≥ 1` accounts for the sedimentation: on
+average over the step, the cell holds `q_mean` of the pool. Without sedimentation, the factor
+is 1. For a transfer that is small against the pool, the decay is `-Δq / (q_mean Δt)`, that of
+the rate `-Δq / Δt` at the species at which the rates are evaluated.
+
+When acting alone with the sedimentation, the decay removes at most the transfer. The mass
+`F(x)` that a decay with `x = D Δt` does not remove (it is in the cell at the end of the step
+or has left by sedimentation) is `q_total` times the mean of `exp(-x s)` over the mass, with
+`s` the fraction of the step that a parcel of it spends in the cell. `log F` is convex in `x`
+with the slope `-q_mean / q_total` at `x = 0`, so `F(x) ≥ q_total exp(-x q_mean / q_total)`,
+which for this decay is `q_total / (1 + r)`, the mass that the transfer leaves. The mass
+removed is above 0.88 of the transfer for transfers up to 0.3 of the pool and above 0.77 of
+it for all transfers (measured for sedimentation decays of up to 10⁶ per step and inflows of
+up to 40 times the start content); the difference falls with the transfer.
+"""
+@inline function _matched_decay(::CMP.ExponentialSubstep, Δq, (; total, mean)::SedimentingPool, q_min, Δt)
+    removed = max(zero(Δq), -Δq)
+    return total / max(mean, floatmin(typeof(mean))) * log1p(removed / max(total - removed, q_min)) / Δt
+end
+@inline function _transfer_coefficients(Δq, pool::SedimentingPool, q_min, Δt, f, solver::CMP.ExponentialSubstep)
+    D = ifelse(Δq < zero(Δq), _matched_decay(solver, Δq, pool, q_min, Δt), zero(Δq))
+    return (max(zero(Δq), Δq) / Δt, f * D)
+end
 
 @inline function _add_donor_term!(lin, t::Transfer{Donor, Receiver}, pools, q_min, Δt, solver) where {Donor, Receiver}
     q = _pool(t, pools)
@@ -187,7 +263,7 @@ end
     q_min, Δt, solver,
 ) where {Condensate}
     q = _pool(t, pools)
-    (s, D) = donor_coefficients(t, q, q_min, Δt, one.(q), solver)
+    (s, D) = donor_coefficients(t, q, q_min, Δt, _unit_scale(q), solver)
     lin[Condensate] += s
     lin[Condensate, Condensate] -= D
     return nothing

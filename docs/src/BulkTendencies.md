@@ -498,13 +498,26 @@ thermodynamics of `constraint`. The step is taken once per call.
   distribution of the cloud condensate or a precipitation fraction applies them to the
   species and inflows that it passes.
 - **Vapor sinks.** The transfer of a species to the vapor is bounded by the pool
-  $q^n + S_{\mathrm{in}}\Delta t$, the mass that is in the cell at the start of the step or enters
-  it, and the decay matched to the transfer removes it from this pool, in closed form. The
-  inflow arrives over the step and part of the species falls out, so the realized sink is
-  at most the transfer. The bound of the last section keeps the mass that a species loses to
-  the vapor within its transfer where other species feed the species; the mass that it
-  returns stays in the species, and $q_{\mathrm{out}}$ is the fall-out of the solve before the
-  return. The bound applies to the matched decays, those of the joint relaxation.
+  $q_{\mathrm{pool}} = q^n + S_{\mathrm{in}}\Delta t$, the mass that is in the cell at the start of
+  the step or enters it. The decay matched to a transfer $\Delta q < 0$ is
+  ```math
+  D\,\Delta t = \frac{q_{\mathrm{pool}}}{\bar q_{\mathrm{sed}}}
+      \log\left(1 + \frac{-\Delta q}{q_{\mathrm{pool}} + \Delta q}\right) ,
+  ```
+  with $\bar q_{\mathrm{sed}}$ the mean of the species under sedimentation alone, at which the
+  rates are evaluated. The logarithm is the decay that removes the transfer from the pool in a
+  box. The factor in front accounts for the sedimentation: on average over the step, the cell
+  holds $\bar q_{\mathrm{sed}}$ of the pool. For a transfer that is small against the pool, the
+  decay is $-\Delta q / (\bar q_{\mathrm{sed}}\,\Delta t)$, the rate of the transfer per unit of the
+  mean content, so a cell of a steady rain shaft evaporates at the rate of the scheme also
+  where the step is many times the fall time through the cell. When acting alone with the
+  sedimentation, the decay removes at most the transfer: at least 0.88 of it for transfers of
+  up to 0.3 of the pool, and at least 0.77 of it for all transfers. The bound of the last
+  section keeps the mass that a species loses to the vapor within its transfer where other
+  species feed the species; the mass that it returns stays in the species, and
+  $q_{\mathrm{out}}$ is the fall-out of the solve before the return. For a decay of a rate of
+  the scheme (rain and snow with `PerProcessVaporRelaxation`), the bound is the mass that the
+  decay removes from the pool in a box.
 - **Thermodynamics.** `constraint` is `FixedDensityEnergy()` for a grid cell of a model with
   density and energy as prognostic variables (isochoric heat capacity, latent heats of the
   internal energies, $dq_{\mathrm{sat}}/dT$ at fixed density) or `FixedPressureEnthalpy()` for a
@@ -542,9 +555,9 @@ and maximum over the 81 cases.
 
 | $n$ | `FixedDensityEnergy` | `FixedPressureEnthalpy` |
 |:--- |:--- |:--- |
-| 1 | 0.054, 0.108, 0.873 | 0.039, 0.096, 0.818 |
-| 2 | 0.027, 0.037, 0.235 | 0.023, 0.033, 0.180 |
-| 4 | 0.009, 0.018, 0.088 | 0.009, 0.016, 0.088 |
+| 1 | 0.054, 0.105, 0.983 | 0.034, 0.093, 0.857 |
+| 2 | 0.020, 0.033, 0.225 | 0.019, 0.029, 0.170 |
+| 4 | 0.009, 0.016, 0.090 | 0.009, 0.014, 0.090 |
 
 The largest errors are those of the snow that melts at 70% relative humidity 0.5 K above
 freezing in a step of 60 s or more: the evaporation cools the cell below freezing within the
@@ -558,22 +571,22 @@ one step width of 10 s to 600 s:
 
 | $n$ | `FixedDensityEnergy` | `FixedPressureEnthalpy` |
 |:--- |:--- |:--- |
-| 1 | 0.145, 0.255, 3.24 | 0.137, 0.254, 3.44 |
-| 2 | 0.059, 0.129, 2.35 | 0.061, 0.128, 2.18 |
-| 4 | 0.027, 0.067, 1.05 | 0.028, 0.065, 1.04 |
+| 1 | 0.142, 0.249, 3.19 | 0.132, 0.250, 3.39 |
+| 2 | 0.056, 0.123, 2.33 | 0.059, 0.123, 2.16 |
+| 4 | 0.026, 0.064, 1.00 | 0.026, 0.062, 0.98 |
 
 The errors above 1 are those of two kinds of cells. In subsaturated cells with precipitation
 and a little cloud condensate, the joint relaxation lets the cloud condensate relax the
 vapor beyond its pool, and one step of about 100 s or more evaporates a fraction of the
-precipitation that the reference evaporates (in the cell with the largest error, a ninth of
-the snow that sublimates in the reference). In cold supersaturated cells without cloud ice,
+precipitation that the reference evaporates (in the cell with the largest error, a fifteenth
+of the snow that sublimates in the reference). In cold supersaturated cells without cloud ice,
 the deposition of one step goes to the cloud ice, most of which the reference converts to
 snow within the step.
 
 Melt: for 1 g/kg of snow and 0.1 g/kg of rain at 0.1 K, 0.5 K and 2 K above freezing, relative
 humidities of 70%, 90% and 100%, steps of 60 s and 300 s, and four settings of the sedimentation
 (none, the two of the table, and a snow inflow of $5 \times 10^{-6}$ kg/kg/s), one step melts
-between 50% less and 15% more than the reference (median 8% less over the 144 cases):
+between 50% less and 11% more than the reference (median 10% less over the 144 cases):
 
 - In saturated air 0.5 K or more above freezing, the melted mass is within -3% to +8% of the
   reference, except with the snow inflow at 0.5 K and a step of 300 s, where it is up to 43%
@@ -583,8 +596,23 @@ between 50% less and 15% more than the reference (median 8% less over the 144 ca
   which warms the cell and is not part of the bound: a step of 60 s melts 3% to 16% less
   than the reference, and a step of 300 s up to 50% less.
 - In subsaturated air, the evaporation takes part of the cooling to freezing: one step
-  melts 0% to 41% less at 0.5 K (median 21% less), 6% to 38% less at 0.1 K, and between 10%
-  less and 15% more at 2 K.
+  melts 2% to 41% less at 0.5 K (median 23% less), 8% to 40% less at 0.1 K, and between 10%
+  less and 11% more at 2 K.
+
+Steady rain shaft: rain falls through a cell at $D_{\mathrm{sed}} = 1/15$ 1/s (10 m/s through
+150 m) in air at 50% relative humidity and 283 K, with the inflow that keeps its content steady
+under the fall-out and the evaporation rate $E$ of the scheme. The steps are 1 s to 600 s, up
+to 40 times the fall time through the cell. With $x$ the ratio of $E\,\Delta t$ to the mass
+that saturates the cell with its latent cooling:
+
+- With 0.01 g/kg of rain ($x \le 0.08$), a cell evaporates $E\,\Delta t$ within 4% with
+  `JointVaporRelaxation` and within 8% with `PerProcessVaporRelaxation`.
+- With 1 g/kg of rain, $x = 1.5$ at 600 s. The joint relaxation evaporates the rain at its
+  rate per unit of the vapor deficit, which the evaporation fills: the cell evaporates
+  $E\,\Delta t\,\varphi_1(-x)$ within 1%, which is $0.53\,E\,\Delta t$ at 600 s, and ends at a
+  relative humidity of 82%. With `PerProcessVaporRelaxation`, the rain evaporation has no
+  feedback of the vapor: the cell evaporates $0.98\,E\,\Delta t$ and ends 22% above saturation
+  at fixed density.
 
 ---
 
@@ -706,26 +734,38 @@ over the 84 cases.
 
 | $n$ |  | `FixedDensityEnergy` | `FixedPressureEnthalpy` |
 |:--- |:--- |:--- |:--- |
-| 1 | masses | 0.016, 0.105, 1.27 | 0.030, 0.109, 1.32 |
-| 4 | masses | 0.007, 0.038, 0.628 | 0.008, 0.039, 0.628 |
-| 1 | numbers | 0.074, 0.223, 1.91 | 0.074, 0.217, 1.71 |
-| 4 | numbers | 0.029, 0.082, 0.597 | 0.029, 0.081, 0.597 |
+| 1 | masses | 0.012, 0.105, 1.27 | 0.023, 0.111, 1.32 |
+| 4 | masses | 0.004, 0.038, 0.628 | 0.005, 0.039, 0.628 |
+| 1 | numbers | 0.044, 0.176, 1.91 | 0.045, 0.170, 1.71 |
+| 4 | numbers | 0.015, 0.059, 0.597 | 0.015, 0.057, 0.597 |
 
 The largest errors of the masses are those of rain in clear air at 70% relative humidity
 without sedimentation. The evaporation of the scheme removes drops faster than mass
 ($\kappa > 1$): within 300 s, the number of drops falls by a factor of 20 and the evaporation
 rate with it, and one step, which holds the relative rate of its start, evaporates 2.3 times
 the mass that the reference evaporates. With the fall-out of a deep cell (a decay of
-$4 \times 10^{-3}$ 1/s), the error of the same state is 0.02. The largest errors of the numbers
+$4 \times 10^{-3}$ 1/s), the error of the same state is 0.17. The largest errors of the numbers
 are relative to a change of 6% of the rain number in the reference.
+
+Steady rain shaft: rain in drops of $6.5 \times 10^{-8}$ kg falls through a cell at
+$D_{\mathrm{sed}} = 1/15$ 1/s (its number at 3/4 of that) in air at 50% relative humidity and
+283 K, with the inflows that keep mass and number steady under the fall-out and the evaporation
+rates of the scheme, $E$ for the mass. As in the 1-moment cell step, the joint relaxation
+evaporates $E\,\Delta t\,\varphi_1(-x)$ where the rates are those of the steady state, with $x$
+the ratio of $E\,\Delta t$ to the mass that saturates the cell. In steps of 1 s to 600 s, a
+cell with 0.03 g/kg of rain ($x \le 0.04$) evaporates 0.5% to 14% more, and a cell with 1 g/kg
+of rain ($x = 2.2$ at 600 s) 1% to 20% more. The excess is that of the rates at the means of
+the masses and numbers under sedimentation alone: the numbers evaporate 3 to 5 times as fast
+as the mass, relative to their content, so their means under sedimentation alone exceed the
+steady numbers by up to 36%, and the evaporation rate of the scheme grows with the number.
 
 In a column of subsaturated air that rain falls through (cells of 200 m, relative humidities
 of 30% and 60%, the fall speeds of the scheme), the mean drop mass exceeds its upper limit in
 the integration of the instantaneous tendencies as well: evaporation removes drops faster than
 mass, the mass falls faster than the number, and the relaxation of the number toward the
 limits has a timescale of 100 s, several times the fall time through a cell. With steps of 1 s,
-the mean drop mass reaches 3.3 times the upper limit; with steps of 30 s, 1.9 times; with steps
-of 120 s, 1.2 times; and with steps of 600 s, it stays within the limits, because the
+the mean drop mass reaches 3.4 times the upper limit; with steps of 30 s, 2.5 times; with steps
+of 120 s, 1.4 times; and with steps of 600 s, it stays within the limits, because the
 relaxation is integrated over the step. The mean drop mass stays above its lower limit.
 
 ---

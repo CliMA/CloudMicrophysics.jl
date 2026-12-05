@@ -538,8 +538,9 @@ q_mean Δt`, which leaves out the sedimentation:
   the vapor limiter and for the bound `ΔT_max` [K] on it (`_heating_factor`).
 - `melt_max` bounds the mass of ice that melts [kg/kg] (`_bound_melt`).
 - The condensate gains at most the vapor `q_tot - sum(q)` of the start of the step.
-- The mass that each species loses to the vapor is bounded by what its decay removes from
-  the pool `q + S_in Δt` (`_vapor_sink_bound`); the mass beyond the bound stays in the species.
+- The mass that each species loses to the vapor is bounded (`_vapor_sink_bound`): by the
+  transfer of a decay that is matched to a transfer, and by what the decay of a rate removes
+  from the pool `q + S_in Δt` in a box. The mass beyond the bound stays in the species.
 
 `pools` holds the species at which the decays of the terms were formed
 ([`LinearizationPools`](@ref), or `q`), and `sf` the saturation quantities of the vapor
@@ -558,13 +559,13 @@ limiter (`_vapor_terms`).
     # In both solves, the excess of the vapor sinks over their transfers stays in the species: the vapor limiter
     # sees the vapor that the bounded sinks leave.
     (q1, q1_mean) = exponential_solve(propagator, q, e + S_in)
-    q1 += last(_vapor_sink_bound(lin, q + inflow, q1_mean, Δt))
+    q1 += last(_vapor_sink_bound(lin, terms, pools, q1_mean, q_min, Δt))
     Δq1 = microphysical_change(q1, q1_mean)
     q_v1 = q_tot - sum(q1) + sum(inflow - D_sed .* q1_mean * Δt)
     α_cap = _vapor_limiter_α(phase_change_ΔT(heating, Δq1), q_v1, e, sf, Δt)
 
     (q_α, q_α_mean) = exponential_solve(propagator, q, α_cap * e + S_in)
-    (sink_fraction, sink_excess) = _vapor_sink_bound(lin, q + inflow, q_α_mean, Δt)
+    (sink_fraction, sink_excess) = _vapor_sink_bound(lin, terms, pools, q_α_mean, q_min, Δt)
     q_α += sink_excess
     Δq_α = microphysical_change(q_α, q_α_mean)
     f_lim = min(
@@ -602,30 +603,70 @@ means `q_mean` of the species over the step.
 end
 
 """
-    _vapor_sink_bound(lin, q, q_mean, Δt)
+    _vapor_sink_bound(lin, terms, pools, q_mean, q_min, Δt)
 
-Bound of the mass that each species loses to the vapor over an exponential substep by what its
-decay removes from its pool `q` alone. Returns `(fraction, excess)`, two states like `q`: the
-fraction of the loss of each species within the bound, and the mass beyond it [kg/kg], which
-stays in the species.
+Bound of the mass that each species loses to the vapor over an exponential substep or cell
+step. Returns `(fraction, excess)`, two states like `q_mean`: the fraction of the loss of each
+species within the bound, and the mass beyond it [kg/kg], which stays in the species.
 
-The decay of a species to the vapor, `D`, is the negative sum of its column of `M`. It
-removes `q (1 - exp(-D Δt))` from the pool `q`, which is the transfer that a matched decay
-represents (`_transfer_coefficients`), and `D q_mean Δt` over the substep with the mean
-`q_mean` of the species. The two differ where other species or sources refill the pool within
-the substep. A pool that the vapor exchange empties has a fast matched decay, which then also
+The decay of a species to the vapor, `D`, is the negative sum of its column of `M`, and the
+species loses `D q_mean Δt` over the step with its mean `q_mean`.
+
+- In a substep without sedimentation (`pools` is the state `q` at its start), the bound is
+  what the decay removes from the initial pool alone, `q (1 - exp(-D Δt))`, which is the
+  transfer that a matched decay represents (`_transfer_coefficients`).
+- In a cell step (`pools` are its [`LinearizationPools`](@ref)), the bound is
+  `q_total (1 - exp(-x))` with the mass `q_total` that is in the cell at the start of the
+  step or enters it by sedimentation. For a decay matched to a transfer, `x` is the decay
+  number that removes the transfer from `q_total` in a box, so the bound is the transfer
+  (`_matched_decay` of a [`SedimentingPool`](@ref)). For the decay of a
+  [`VaporExchange`](@ref), `x = D Δt`.
+
+The loss and the bound differ where other species or sources refill the pool within the
+step. A pool that the vapor exchange empties has a fast matched decay, which then also
 takes what the pool gains: rain that evaporates entirely into subsaturated air would lose the
-rain that autoconversion adds within the substep, and the vapor would end above saturation.
+rain that autoconversion adds within the step, and the vapor would end above saturation.
 """
-@inline function _vapor_sink_bound((; M)::LinearizedTendency{Q}, q::Q, q_mean, Δt) where {Q}
+@inline function _vapor_sink_bound((; M)::LinearizedTendency{Q}, terms, q::Q, q_mean, q_min, Δt) where {Q}
     FT = eltype(q)
     x = max.(-Q(vec(sum(M; dims = 1))), zero(FT)) * Δt
     from_pool = q .* x .* EI.phi1_neg.(x)  # q (1 - exp(-x))
-    realized = x .* q_mean
-    is_within = realized .<= from_pool
-    fraction = ifelse.(is_within, one(FT), from_pool ./ max.(realized, floatmin(FT)))
-    return (fraction, ifelse.(is_within, zero(FT), realized - from_pool))
+    return _bounded_sinks(x .* q_mean, from_pool)
 end
+@inline function _vapor_sink_bound(
+    (; M)::LinearizedTendency{Q}, terms, pools::LinearizationPools{Q}, q_mean, q_min, Δt,
+) where {Q}
+    FT = eltype(q_mean)
+    x = max.(-Q(vec(sum(M; dims = 1))), zero(FT)) * Δt
+    x_box = _box_vapor_decays(terms, pools, q_min, Δt) * Δt
+    from_pool = (pools.start + pools.inflow) .* x_box .* EI.phi1_neg.(x_box)
+    return _bounded_sinks(x .* q_mean, from_pool)
+end
+
+# fraction of the loss `realized` of each species within its bound, and the loss beyond the bound
+@inline function _bounded_sinks(realized, bound)
+    FT = eltype(realized)
+    is_within = realized .<= bound
+    fraction = ifelse.(is_within, one(FT), bound ./ max.(realized, floatmin(FT)))
+    return (fraction, ifelse.(is_within, zero(FT), realized - bound))
+end
+
+# Decay rates of the species to the vapor in a cell step [1/s], with the decay matched to a transfer as in a box
+# that holds the mass that is in the cell at the start of the step or enters it: the decays of the bound of
+# `_vapor_sink_bound`.
+@inline _box_vapor_decays(terms, pools::LinearizationPools, q_min, Δt) = UU.unrolled_reduce(
+    (acc, t) -> (@inline; _add_box_vapor_decay(acc, t, pools, q_min, Δt)), values(terms), zero(pools.rate),
+)
+@inline _add_box_vapor_decay(acc, ::Transfer, pools, q_min, Δt) = acc
+@inline function _add_box_vapor_decay(
+    acc, t::Union{VaporExchange{Condensate}, VaporRelaxation{Condensate}, JointVaporTransfer{Condensate}}, pools,
+    q_min, Δt,
+) where {Condensate}
+    (_, D) = donor_coefficients(t, _box_pool(t, pools), q_min, Δt, _unit_scale(pools), CMP.ExponentialSubstep())
+    return Base.setindex(acc, acc[Condensate] + D, Condensate)
+end
+@inline _box_pool(::VaporExchange, pools) = pools.rate
+@inline _box_pool(::Union{VaporRelaxation, JointVaporTransfer}, pools) = pools.start + pools.inflow
 
 """
     coupled_step_1m(constraint, mp, tps, ρ, T, w, q_tot, q, S_in, D_sed, Δt)
@@ -648,10 +689,13 @@ time step updates the temperature, the total water and the inflow between them.
   with the vapor content `q_tot - sum(q)` of the start of the step. A species that enters an
   empty cell takes part in the processes of the step: rain that falls into subsaturated air
   evaporates in the step in which it arrives.
-- Vapor sinks: the transfer of a species to the vapor is bounded by the pool `q + S_in Δt`,
-  and the decay matched to the transfer removes it from this pool. The mass that a species
-  loses to the vapor is bounded by its transfer, also where other species feed the species
-  within the step (`_vapor_sink_bound`); the mass beyond the bound stays in the species.
+- Vapor sinks: the transfer of a species to the vapor is bounded by the pool `q + S_in Δt`.
+  The decay matched to the transfer is that of a box that holds the pool, times the ratio of
+  the pool to the mean of the species under sedimentation alone (`_matched_decay` of a
+  `SedimentingPool`): a cell of a steady rain shaft evaporates at the rate of the scheme also
+  where `D_sed Δt` is large. The mass that a species loses to the vapor is bounded by its
+  transfer, also where other species feed the species within the step (`_vapor_sink_bound`);
+  the mass beyond the bound stays in the species.
 - Thermodynamics: `constraint` is [`FixedDensityEnergy`](@ref) for a grid cell of a model
   with density and energy as prognostic variables, or [`FixedPressureEnthalpy`](@ref) for a
   subdomain at the pressure of its environment. It sets the latent-heat feedback of the
@@ -714,13 +758,14 @@ end
     q_tot = q_vap + sum(q)
 
     # means of the species over the step under sedimentation alone, at which the rates are evaluated
-    q_rate = Q(map((x, y, s) -> _residence_mean(x, y, s, Δt), D_sed * Δt, q, S_in))
+    inflow = S_in * Δt
+    q_rate = Q(map(_residence_mean, D_sed * Δt, q, inflow))
     q_tot_rate = q_vap + sum(q_rate)
     state = _source_state(mp, tps, ρ, T, w, q_tot_rate, q_rate...)
     vapor_rates = _vapor_source_terms(mp, tps, state)
     coupling = _vapor_coupling(mp.processes)
     # The vapor sinks remove at most the mass that is in the cell at the start of the step or enters it.
-    pool = q + S_in * Δt
+    pool = q + inflow
     (vapor, sf) =
         _vapor_terms(coupling, vapor_rates, tps, ρ, T, q_tot_rate, q_rate, Δt, state.thermo, constraint, pool)
     terms = _foldl_source_terms(merge, (;), mp, tps, state, vapor)
@@ -728,14 +773,14 @@ end
     heating = _heating(constraint, tps, T, q_tot, q.q_lcl + q.q_rai, q.q_icl + q.q_sno)
     (terms, f_melt, melt_max) = _bound_melt(heating, tps, terms, vapor_rates, T, q_rate, q_min, Δt)
 
-    pools = LinearizationPools(q_rate, pool)
+    pools = LinearizationPools(q_rate, q, inflow)
     lin = donor_linearization(terms, pools, q_min, Δt, CMP.ExponentialSubstep())
     ΔT_max = mp.max_latent_heating_rate * Δt
     (; q2, q_mean, rates, α_cap, f_lim) =
         _exponential_cell_solve(heating, ΔT_max, melt_max, lin, terms, q, pools, S_in, D_sed, sf, q_tot, q_min, Δt)
     q_new = max.(q2, zero(FT))  # the sums of the solve can leave a species negative by rounding
     q_out = D_sed .* q_mean * Δt
-    ΔT = phase_change_ΔT(heating, q_new - q - S_in * Δt + q_out)
+    ΔT = phase_change_ΔT(heating, q_new - q - inflow + q_out)
     return (; q_new, q_out, ΔT, rates, α_cap, f_lim, f_melt)
 end
 
@@ -743,13 +788,6 @@ end
 # `ForwardDiff.Dual`, stays as it is
 @inline _step_width(::Type{FT}, Δt::AbstractFloat) where {FT} = UT.real_float_type(FT)(Δt)
 @inline _step_width(::Type, Δt) = Δt
-
-# mean over a step of width `Δt` of a species that starts at `q`, has the inflow rate `S_in` and decays at the
-# rate `x / Δt`
-@inline function _residence_mean(x, q, S_in, Δt)
-    (_, p1, p2) = EI.exp_phi1_phi2_neg(x)
-    return p1 * q + Δt * p2 * S_in
-end
 
 """
     _bound_melt(heating, tps, terms, vapor_rates, T, q, q_min, Δt)
@@ -1894,7 +1932,7 @@ end
     q_tot = q_vap + sum(q)
 
     # means of the masses and numbers over the step under sedimentation alone, at which the rates are evaluated
-    x_rate = map((z, y, s) -> _residence_mean(z, y, s, Δt), D_sed * Δt, x, S_in)
+    x_rate = map(_residence_mean, D_sed * Δt, x, S_in * Δt)
     q_rate = _liquid_masses(x_rate)
     q_tot_rate = q_vap + sum(q_rate)
     r = _warm_rain_rates_2m(
@@ -1903,7 +1941,8 @@ end
 
     # masses: the terms of the substep of the average tendencies, with the vapor sinks bounded by the mass that is
     # in the cell at the start of the step or enters it
-    pool = q + S_q * Δt
+    inflow = S_q * Δt
+    pool = q + inflow
     vapor = (;
         S_phase_change_vap_lcl = VaporRelaxation(:q_lcl, r.∂ₜq_lcl_cond, r.τ_cond),
         S_phase_change_vap_icl = VaporRelaxation(:q_icl, zero(FT), FT(Inf)),
@@ -1920,7 +1959,7 @@ end
         accr = Transfer(:q_lcl => :q_rai, r.accr.dq_rai_dt),
         evap = JointVaporTransfer(:q_rai, jv.Δq_rai),
     )
-    pools = LinearizationPools(q_rate, pool)
+    pools = LinearizationPools(q_rate, q, inflow)
     lin = donor_linearization(terms, pools, q_min, Δt, CMP.ExponentialSubstep())
     heating = PhaseChangeHeating(constraint, tps, T, q_tot, sum(q), zero(FT))
     # the 2-moment parameters have no bound on the heating, and the step has no melt
@@ -1928,7 +1967,7 @@ end
         _exponential_cell_solve(heating, FT(Inf), FT(Inf), lin, terms, q, pools, S_q, D_q, sf, q_tot, q_min, Δt)
     q_new = max.(q2, zero(FT))  # the sums of the solve can leave a species negative by rounding
     q_out = D_q .* q_mean * Δt
-    ΔT = phase_change_ΔT(heating, q_new - q - S_q * Δt + q_out)
+    ΔT = phase_change_ΔT(heating, q_new - q - inflow + q_out)
 
     # numbers: decays by the sinks relative to the numbers at which the rates are evaluated
     λ_lcl = _number_decay(-(r.acnv.dN_lcl_dt + r.∂ₜN_lcl_sc + r.accr.dN_lcl_dt) / ρ, x_rate.n_lcl)

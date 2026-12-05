@@ -236,14 +236,15 @@ function test_exponential_substep_1m(FT)
             @test excesses[1] ≈ excesses[2] rtol = FT(1e-3)
         end
         # a pool that only decays loses to the vapor what its decay removes from it
-        (lin, _) = linearization_1m(mp, tps, mixed, FT(120))
+        (lin, terms) = linearization_1m(mp, tps, mixed, FT(120))
+        q_min = TDI.TD.Parameters.q_min(tps)
         lin_decay = BMT.LinearizedTendency{typeof(q), typeof(lin.M), typeof(lin.e)}(lin.M, zero(lin.e))
         (_, q_mean) = BMT.exponential_solve(BMT.ExponentialPropagator(lin_decay, FT(120)), q, lin_decay.e)
-        (fraction, excess) = BMT._vapor_sink_bound(lin_decay, q, q_mean, FT(120))
+        (fraction, excess) = BMT._vapor_sink_bound(lin_decay, terms, q, q_mean, q_min, FT(120))
         @test all(==(1), fraction) && all(iszero, excess)
         # a pool that gains mass within the substep loses the mass of its decay acting on the pool
         refilled = 3 * q_mean
-        (fraction, excess) = BMT._vapor_sink_bound(lin_decay, q, refilled, FT(120))
+        (fraction, excess) = BMT._vapor_sink_bound(lin_decay, terms, q, refilled, q_min, FT(120))
         D_vap = -vec(sum(lin.M; dims = 1))
         for k in 1:4
             D_vap[k] > 64 * eps(FT) * maximum(abs, lin.M) || continue
