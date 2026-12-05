@@ -1833,7 +1833,7 @@ SA.similar_type(::Type{<:WarmRain2M}, ::Type{FT}, ::SA.Size{(4,)}) where {FT} = 
 @inline _liquid_masses(x::WarmRain2M{FT}) where {FT} = Condensates1M{FT}(x.q_lcl, zero(FT), x.q_rai, zero(FT))
 
 """
-    coupled_step_2m(constraint, mp, tps, ρ, T, q_tot, x, S_in, D_sed, Δt)
+    coupled_step_2m(constraint, mp, tps, ρ, T, q_tot, x, S_in, D_sed, Δt, passes = 1)
 
 Advance cloud liquid and rain of the 2-moment warm rain scheme in one grid cell over a step of
 width `Δt` with the microphysics and the sedimentation through the cell acting together, and
@@ -1850,6 +1850,11 @@ inflow between them.
   and numbers over the step under sedimentation alone, `x φ₁(-D_sed Δt) + S_in Δt φ₂(-D_sed
   Δt)`, with the vapor content of the start of the step. Rain that enters the cell during the
   step collects the cloud liquid of the cell and evaporates in the step in which it arrives.
+- Passes: with `passes = 2`, the step is taken a second time from the same start, with the
+  process rates evaluated at the means of the masses and numbers over the first pass. These
+  means include the processes: where evaporation lowers the rain number within the step, the
+  second pass evaporates at the rate of the lower number. Each further pass uses the means of
+  the pass before it. Two passes take twice the time of one.
 - Masses: the rates become the terms of a donor-based linearization, which is integrated in
   time with the inflow and the decay of the sedimentation (`_exponential_cell_solve`), as in
   the substep of the average tendencies (`_substep_2m_warm`). The relaxation of cloud liquid
@@ -1889,6 +1894,7 @@ an inflow of number as a constant source in the cell, which is what an activatio
   like `x`.
 - `D_sed`: sedimentation decay rate of each mass and number [1/s], as a state like `x`.
 - `Δt`: width of the step [s], positive.
+- `passes`: number of passes over the step, 1 by default.
 
 Negative `x`, `S_in` and `D_sed` are treated as zero. Arguments of several number types are
 promoted to one; a step width of another float type takes that of the state.
@@ -1909,7 +1915,7 @@ promoted to one; a step width of another float type takes that of the state.
 """
 @inline function coupled_step_2m(
     constraint::ThermodynamicConstraint, mp::CMP.Microphysics2MParams, tps, ρ, T, q_tot, x::WarmRain2M, S_in, D_sed,
-    Δt,
+    Δt, passes::Integer = 1,
 )
     # one number type for the state and the step width: that of the state for a step width of another float type
     FT_state = UT.promote_typeof(ρ, T, q_tot, zero(eltype(x)), zero(eltype(S_in)), zero(eltype(D_sed)))
@@ -1918,21 +1924,38 @@ promoted to one; a step width of another float type takes that of the state.
     X = WarmRain2M{FT}
     return _coupled_step_2m(
         constraint, mp.warm_rain, tps, FT(ρ), FT(T), FT(q_tot),
-        max.(X(x...), zero(FT)), max.(X(S_in...), zero(FT)), max.(X(D_sed...), zero(FT)), FT(Δt_state),
+        max.(X(x...), zero(FT)), max.(X(S_in...), zero(FT)), max.(X(D_sed...), zero(FT)), FT(Δt_state), passes,
     )
 end
 
 # `coupled_step_2m` for non-negative masses, numbers, inflows and decays of one number type
-@inline function _coupled_step_2m(constraint, warm_rain, tps, ρ, T, q_tot_start, x::X, S_in::X, D_sed::X, Δt) where {X}
+@inline function _coupled_step_2m(
+    constraint, warm_rain, tps, ρ, T, q_tot_start, x::X, S_in::X, D_sed::X, Δt, passes,
+) where {X}
+    FT = eltype(x)
+    q_vap = max(q_tot_start - sum(_liquid_masses(x)), zero(FT))
+    # means of the masses and numbers over the step under sedimentation alone: the rate state of the first pass
+    x_sed = map(_residence_mean, D_sed * Δt, x, S_in * Δt)
+    pass = _cell_pass_2m(constraint, warm_rain, tps, ρ, T, q_vap, x, x_sed, x_sed, S_in, D_sed, Δt)
+    for _ in 2:passes
+        pass = _cell_pass_2m(constraint, warm_rain, tps, ρ, T, q_vap, x, pass.x_mean, x_sed, S_in, D_sed, Δt)
+    end
+    (; x_new, x_out, ΔT, rates, α_cap, f_lim) = pass
+    return (; x_new, x_out, ΔT, rates, α_cap, f_lim)
+end
+
+# One pass of `coupled_step_2m` from the masses and numbers `x` and the vapor `q_vap` of the start of the step,
+# with the process rates evaluated at `x_rate`. `x_sed` holds the means over the step under sedimentation alone.
+# Returns the fields of `coupled_step_2m` and the means `x_mean` of the masses and numbers over the step.
+@inline function _cell_pass_2m(
+    constraint, warm_rain, tps, ρ, T, q_vap, x::X, x_rate::X, x_sed::X, S_in::X, D_sed::X, Δt,
+) where {X}
     FT = eltype(x)
     sb = warm_rain.seifert_beheng
     q_min = TDI.TD.Parameters.q_min(tps)
     (q, S_q, D_q) = (_liquid_masses(x), _liquid_masses(S_in), _liquid_masses(D_sed))
-    q_vap = max(q_tot_start - sum(q), zero(FT))
     q_tot = q_vap + sum(q)
 
-    # means of the masses and numbers over the step under sedimentation alone, at which the rates are evaluated
-    x_rate = map(_residence_mean, D_sed * Δt, x, S_in * Δt)
     q_rate = _liquid_masses(x_rate)
     q_tot_rate = q_vap + sum(q_rate)
     r = _warm_rain_rates_2m(
@@ -1959,7 +1982,7 @@ end
         accr = Transfer(:q_lcl => :q_rai, r.accr.dq_rai_dt),
         evap = JointVaporTransfer(:q_rai, jv.Δq_rai),
     )
-    pools = LinearizationPools(q_rate, q, inflow)
+    pools = LinearizationPools(q_rate, q, inflow, _liquid_masses(x_sed))
     lin = donor_linearization(terms, pools, q_min, Δt, CMP.ExponentialSubstep())
     heating = PhaseChangeHeating(constraint, tps, T, q_tot, sum(q), zero(FT))
     # the 2-moment parameters have no bound on the heating, and the step has no melt
@@ -1983,14 +2006,15 @@ end
     realized_acnv = ifelse(r.acnv.dq_rai_dt > zero(FT), rates.acnv / max(r.acnv.dq_rai_dt, floatmin(FT)), zero(FT))
     source_rai =
         (realized_acnv * r.acnv.dN_rai_dt + max(r.∂ₜN_rai_sc, zero(FT)) + max(r.∂ₜN_rai_br, zero(FT))) / ρ
-    (n_lcl, n_lcl_out) = _number_cell_step(x.n_lcl, S_in.n_lcl, λ_lcl, D_sed.n_lcl, Δt)
-    (n_rai, n_rai_out) = _number_cell_step(x.n_rai, S_in.n_rai + source_rai, λ_rai, D_sed.n_rai, Δt)
+    (n_lcl, n_lcl_mean) = _number_cell_step(x.n_lcl, S_in.n_lcl, λ_lcl, D_sed.n_lcl, Δt)
+    (n_rai, n_rai_mean) = _number_cell_step(x.n_rai, S_in.n_rai + source_rai, λ_rai, D_sed.n_rai, Δt)
     n_lcl = _relax_to_mass_limits(_mass_limits_lcl(sb), q_new.q_lcl, n_lcl, Δt)
     n_rai = _relax_to_mass_limits(_mass_limits_rai(sb), q_new.q_rai, n_rai, Δt)
 
     x_new = X(q_new.q_lcl, n_lcl, q_new.q_rai, n_rai)
-    x_out = X(q_out.q_lcl, n_lcl_out, q_out.q_rai, n_rai_out)
-    return (; x_new, x_out, ΔT, rates, α_cap, f_lim)
+    x_mean = X(q_mean.q_lcl, n_lcl_mean, q_mean.q_rai, n_rai_mean)
+    x_out = X(q_out.q_lcl, D_sed.n_lcl * Δt * n_lcl_mean, q_out.q_rai, D_sed.n_rai * Δt * n_rai_mean)
+    return (; x_new, x_out, ΔT, rates, α_cap, f_lim, x_mean)
 end
 
 # decay rate [1/s] of a number by the sink rate `sink ≥ 0` [1/kg/s] at the number `n` [1/kg]; zero without number
@@ -1998,11 +2022,11 @@ end
     ifelse(n > zero(n), max(sink, zero(sink)) / max(n, floatmin(typeof(n))), zero(n))
 
 # Number `n` after a step of width `Δt` with the constant source rate `source ≥ 0` [1/kg/s] and the decay rates `λ`
-# of its sinks and `D` of its sedimentation [1/s], and the number that leaves the cell over the step, `D Δt` times
-# the mean of the number over the step.
+# of its sinks and `D` of its sedimentation [1/s], and the mean of the number over the step. The number `D Δt`
+# times the mean leaves the cell over the step.
 @inline function _number_cell_step(n, source, λ, D, Δt)
     (e, p1, p2) = EI.exp_phi1_phi2_neg((λ + D) * Δt)
-    return (e * n + Δt * p1 * source, D * Δt * (p1 * n + Δt * p2 * source))
+    return (e * n + Δt * p1 * source, p1 * n + Δt * p2 * source)
 end
 
 """

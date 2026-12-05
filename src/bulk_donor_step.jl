@@ -165,26 +165,30 @@ end
 The species of a cell step with sedimentation at which the decays of its terms are formed
 ([`donor_coefficients`](@ref)):
 
-- `rate`: the means of the species over the step under sedimentation alone
-  (`_residence_mean`), at which the rates of the processes are evaluated. A
+- `rate`: the species at which the rates of the processes are evaluated. A
   [`Transfer`](@ref) and a [`VaporExchange`](@ref) have the decay `S / q_rate` of their rate
   `S`.
 - `start`: the species at the start of the step.
 - `inflow`: the mass of each species that enters the cell by sedimentation over the step
   [kg/kg].
+- `residence`: the means of the species over the step under sedimentation alone
+  (`_residence_mean`).
 
 The decay matched to a [`VaporRelaxation`](@ref) or [`JointVaporTransfer`](@ref) removes the
 transfer from the mass `start + inflow` while it passes through the cell
 (`_matched_decay` of a [`SedimentingPool`](@ref)).
 
-A state `q` in place of the pools stands for a step without sedimentation that starts from
-`q`.
+`LinearizationPools(rate, start, inflow)` are the pools of a step with its rates evaluated at
+the means under sedimentation alone, `residence = rate`. A state `q` in place of the pools
+stands for a step without sedimentation that starts from `q`.
 """
 struct LinearizationPools{Q}
     rate::Q
     start::Q
     inflow::Q
+    residence::Q
 end
+LinearizationPools(rate, start, inflow) = LinearizationPools(rate, start, inflow, rate)
 @inline _pool(::Any, q) = q
 @inline _pool(::Union{Transfer, VaporExchange}, pools::LinearizationPools) = pools.rate
 @inline _pool(::Union{VaporRelaxation, JointVaporTransfer}, pools::LinearizationPools) = pools
@@ -208,7 +212,7 @@ end
 # pool of the species `Condensate` for the decay matched to a vapor transfer
 @inline _transfer_pool(q, ::Val{Condensate}) where {Condensate} = q[Condensate]
 @inline _transfer_pool(pools::LinearizationPools, ::Val{Condensate}) where {Condensate} =
-    SedimentingPool(pools.start[Condensate] + pools.inflow[Condensate], pools.rate[Condensate])
+    SedimentingPool(pools.start[Condensate] + pools.inflow[Condensate], pools.residence[Condensate])
 
 # mean over a step of a species that starts at `q`, gains the mass `inflow` at a constant rate over the step, and
 # decays at the rate `x` per step width
@@ -230,7 +234,7 @@ removes the transfer from a box that holds `q_total` (the `q_min` floor keeps it
 the transfer is the whole pool). `q_total / q_mean ≥ 1` accounts for the sedimentation: on
 average over the step, the cell holds `q_mean` of the pool. Without sedimentation, the factor
 is 1. For a transfer that is small against the pool, the decay is `-Δq / (q_mean Δt)`, that of
-the rate `-Δq / Δt` at the species at which the rates are evaluated.
+the rate `-Δq / Δt` at the mean `q_mean`.
 
 When acting alone with the sedimentation, the decay removes at most the transfer. The mass
 `F(x)` that a decay with `x = D Δt` does not remove (it is in the cell at the end of the step

@@ -448,7 +448,7 @@ end
 end
 
 @kernel inbounds = true function test_coupled_step_2m_kernel!(
-    constraint, mp, tps, output, ρ, T, q_tot, q_lcl, n_lcl, q_rai, n_rai, S_rai, D_rai, Δt,
+    constraint, mp, tps, output, passes, ρ, T, q_tot, q_lcl, n_lcl, q_rai, n_rai, S_rai, D_rai, Δt,
 )
     i = @index(Global, Linear)
     FT = eltype(ρ)
@@ -456,7 +456,7 @@ end
     # rain drops of 6.5e-8 kg enter, and the numbers fall at 3/4 of the speed of the masses
     S_in = BMT.WarmRain2M(zero(FT), zero(FT), S_rai[i], S_rai[i] / FT(6.5e-8))
     D_sed = BMT.WarmRain2M(D_rai[i] / 100, D_rai[i] / 100, D_rai[i], 3 * D_rai[i] / 4)
-    step = BMT.coupled_step_2m(constraint, mp, tps, ρ[i], T[i], q_tot[i], x, S_in, D_sed, Δt[i])
+    step = BMT.coupled_step_2m(constraint, mp, tps, ρ[i], T[i], q_tot[i], x, S_in, D_sed, Δt[i], passes)
     output[i] = (; x_new = Tuple(step.x_new), x_out = Tuple(step.x_out), step.ΔT)
 end
 
@@ -1439,8 +1439,10 @@ function test_gpu(FT)
             (; output) = setup_output(cell_ndrange, DT_cell)
             host = (map(k -> FT[s[k] for s in states], 1:7)..., FT[1e-6, 4e-6], FT[4e-3, 4e-2], FT[120, 300])
             cell_kernel! = test_coupled_step_2m_kernel!(backend, work_groups)
-            for constraint in (BMT.FixedDensityEnergy(), BMT.FixedPressureEnthalpy())
-                cell_kernel!(constraint, mp_2m_warm, tps, output, map(ArrayType, host)...; ndrange = cell_ndrange)
+            for constraint in (BMT.FixedDensityEnergy(), BMT.FixedPressureEnthalpy()), passes in (1, 2)
+                cell_kernel!(
+                    constraint, mp_2m_warm, tps, output, passes, map(ArrayType, host)...; ndrange = cell_ndrange,
+                )
                 result = Array(output)
                 for i in eachindex(states)
                     (ρ_i, T_i, q_tot_i, x_i...) = states[i]
@@ -1448,7 +1450,7 @@ function test_gpu(FT)
                     step = BMT.coupled_step_2m(
                         constraint, mp_2m_warm, tps, ρ_i, T_i, q_tot_i, BMT.WarmRain2M(x_i...),
                         BMT.WarmRain2M(zero(FT), zero(FT), S_i, S_i / FT(6.5e-8)),
-                        BMT.WarmRain2M(D_i / 100, D_i / 100, D_i, 3 * D_i / 4), Δt_i,
+                        BMT.WarmRain2M(D_i / 100, D_i / 100, D_i, 3 * D_i / 4), Δt_i, passes,
                     )
                     # masses up to 1e-2 kg/kg and numbers up to 1e8 /kg
                     scales = (FT(1e-2), FT(1e8), FT(1e-2), FT(1e8))

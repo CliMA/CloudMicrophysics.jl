@@ -675,8 +675,8 @@ instantaneous method only.
 
 ## 2-moment cell step with sedimentation
 
-`coupled_step_2m(constraint, mp, tps, ρ, T, q_tot, x, S_in, D_sed, Δt)` is the cell step for the
-2-moment warm rain scheme. `x` is a `WarmRain2M` with the masses and numbers of cloud liquid
+`coupled_step_2m(constraint, mp, tps, ρ, T, q_tot, x, S_in, D_sed, Δt, passes = 1)` is the cell
+step for the 2-moment warm rain scheme. `x` is a `WarmRain2M` with the masses and numbers of cloud liquid
 and rain (`q_lcl`, `n_lcl`, `q_rai`, `n_rai`), and `S_in` and `D_sed` hold the sedimentation
 inflow rate and decay rate of each of the four; the decay of a number is its fall speed over
 the depth of the cell. `q_tot` is the vapor plus cloud liquid and rain: the step has no ice,
@@ -692,6 +692,11 @@ and the vapor changes by minus the sum of $\Delta x_{\mathrm{mp}}$ over the two 
 - **Rates.** The process rates are evaluated at the means of the masses and numbers over the
   step under sedimentation alone, as in the 1-moment cell step. Rain that enters the cell
   during the step collects its cloud liquid and evaporates in the step in which it arrives.
+- **Passes.** With `passes = 2`, the step is taken a second time from the same start, with the
+  process rates evaluated at the means of the masses and numbers over the first pass. These
+  means include the processes: where evaporation lowers the number of rain drops within the
+  step, the second pass evaporates at the rate of the lower number. Each further pass uses the
+  means of the pass before it. Two passes take twice the time of one.
 - **Masses.** The masses follow the solve of the 1-moment cell step with the terms of the
   average 2-moment tendencies: the relaxation of cloud liquid and rain evaporation relax the
   vapor excess together with the factor $\Gamma$ of `constraint`, and autoconversion and
@@ -732,20 +737,30 @@ change or outflow; that of the numbers is the larger of the errors of the two nu
 relative to the change or outflow of its number. The table gives the median, mean and maximum
 over the 84 cases.
 
-| $n$ |  | `FixedDensityEnergy` | `FixedPressureEnthalpy` |
-|:--- |:--- |:--- |:--- |
-| 1 | masses | 0.012, 0.105, 1.27 | 0.023, 0.111, 1.32 |
-| 4 | masses | 0.004, 0.038, 0.628 | 0.005, 0.039, 0.628 |
-| 1 | numbers | 0.044, 0.176, 1.91 | 0.045, 0.170, 1.71 |
-| 4 | numbers | 0.015, 0.059, 0.597 | 0.015, 0.057, 0.597 |
+| passes | $n$ |  | `FixedDensityEnergy` | `FixedPressureEnthalpy` |
+|:--- |:--- |:--- |:--- |:--- |
+| 1 | 1 | masses | 0.012, 0.105, 1.27 | 0.023, 0.111, 1.32 |
+| 1 | 4 | masses | 0.004, 0.038, 0.628 | 0.005, 0.039, 0.628 |
+| 2 | 1 | masses | 0.005, 0.044, 0.833 | 0.009, 0.048, 0.833 |
+| 2 | 4 | masses | 0.0006, 0.007, 0.219 | 0.001, 0.007, 0.219 |
+| 1 | 1 | numbers | 0.044, 0.176, 1.91 | 0.045, 0.170, 1.71 |
+| 1 | 4 | numbers | 0.015, 0.059, 0.597 | 0.015, 0.057, 0.597 |
+| 2 | 1 | numbers | 0.013, 0.075, 0.667 | 0.014, 0.073, 0.667 |
+| 2 | 4 | numbers | 0.001, 0.011, 0.111 | 0.002, 0.011, 0.111 |
 
-The largest errors of the masses are those of rain in clear air at 70% relative humidity
-without sedimentation. The evaporation of the scheme removes drops faster than mass
+With one pass, the largest errors of the masses are those of rain in clear air at 70% relative
+humidity without sedimentation. The evaporation of the scheme removes drops faster than mass
 ($\kappa > 1$): within 300 s, the number of drops falls by a factor of 20 and the evaporation
 rate with it, and one step, which holds the relative rate of its start, evaporates 2.3 times
 the mass that the reference evaporates. With the fall-out of a deep cell (a decay of
 $4 \times 10^{-3}$ 1/s), the error of the same state is 0.17. The largest errors of the numbers
 are relative to a change of 6% of the rain number in the reference.
+
+One step with two passes has about the errors of four steps with one pass, in half their
+time, and four steps with two passes have a fifth of the mean errors of four steps with one
+pass. The largest errors with two passes are those of steps of 600 s without sedimentation.
+With `FixedDensityEnergy`, a third pass lowers the mean errors of one step to 0.036 for the
+masses and 0.044 for the numbers, and raises the largest error of the masses to 1.23.
 
 Steady rain shaft: rain in drops of $6.5 \times 10^{-8}$ kg falls through a cell at
 $D_{\mathrm{sed}} = 1/15$ 1/s (its number at 3/4 of that) in air at 50% relative humidity and
@@ -758,6 +773,8 @@ of rain ($x = 2.2$ at 600 s) 1% to 20% more. The excess is that of the rates at 
 the masses and numbers under sedimentation alone: the numbers evaporate 3 to 5 times as fast
 as the mass, relative to their content, so their means under sedimentation alone exceed the
 steady numbers by up to 36%, and the evaporation rate of the scheme grows with the number.
+With two passes, the cell with 0.03 g/kg of rain evaporates up to 3% less, and the cell with
+1 g/kg of rain between 1% less and 5% more.
 
 In a column of subsaturated air that rain falls through (cells of 200 m, relative humidities
 of 30% and 60%, the fall speeds of the scheme), the mean drop mass exceeds its upper limit in
