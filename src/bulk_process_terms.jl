@@ -52,7 +52,7 @@ end
 
 """
     VaporRelaxation{Condensate, FT}
-    VaporRelaxation(:Condensate, S, τ, sink_only = false)
+    VaporRelaxation(:Condensate, S, τ, sink_only = false, τ_reverse = τ)
 
 Exchange of mass between the vapor and the condensate species `Condensate` that relaxes toward
 equilibrium.
@@ -62,8 +62,10 @@ condensation and evaporation of cloud liquid. `Condensate` is a species name, su
 
 # Fields
 - `S`: exchange rate, positive from the vapor to `Condensate` [kg/kg/s].
-- `τ`: relaxation timescale [s].
+- `τ`: relaxation timescale in the direction of `S` [s].
 - `sink_only`: `Condensate` can lose mass to the vapor but not gain it.
+- `τ_reverse`: relaxation timescale in the other direction [s], for a process whose timescales
+  of gaining and of losing mass differ; `τ` by default.
 
 # Examples
 ```julia
@@ -75,9 +77,10 @@ struct VaporRelaxation{Condensate, FT}
     S::FT
     τ::FT
     sink_only::Bool
+    τ_reverse::FT
 end
-@inline VaporRelaxation(species::Symbol, S, τ, sink_only = false) =
-    VaporRelaxation{species, typeof(S)}(S, τ, sink_only)
+@inline VaporRelaxation(species::Symbol, S, τ, sink_only = false, τ_reverse = τ) =
+    VaporRelaxation{species, typeof(S)}(S, τ, sink_only, τ_reverse)
 
 """
     JointVaporTransfer{Condensate, FT}

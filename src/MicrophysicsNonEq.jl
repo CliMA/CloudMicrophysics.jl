@@ -413,6 +413,30 @@ for how the timescale is used.
     return ifelse(qᵥ - qᵥ_sat_ice < 0, oftype(τ_dep, pp.τ_relax), τ_dep)
 end
 
+"""
+    τ_reverse_vap_to_q_icl(opt, mp, tps, micro, thermo)
+
+Return the relaxation timescale τ [s] of the direction opposite to that of
+[`τ_vap_to_q_icl`](@ref) at the given state: the timescale of sublimation where the vapor is
+supersaturated over ice, and that of deposition where it is subsaturated.
+
+The two timescales differ for `TemperatureDependent`, whose sublimation relaxes with a
+constant timescale and whose deposition with the timescale of the ice number at the
+temperature. The vapor excess over ice can change sign within a step, for example where cloud
+liquid evaporates into air that is subsaturated over ice; the phase change then continues with
+this timescale. For the other options, it is the timescale of `τ_vap_to_q_icl`.
+"""
+@inline τ_reverse_vap_to_q_icl(opt, mp, tps::TDI.PS, micro, thermo) = τ_vap_to_q_icl(opt, mp, tps, micro, thermo)
+@inline function τ_reverse_vap_to_q_icl(opt::CMP.TemperatureDependent, mp, tps::TDI.PS, micro, thermo)
+    (; q_tot, q_lcl, q_icl, q_rai, q_sno) = micro
+    (; ρ, T) = thermo
+    pp = CMP.process_params(mp, opt)
+    qᵥ = TDI.q_vap(q_tot, q_lcl + q_rai, q_icl + q_sno)
+    qᵥ_sat_ice = TDI.saturation_vapor_specific_content_over_ice(tps, thermo)
+    τ_dep = τ_relax(mp.cloud.ice, mp.air_properties, pp.frostenberg, q_icl, T, ρ)
+    return ifelse(qᵥ - qᵥ_sat_ice < 0, τ_dep, oftype(τ_dep, pp.τ_relax))
+end
+
 ### -------------------------- ###
 ### 1-moment terminal velocity ###
 ### -------------------------- ###
