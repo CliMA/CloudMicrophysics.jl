@@ -447,6 +447,19 @@ end
     output[i] = (; q_new = Tuple(step.q_new), q_out = Tuple(step.q_out), step.ΔT, step.f_melt)
 end
 
+@kernel inbounds = true function test_coupled_step_2m_kernel!(
+    constraint, mp, tps, output, ρ, T, q_tot, q_lcl, n_lcl, q_rai, n_rai, S_rai, D_rai, Δt,
+)
+    i = @index(Global, Linear)
+    FT = eltype(ρ)
+    x = BMT.WarmRain2M(q_lcl[i], n_lcl[i], q_rai[i], n_rai[i])
+    # rain drops of 6.5e-8 kg enter, and the numbers fall at 3/4 of the speed of the masses
+    S_in = BMT.WarmRain2M(zero(FT), zero(FT), S_rai[i], S_rai[i] / FT(6.5e-8))
+    D_sed = BMT.WarmRain2M(D_rai[i] / 100, D_rai[i] / 100, D_rai[i], 3 * D_rai[i] / 4)
+    step = BMT.coupled_step_2m(constraint, mp, tps, ρ[i], T[i], q_tot[i], x, S_in, D_sed, Δt[i])
+    output[i] = (; x_new = Tuple(step.x_new), x_out = Tuple(step.x_out), step.ΔT)
+end
+
 @kernel inbounds = true function test_average_bulk_tendencies_2m_warm_kernel!(
     constraint, mp, tps, output, ρ, T, q_tot, q_lcl, n_lcl, q_rai, n_rai, Δt,
 )
@@ -1411,6 +1424,39 @@ function test_gpu(FT)
                 for name in keys(expected)
                     scale = name in (:dn_lcl_dt, :dn_rai_dt) ? FT(1e8) : FT(1e-2)
                     TT.@test isapprox(result[name], expected[name]; rtol = FT(1e-4), atol = 64 * eps(FT) * scale / 60)
+                end
+            end
+        end
+
+        TT.@testset "2M cell step with sedimentation" begin
+            # a cloud with rain near saturation, and rain in subsaturated clear air
+            states = (
+                (FT(1.0), FT(288), FT(1.17e-2), FT(1e-3), FT(5e7), FT(2e-4), FT(3e3)),
+                (FT(1.1), FT(290), FT(8.5e-3), FT(0), FT(0), FT(5e-4), FT(8e3)),
+            )
+            cell_ndrange = (length(states),)
+            DT_cell = @NamedTuple{x_new::NTuple{4, FT}, x_out::NTuple{4, FT}, ΔT::FT}
+            (; output) = setup_output(cell_ndrange, DT_cell)
+            host = (map(k -> FT[s[k] for s in states], 1:7)..., FT[1e-6, 4e-6], FT[4e-3, 4e-2], FT[120, 300])
+            cell_kernel! = test_coupled_step_2m_kernel!(backend, work_groups)
+            for constraint in (BMT.FixedDensityEnergy(), BMT.FixedPressureEnthalpy())
+                cell_kernel!(constraint, mp_2m_warm, tps, output, map(ArrayType, host)...; ndrange = cell_ndrange)
+                result = Array(output)
+                for i in eachindex(states)
+                    (ρ_i, T_i, q_tot_i, x_i...) = states[i]
+                    S_i, D_i, Δt_i = host[8][i], host[9][i], host[10][i]
+                    step = BMT.coupled_step_2m(
+                        constraint, mp_2m_warm, tps, ρ_i, T_i, q_tot_i, BMT.WarmRain2M(x_i...),
+                        BMT.WarmRain2M(zero(FT), zero(FT), S_i, S_i / FT(6.5e-8)),
+                        BMT.WarmRain2M(D_i / 100, D_i / 100, D_i, 3 * D_i / 4), Δt_i,
+                    )
+                    # masses up to 1e-2 kg/kg and numbers up to 1e8 /kg
+                    scales = (FT(1e-2), FT(1e8), FT(1e-2), FT(1e8))
+                    matches(a, b) =
+                        all(map((x, y, s) -> isapprox(x, y; rtol = FT(1e-4), atol = 64 * eps(FT) * s), a, b, scales))
+                    TT.@test matches(result[i].x_new, Tuple(step.x_new))
+                    TT.@test matches(result[i].x_out, Tuple(step.x_out))
+                    TT.@test isapprox(result[i].ΔT, step.ΔT; rtol = FT(1e-4), atol = 64 * eps(FT))
                 end
             end
         end

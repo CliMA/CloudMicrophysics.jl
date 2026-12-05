@@ -645,6 +645,91 @@ instantaneous method only.
 
 ---
 
+## 2-moment cell step with sedimentation
+
+`coupled_step_2m(constraint, mp, tps, ρ, T, q_tot, x, S_in, D_sed, Δt)` is the cell step for the
+2-moment warm rain scheme. `x` is a `WarmRain2M` with the masses and numbers of cloud liquid
+and rain (`q_lcl`, `n_lcl`, `q_rai`, `n_rai`), and `S_in` and `D_sed` hold the sedimentation
+inflow rate and decay rate of each of the four; the decay of a number is its fall speed over
+the depth of the cell. `q_tot` is the vapor plus cloud liquid and rain: the step has no ice,
+and a host with ice species passes its total water less their mass. The step returns the end
+state `x_new`, the outflow `x_out`, the temperature change `ΔT` and the mean rates of the mass
+processes, with
+
+```math
+x^{n+1} - x^n = S_{\mathrm{in}}\,\Delta t - x_{\mathrm{out}} + \Delta x_{\mathrm{mp}} ,
+```
+and the vapor changes by minus the sum of $\Delta x_{\mathrm{mp}}$ over the two masses.
+
+- **Rates.** The process rates are evaluated at the means of the masses and numbers over the
+  step under sedimentation alone, as in the 1-moment cell step. Rain that enters the cell
+  during the step collects its cloud liquid and evaporates in the step in which it arrives.
+- **Masses.** The masses follow the solve of the 1-moment cell step with the terms of the
+  average 2-moment tendencies: the relaxation of cloud liquid and rain evaporation relax the
+  vapor excess together with the factor $\Gamma$ of `constraint`, and autoconversion and
+  accretion decay the cloud liquid and feed the rain. A sink to the vapor removes at most the
+  pool $q^n + S_{\mathrm{in}}\,\Delta t$, and the condensate gains at most the vapor of the start of
+  the step.
+- **Numbers.** Each number follows $dn/dt = S - (D_{\mathrm{sed}} + \lambda)\,n$ with constant
+  coefficients, so it stays non-negative. The decay $\lambda$ is the sum of the sinks relative
+  to the number at which the rates are evaluated: autoconversion, self-collection and accretion
+  for cloud droplets, self-collection for rain drops. The mass transfers of autoconversion and
+  accretion are decays of the cloud liquid formed at the same state, so the droplet number and
+  the cloud liquid decay together. Evaporation decays the rain number at
+  $\lambda_{\mathrm{evap}} = \kappa\,D_{\mathrm{evap}}$, with $D_{\mathrm{evap}}$ the realized decay of
+  the rain mass by evaporation (its mean rate over the mean rain mass of the step) and $\kappa$
+  the ratio of the relative rates of number and mass of the scheme: the number follows the mass
+  where saturation bounds the evaporation and where the rain evaporates entirely. The source
+  $S$ is the inflow, and for rain drops also the breakup and the drops of the realized
+  autoconversion. The relaxation toward the limits of the mean particle mass is integrated
+  over the step with the masses at its end.
+- **Activation.** A host adds its activation rate of cloud droplets [1/kg/s] to the inflow of
+  `n_lcl`: an inflow of number is a constant source in the cell.
+
+Without sedimentation, the masses, the temperature change and the droplet number are those of
+the substep of the average tendencies with the same `constraint`. The rain number differs
+where rain evaporates: the substep scales the number sink of its start by the realized
+fraction of the evaporated mass, which leaves $e^{-\kappa}$ of the drops of rain that
+evaporates entirely.
+
+Accuracy (`test/bulk_cell_step_2m_tests.jl`): 21 cells (a cloud that rain enters, a cloud with
+rain, clear air at 70% relative humidity with and without rain, an empty saturated cell, a
+cloud in air supersaturated by 2%, and cloud and rain at 95%, each without sedimentation and
+with the rain inflow and fall-out of a deep and of a shallow cell), intervals of 30 s, 60 s,
+300 s and 600 s in $n$ steps. The reference integrates the instantaneous tendencies of the
+scheme with the inflow and the decay of the sedimentation (classical Runge-Kutta method with
+steps of 0.05 s), which 1000 cell steps over 60 s approach to $7 \times 10^{-4}$. The error of
+the masses is the largest error of a mass or of its outflow relative to the largest mass
+change or outflow; that of the numbers is the larger of the errors of the two numbers, each
+relative to the change or outflow of its number. The table gives the median, mean and maximum
+over the 84 cases.
+
+| $n$ |  | `FixedDensityEnergy` | `FixedPressureEnthalpy` |
+|:--- |:--- |:--- |:--- |
+| 1 | masses | 0.016, 0.105, 1.27 | 0.030, 0.109, 1.32 |
+| 4 | masses | 0.007, 0.038, 0.628 | 0.008, 0.039, 0.628 |
+| 1 | numbers | 0.074, 0.223, 1.91 | 0.074, 0.217, 1.71 |
+| 4 | numbers | 0.029, 0.082, 0.597 | 0.029, 0.081, 0.597 |
+
+The largest errors of the masses are those of rain in clear air at 70% relative humidity
+without sedimentation. The evaporation of the scheme removes drops faster than mass
+($\kappa > 1$): within 300 s, the number of drops falls by a factor of 20 and the evaporation
+rate with it, and one step, which holds the relative rate of its start, evaporates 2.3 times
+the mass that the reference evaporates. With the fall-out of a deep cell (a decay of
+$4 \times 10^{-3}$ 1/s), the error of the same state is 0.02. The largest errors of the numbers
+are relative to a change of 6% of the rain number in the reference.
+
+In a column of subsaturated air that rain falls through (cells of 200 m, relative humidities
+of 30% and 60%, the fall speeds of the scheme), the mean drop mass exceeds its upper limit in
+the integration of the instantaneous tendencies as well: evaporation removes drops faster than
+mass, the mass falls faster than the number, and the relaxation of the number toward the
+limits has a timescale of 100 s, several times the fall time through a cell. With steps of 1 s,
+the mean drop mass reaches 3.3 times the upper limit; with steps of 30 s, 1.9 times; with steps
+of 120 s, 1.2 times; and with steps of 600 s, it stays within the limits, because the
+relaxation is integrated over the step. The mean drop mass stays above its lower limit.
+
+---
+
 ## Sparse 4×4 structure
 
 The matrix $A = I/\Delta t - M$ of the implicit solve has a fixed sparse structure,

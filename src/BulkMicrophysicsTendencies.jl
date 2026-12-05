@@ -52,7 +52,9 @@ export MicrophysicsScheme,
     ThermodynamicConstraint,
     FixedDensityEnergy,
     FixedPressureEnthalpy,
-    coupled_step_1m
+    coupled_step_1m,
+    WarmRain2M,
+    coupled_step_2m
 
 #####
 ##### Singleton types for dispatch
@@ -1769,6 +1771,199 @@ the zero fields `dq_ice_dt`, `dq_rim_dt`, `db_rim_dt` and `dn_lcl_activation_dt`
         dq_rai_dt = (state.q_rai - state₀.q_rai) / Δt, dn_rai_dt = (state.n_rai - state₀.n_rai) / Δt,
         dq_ice_dt = zero(FT), dq_rim_dt = zero(FT), db_rim_dt = zero(FT), dn_lcl_activation_dt = zero(FT),
     )
+end
+
+"""
+    WarmRain2M{FT} <: StaticArrays.FieldVector{4, FT}
+
+Cloud liquid and rain of the 2-moment warm rain scheme: the specific masses `q_lcl` and
+`q_rai` [kg/kg] and the specific numbers `n_lcl` and `n_rai` [1/kg], in the order `q_lcl`,
+`n_lcl`, `q_rai`, `n_rai`. The state is indexed by position or by field name, for example
+`x[:n_rai]`. [`coupled_step_2m`](@ref) takes the species, their sedimentation inflow rates and
+their sedimentation decay rates in this form.
+"""
+struct WarmRain2M{FT} <: SA.FieldVector{4, FT}
+    q_lcl::FT
+    n_lcl::FT
+    q_rai::FT
+    n_rai::FT
+end
+SA.similar_type(::Type{<:WarmRain2M}, ::Type{FT}, ::SA.Size{(4,)}) where {FT} = WarmRain2M{FT}
+@inline Base.getindex(x::WarmRain2M, name::Symbol) = getproperty(x, name)
+
+# masses of a `WarmRain2M` as the liquid species of the 1-moment state
+@inline _liquid_masses(x::WarmRain2M{FT}) where {FT} = Condensates1M{FT}(x.q_lcl, zero(FT), x.q_rai, zero(FT))
+
+"""
+    coupled_step_2m(constraint, mp, tps, ρ, T, q_tot, x, S_in, D_sed, Δt)
+
+Advance cloud liquid and rain of the 2-moment warm rain scheme in one grid cell over a step of
+width `Δt` with the microphysics and the sedimentation through the cell acting together, and
+return their end state, the masses and numbers that leave the cell, and the temperature change
+of the phase changes. The step is the 2-moment form of [`coupled_step_1m`](@ref).
+
+Sedimentation enters as two rates for each mass and number: the inflow `S_in` from above and
+the decay `D_sed` by fall-out through the bottom face of the cell (the fall speed of the mass
+or of the number over the depth of the cell). The step is taken once per call; a host that
+takes several steps within its time step updates the temperature, the total water and the
+inflow between them.
+
+- Rates: the process rates (`_warm_rain_rates_2m`) are evaluated at the means of the masses
+  and numbers over the step under sedimentation alone, `x φ₁(-D_sed Δt) + S_in Δt φ₂(-D_sed
+  Δt)`, with the vapor content of the start of the step. Rain that enters the cell during the
+  step collects the cloud liquid of the cell and evaporates in the step in which it arrives.
+- Masses: the rates become the terms of a donor-based linearization, which is integrated in
+  time with the inflow and the decay of the sedimentation (`_exponential_cell_solve`), as in
+  the substep of the average tendencies (`_substep_2m_warm`). The relaxation of cloud liquid
+  toward saturation and rain evaporation relax the vapor excess together
+  (`_joint_vapor_transfers`), with the latent-heat feedback of `constraint`. The mass that a
+  species loses to the vapor is bounded by the pool `q + S_in Δt`, and the condensate gains
+  at most the vapor of the start of the step.
+- Numbers: each number follows `dn/dt = S - (D_sed + λ) n` with constant coefficients. The
+  decay `λ` is the sum of the sinks of the number relative to the number at which the rates
+  are evaluated: autoconversion, self-collection and accretion for cloud droplets, and
+  self-collection for rain drops. Evaporation decays the rain number at the realized decay
+  of the rain mass by evaporation times the ratio of the relative rates of number and mass of
+  the scheme, so the number follows the mass where the evaporation is bounded by saturation
+  or removes the rain. The source `S` is the inflow, and for rain drops also the breakup and
+  the drops of the realized autoconversion. The relaxation toward the limits of the mean
+  particle mass is then integrated over the step with the masses at its end
+  (`_relax_to_mass_limits`).
+- Thermodynamics: `constraint` is [`FixedDensityEnergy`](@ref) for a grid cell of a model
+  with density and energy as prognostic variables, or [`FixedPressureEnthalpy`](@ref) for a
+  subdomain at the pressure of its environment. It sets the latent-heat feedback of the
+  relaxation toward saturation (`_saturation_state`) and the temperature change
+  ([`phase_change_ΔT`](@ref)).
+
+A host adds the activation rate of cloud droplets [1/kg/s] to `S_in.n_lcl`: the step treats
+an inflow of number as a constant source in the cell, which is what an activation rate is.
+
+# Arguments
+- `constraint`: [`ThermodynamicConstraint`](@ref) of the step.
+- `mp`: 2-moment microphysics parameters, of which the step uses the warm rain parameters;
+  `tps`: thermodynamics parameters.
+- `ρ`: air density [kg/m³]; `T`: temperature [K].
+- `q_tot`: specific content of the vapor, cloud liquid and rain at the start of the step
+  [kg/kg]. The step has no ice: a host with ice species passes its total water less their
+  mass.
+- `x`: masses and numbers at the start of the step, as a [`WarmRain2M`](@ref).
+- `S_in`: sedimentation inflow rate of each mass [kg/kg/s] and number [1/kg/s], as a state
+  like `x`.
+- `D_sed`: sedimentation decay rate of each mass and number [1/s], as a state like `x`.
+- `Δt`: width of the step [s], positive.
+
+Negative `x`, `S_in` and `D_sed` are treated as zero. Arguments of several number types are
+promoted to one; a step width of another float type takes that of the state.
+
+# Returns
+`NamedTuple` with the fields:
+- `x_new`: masses and numbers at the end of the step, as a [`WarmRain2M`](@ref).
+- `x_out`: mass and number that leave the cell through its bottom face over the step,
+  `D_sed x_mean Δt` with the mean over the step [kg/kg, 1/kg]. Each mass and number changes
+  by `x_new - x = S_in Δt - x_out` plus the change by the microphysics, and the vapor changes
+  by minus the sum of the latter over the masses.
+- `ΔT`: temperature change of the cell by the phase changes of the step [K].
+- `rates`: mean rates of the mass processes over the step [kg/kg/s]: `cond`, the condensation
+  on cloud liquid (negative for evaporation); `acnv` and `accr`, autoconversion and accretion
+  from cloud liquid to rain; and `evap`, the change of the rain by evaporation (negative).
+- `α_cap`, `f_lim`: factor of the vapor limiter and factor of the phase changes
+  (`_exponential_cell_solve`) [-].
+"""
+@inline function coupled_step_2m(
+    constraint::ThermodynamicConstraint, mp::CMP.Microphysics2MParams, tps, ρ, T, q_tot, x::WarmRain2M, S_in, D_sed,
+    Δt,
+)
+    # one number type for the state and the step width: that of the state for a step width of another float type
+    FT_state = UT.promote_typeof(ρ, T, q_tot, zero(eltype(x)), zero(eltype(S_in)), zero(eltype(D_sed)))
+    Δt_state = _step_width(FT_state, Δt)
+    FT = UT.promote_typeof(zero(FT_state), Δt_state)
+    X = WarmRain2M{FT}
+    return _coupled_step_2m(
+        constraint, mp.warm_rain, tps, FT(ρ), FT(T), FT(q_tot),
+        max.(X(x...), zero(FT)), max.(X(S_in...), zero(FT)), max.(X(D_sed...), zero(FT)), FT(Δt_state),
+    )
+end
+
+# `coupled_step_2m` for non-negative masses, numbers, inflows and decays of one number type
+@inline function _coupled_step_2m(constraint, warm_rain, tps, ρ, T, q_tot_start, x::X, S_in::X, D_sed::X, Δt) where {X}
+    FT = eltype(x)
+    sb = warm_rain.seifert_beheng
+    q_min = TDI.TD.Parameters.q_min(tps)
+    (q, S_q, D_q) = (_liquid_masses(x), _liquid_masses(S_in), _liquid_masses(D_sed))
+    q_vap = max(q_tot_start - sum(q), zero(FT))
+    q_tot = q_vap + sum(q)
+
+    # means of the masses and numbers over the step under sedimentation alone, at which the rates are evaluated
+    x_rate = map((z, y, s) -> _residence_mean(z, y, s, Δt), D_sed * Δt, x, S_in)
+    q_rate = _liquid_masses(x_rate)
+    q_tot_rate = q_vap + sum(q_rate)
+    r = _warm_rain_rates_2m(
+        warm_rain, tps, T, q_tot_rate, x_rate.q_lcl, x_rate.q_rai, zero(FT), ρ, x_rate.n_lcl, x_rate.n_rai,
+    )
+
+    # masses: the terms of the substep of the average tendencies, with the vapor sinks bounded by the mass that is
+    # in the cell at the start of the step or enters it
+    pool = q + S_q * Δt
+    vapor = (;
+        S_phase_change_vap_lcl = VaporRelaxation(:q_lcl, r.∂ₜq_lcl_cond, r.τ_cond),
+        S_phase_change_vap_icl = VaporRelaxation(:q_icl, zero(FT), FT(Inf)),
+        S_phase_change_vap_rai = VaporExchange(:q_rai, r.evap.∂ₜq_rai),
+        S_phase_change_vap_sno = VaporExchange(:q_sno, zero(FT)),
+    )
+    jv = _joint_vapor_transfers(vapor, tps, ρ, T, q_tot_rate, q_rate..., Δt, (; ρ, T), constraint, pool)
+    # The liquid species have one saturation, which the joint relaxation approaches: the infinite tolerance leaves
+    # the vapor limiter inactive.
+    sf = (; q_smin = zero(FT), λ_min = zero(FT), Γ_min = one(FT), q_tol = FT(Inf))
+    terms = (;
+        cond = JointVaporTransfer(:q_lcl, jv.Δq_lcl),
+        acnv = Transfer(:q_lcl => :q_rai, r.acnv.dq_rai_dt),
+        accr = Transfer(:q_lcl => :q_rai, r.accr.dq_rai_dt),
+        evap = JointVaporTransfer(:q_rai, jv.Δq_rai),
+    )
+    pools = LinearizationPools(q_rate, pool)
+    lin = donor_linearization(terms, pools, q_min, Δt, CMP.ExponentialSubstep())
+    heating = PhaseChangeHeating(constraint, tps, T, q_tot, sum(q), zero(FT))
+    # the 2-moment parameters have no bound on the heating, and the step has no melt
+    (; q2, q_mean, rates, α_cap, f_lim) =
+        _exponential_cell_solve(heating, FT(Inf), FT(Inf), lin, terms, q, pools, S_q, D_q, sf, q_tot, q_min, Δt)
+    q_new = max.(q2, zero(FT))  # the sums of the solve can leave a species negative by rounding
+    q_out = D_q .* q_mean * Δt
+    ΔT = phase_change_ΔT(heating, q_new - q - S_q * Δt + q_out)
+
+    # numbers: decays by the sinks relative to the numbers at which the rates are evaluated
+    λ_lcl = _number_decay(-(r.acnv.dN_lcl_dt + r.∂ₜN_lcl_sc + r.accr.dN_lcl_dt) / ρ, x_rate.n_lcl)
+    # Evaporation: the realized decay of the rain mass, `-rates.evap / q_mean`, times the ratio of the relative
+    # rates of number and mass of the scheme.
+    evaporates = (r.evap.∂ₜq_rai < zero(FT)) & (rates.evap < zero(FT)) & (q_mean.q_rai > zero(FT))
+    relative_evap_q = ifelse(evaporates, r.evap.∂ₜq_rai / max(q_rate.q_rai, floatmin(FT)), -one(FT))
+    relative_evap_n = -_number_decay(-r.evap.∂ₜρn_rai / ρ, x_rate.n_rai)
+    D_evap = ifelse(evaporates, -rates.evap / max(q_mean.q_rai, floatmin(FT)), zero(FT))
+    λ_evap = ifelse(evaporates, min(relative_evap_n / relative_evap_q * D_evap, floatmax(FT)), zero(FT))
+    λ_rai = λ_evap + _number_decay(-(min(r.∂ₜN_rai_sc, zero(FT)) + min(r.∂ₜN_rai_br, zero(FT))) / ρ, x_rate.n_rai)
+    # sources of rain drops: breakup, and the drops of the realized fraction of the autoconversion mass
+    realized_acnv = ifelse(r.acnv.dq_rai_dt > zero(FT), rates.acnv / max(r.acnv.dq_rai_dt, floatmin(FT)), zero(FT))
+    source_rai =
+        (realized_acnv * r.acnv.dN_rai_dt + max(r.∂ₜN_rai_sc, zero(FT)) + max(r.∂ₜN_rai_br, zero(FT))) / ρ
+    (n_lcl, n_lcl_out) = _number_cell_step(x.n_lcl, S_in.n_lcl, λ_lcl, D_sed.n_lcl, Δt)
+    (n_rai, n_rai_out) = _number_cell_step(x.n_rai, S_in.n_rai + source_rai, λ_rai, D_sed.n_rai, Δt)
+    n_lcl = _relax_to_mass_limits(_mass_limits_lcl(sb), q_new.q_lcl, n_lcl, Δt)
+    n_rai = _relax_to_mass_limits(_mass_limits_rai(sb), q_new.q_rai, n_rai, Δt)
+
+    x_new = X(q_new.q_lcl, n_lcl, q_new.q_rai, n_rai)
+    x_out = X(q_out.q_lcl, n_lcl_out, q_out.q_rai, n_rai_out)
+    return (; x_new, x_out, ΔT, rates, α_cap, f_lim)
+end
+
+# decay rate [1/s] of a number by the sink rate `sink ≥ 0` [1/kg/s] at the number `n` [1/kg]; zero without number
+@inline _number_decay(sink, n) =
+    ifelse(n > zero(n), max(sink, zero(sink)) / max(n, floatmin(typeof(n))), zero(n))
+
+# Number `n` after a step of width `Δt` with the constant source rate `source ≥ 0` [1/kg/s] and the decay rates `λ`
+# of its sinks and `D` of its sedimentation [1/s], and the number that leaves the cell over the step, `D Δt` times
+# the mean of the number over the step.
+@inline function _number_cell_step(n, source, λ, D, Δt)
+    (e, p1, p2) = EI.exp_phi1_phi2_neg((λ + D) * Δt)
+    return (e * n + Δt * p1 * source, D * Δt * (p1 * n + Δt * p2 * source))
 end
 
 """

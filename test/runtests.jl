@@ -15,6 +15,7 @@ TT.@testset "All tests" begin
     include("bulk_joint_relaxation_tests.jl")
     include("bulk_phase_change_thermodynamics_tests.jl")
     include("bulk_cell_step_tests.jl")
+    include("bulk_cell_step_2m_tests.jl")
     include("type_stability_tests.jl")
     include("microphysics2M_tests.jl")
     include("microphysics_noneq_tests.jl")

@@ -1,0 +1,428 @@
+using Test
+
+import ForwardDiff as FD
+import Random
+
+import CloudMicrophysics.Parameters as CMP
+import CloudMicrophysics.BulkMicrophysicsTendencies as BMT
+import CloudMicrophysics.ThermodynamicsInterface as TDI
+
+# Tests of the 2-moment warm rain cell step `coupled_step_2m`: cloud liquid and
+# rain of one cell with sedimentation as an inflow rate and a decay rate per
+# mass and number, under a thermodynamic constraint. The step is compared with
+# its limit without sedimentation (the substep of the average tendencies) and
+# with the time integration of the instantaneous tendencies, and the budgets
+# and bounds are checked over random cells.
+
+const CELL_2M_CONSTRAINTS = (BMT.FixedDensityEnergy(), BMT.FixedPressureEnthalpy())
+
+"Saturation specific content over liquid at the temperature `T` and the density `ρ`"
+q_sat_liq_2m(tps, T, ρ) = TDI.saturation_vapor_specific_content_over_liquid(tps, T, ρ)
+
+"""
+    cell_steps_2m(constraint, mp, tps, cell, Δt, n)
+
+Take `n` steps of `coupled_step_2m` of width `Δt / n` from `cell = (; ρ, T, q_tot, x, S_in,
+D_sed)`: the temperature changes by `ΔT`, and the total water by the inflow minus the outflow
+of the masses of each step. Returns `(; x, x_out, T, q_tot)` with the outflow summed over the
+steps.
+"""
+function cell_steps_2m(constraint, mp, tps, (; ρ, T, q_tot, x, S_in, D_sed), Δt, n)
+    Δt_sub = oftype(T, Δt) / n
+    x_out = zero(x)
+    for _ in 1:n
+        step = BMT.coupled_step_2m(constraint, mp, tps, ρ, T, q_tot, x, S_in, D_sed, Δt_sub)
+        q_tot += (S_in.q_lcl + S_in.q_rai) * Δt_sub - step.x_out.q_lcl - step.x_out.q_rai
+        x = step.x_new
+        x_out += step.x_out
+        T += step.ΔT
+    end
+    return (; x, x_out, T, q_tot)
+end
+
+@noinline cell_2m_splat_call(f::F, args::T) where {F, T <: Tuple} = f(args...)
+function cell_2m_allocated_after_warmup(f::F, args::T) where {F, T <: Tuple}
+    cell_2m_splat_call(f, args)
+    return @allocated cell_2m_splat_call(f, args)
+end
+
+# a random cell: warm air at 60% to 110% relative humidity, each species absent in 30% of the cells
+function random_cell_2m(rng, FT, tps)
+    X = BMT.WarmRain2M{FT}
+    present(lo, hi) = rand(rng) < 0.3 ? 0.0 : lo * (hi / lo)^rand(rng)
+    ρ, T = FT(0.6 + 0.6 * rand(rng)), FT(273 + 27 * rand(rng))
+    x = X(present(1e-6, 1e-3), 10.0^(7 + 1.5 * rand(rng)), present(1e-7, 1e-3), 10.0^(2 + 3 * rand(rng)))
+    q_vap = FT(0.6 + 0.5 * rand(rng)) * q_sat_liq_2m(tps, T, ρ)
+    return (; ρ, T, q_vap, q_tot = q_vap + x.q_lcl + x.q_rai, x, Δt = FT(10.0^(3 * rand(rng))))
+end
+
+function test_cell_step_2m(FT)
+    tps = TDI.TD.Parameters.ThermodynamicsParameters(FT)
+    mp = CMP.Microphysics2MParams(FT; with_ice = false)
+    sb = mp.warm_rain.seifert_beheng
+    X = BMT.WarmRain2M{FT}
+    FDE = BMT.FixedDensityEnergy()
+
+    @testset "without sedimentation: the substep of the average tendencies ($FT)" begin
+        rng = Random.MersenneTwister(21)
+        n_evaporating = 0
+        for constraint in CELL_2M_CONSTRAINTS, _ in 1:300
+            (; ρ, T, q_tot, x, Δt) = random_cell_2m(rng, FT, tps)
+            box = BMT._substep_2m_warm(constraint, mp.warm_rain, tps, ρ, T, q_tot, x..., Δt)
+            cell = BMT.coupled_step_2m(constraint, mp, tps, ρ, T, q_tot, x, zero(x), zero(x), Δt)
+            scale = max(x.q_lcl, x.q_rai, abs(box.q_lcl - x.q_lcl), abs(box.q_rai - x.q_rai))
+            @test isapprox(cell.x_new.q_lcl, box.q_lcl; atol = 64 * eps(FT) * scale)
+            @test isapprox(cell.x_new.q_rai, box.q_rai; atol = 64 * eps(FT) * scale)
+            @test all(iszero, cell.x_out)
+            @test isapprox(cell.ΔT, box.T - T; atol = 64 * eps(FT) * max(scale * FT(2500), T))
+            # a droplet number at a limit of the mean droplet mass has the rounding of the mass
+            n_atol = 64 * eps(FT) * scale / sb.pdf_c.xc_min
+            @test isapprox(cell.x_new.n_lcl, box.n_lcl; rtol = 64 * eps(FT), atol = n_atol)
+            # The rain number differs by the sink of the evaporation: the substep scales the sink of the
+            # start of the substep by the realized fraction of the evaporated mass, and the cell step
+            # decays the number with the realized decay of the mass.
+            if cell.rates.evap == 0
+                @test isapprox(cell.x_new.n_rai, box.n_rai; rtol = 64 * eps(FT))
+            else
+                n_evaporating += 1
+            end
+        end
+        @test n_evaporating > 100
+    end
+
+    @testset "budgets and bounds over random cells ($FT)" begin
+        rng = Random.MersenneTwister(22)
+        n_evaporating, n_condensing = 0, 0
+        overshoot = Float64[]
+        for constraint in CELL_2M_CONSTRAINTS, _ in 1:1500
+            (; ρ, T, q_vap, q_tot, x, Δt) = random_cell_2m(rng, FT, tps)
+            inflow(lo, hi) = rand(rng) < 0.5 ? 0.0 : lo * (hi / lo)^rand(rng)
+            S_in = X(inflow(1e-9, 1e-6), inflow(1e2, 1e5), inflow(1e-9, 1e-5), inflow(1e-2, 1e2))
+            D_sed = X(ntuple(_ -> rand(rng) < 0.3 ? 0 : 10.0^(-5 + 4 * rand(rng)), 4)...)
+            step = @inferred BMT.coupled_step_2m(constraint, mp, tps, ρ, T, q_tot, x, S_in, D_sed, Δt)
+            (; x_new, x_out, ΔT, rates, α_cap, f_lim) = step
+            supply = x + S_in * Δt
+            scale = max(supply.q_lcl, supply.q_rai) + q_vap
+            @test all(isfinite, x_new) && all(isfinite, x_out) && isfinite(ΔT) && all(isfinite, values(rates))
+            @test α_cap == 1 && 0 <= f_lim <= 1
+            # non-negative masses, numbers and outflows
+            @test all(>=(0), x_new) && all(>=(0), x_out)
+            # mass budget: the masses change by the inflow, the outflow and the rates of the processes
+            Δx_mp = x_new - x - S_in * Δt + x_out
+            atol = 64 * eps(FT) * scale
+            @test isapprox(Δx_mp.q_lcl, (rates.cond - rates.acnv - rates.accr) * Δt; atol)
+            @test isapprox(Δx_mp.q_rai, (rates.acnv + rates.accr + rates.evap) * Δt; atol)
+            @test rates.acnv >= 0 && rates.accr >= 0 && rates.evap <= 0
+            # each sink is bounded by its pool, and the condensate gains at most the vapor
+            @test -rates.cond * Δt <= supply.q_lcl * (1 + 16 * eps(FT))
+            @test -rates.evap * Δt <= (supply.q_rai + (rates.acnv + rates.accr) * Δt) * (1 + 16 * eps(FT)) + atol
+            Δq_cond = Δx_mp.q_lcl + Δx_mp.q_rai
+            @test Δq_cond <= q_vap * (1 + 16 * eps(FT)) + atol
+            # the temperature change is that of the change of the liquid under the constraint
+            heating = BMT.PhaseChangeHeating(constraint, tps, T, q_tot, x.q_lcl + x.q_rai, zero(FT))
+            @test isapprox(ΔT, BMT.phase_change_ΔT(heating, Δq_cond, zero(FT)); atol = 64 * eps(FT) * T)
+            # numbers: the sinks are decays, and the relaxation toward the limits of the mean particle
+            # mass adds at most the number of the largest particles of the mass at the end of the step
+            @test x_new.n_lcl + x_out.n_lcl <= (supply.n_lcl + x_new.q_lcl / sb.pdf_c.xc_max) * (1 + 16 * eps(FT))
+            # At fixed density, evaporation does not take a subsaturated cell past saturation beyond the
+            # linearization of the saturation in the temperature change of the step.
+            n_evaporating += rates.evap < 0
+            n_condensing += rates.cond > 0
+            if constraint isa BMT.FixedDensityEnergy && (rates.evap < 0 || rates.cond < 0)
+                deficit = q_sat_liq_2m(tps, T, ρ) - q_vap
+                excess = q_vap - Δq_cond - q_sat_liq_2m(tps, T + ΔT, ρ)
+                deficit > 0 && push!(overshoot, excess / deficit)
+            end
+        end
+        @test n_evaporating > 300 && n_condensing > 300
+        # measured: at most 1.1% of the deficit at the start of the step (Float64 and Float32)
+        @test maximum(overshoot) < 0.02
+    end
+
+    @testset "rain that enters a cell ($FT)" begin
+        ρ, T, Δt = FT(1), FT(288), FT(120)
+        q_sat = q_sat_liq_2m(tps, T, ρ)
+        # drops of 6.5e-8 kg (0.5 mm in diameter) enter; the number falls more slowly than the mass
+        S_in, D_sed = X(0, 0, 1e-6, 15), X(1e-5, 1e-5, 4e-3, 3e-3)
+        analytic(S, D) = (S * Δt * BMT.EI.phi1_neg(D * Δt), D * Δt * S * Δt * BMT.EI.phi2_neg(D * Δt))
+        for constraint in CELL_2M_CONSTRAINTS
+            # into a cloud: the rain collects cloud liquid in the step in which it arrives
+            cloud = X(1e-3, 1e8, 0, 0)
+            step = BMT.coupled_step_2m(constraint, mp, tps, ρ, T, q_sat + cloud.q_lcl, cloud, S_in, D_sed, Δt)
+            without = BMT.coupled_step_2m(constraint, mp, tps, ρ, T, q_sat + cloud.q_lcl, cloud, zero(X), D_sed, Δt)
+            @test without.rates.accr == 0
+            @test step.rates.accr > 10 * step.rates.acnv > 0
+            @test step.x_new.n_lcl < without.x_new.n_lcl
+            # into subsaturated clear air: it evaporates in the step in which it arrives, and cools the cell
+            dry = BMT.coupled_step_2m(constraint, mp, tps, ρ, T, FT(0.7) * q_sat, zero(X), S_in, D_sed, Δt)
+            (q_new, q_out) = analytic(S_in.q_rai, D_sed.q_rai)
+            @test dry.rates.evap < 0 && dry.ΔT < 0
+            @test dry.x_new.q_rai < q_new && dry.x_out.q_rai < q_out
+            @test -dry.rates.evap * Δt <= S_in.q_rai * Δt
+            # into saturated clear air: the masses are those of the sedimentation alone, and
+            # self-collection lowers the number
+            saturated = BMT.coupled_step_2m(constraint, mp, tps, ρ, T, q_sat, zero(X), S_in, D_sed, Δt)
+            @test saturated.x_new.q_rai ≈ q_new && saturated.x_out.q_rai ≈ q_out
+            (n_new, n_out) = analytic(S_in.n_rai, D_sed.n_rai)
+            @test FT(0.9) * n_new < saturated.x_new.n_rai <= n_new
+            @test FT(0.9) * n_out < saturated.x_out.n_rai <= n_out
+            @test abs(saturated.ΔT) <= 64 * eps(FT) * T && saturated.rates.evap == 0 && saturated.rates.accr == 0
+        end
+    end
+
+    @testset "numbers follow the masses ($FT)" begin
+        ρ, T = FT(1), FT(290)
+        q_sat = q_sat_liq_2m(tps, T, ρ)
+        (x_min, x_max) = (sb.pdf_r.xr_min, sb.pdf_r.xr_max)
+        # Light rain in dry air evaporates within a step of 600 s: the number goes with the mass.
+        rain = X(0, 0, 1e-6, 100)
+        step = BMT.coupled_step_2m(FDE, mp, tps, ρ, T, FT(0.3) * q_sat + rain.q_rai, rain, zero(X), zero(X), FT(600))
+        @test step.x_new.q_rai < FT(1e-3) * rain.q_rai
+        @test step.x_new.n_rai < FT(1e-3) * rain.n_rai
+        # Rain of which a step leaves more than 1e-8 kg/kg: the mean drop mass stays within its limits.
+        for rh in (0.5, 0.8, 0.95), Δt in FT[30, 120, 600], (S, D) in ((0, 0), (15, 4e-3))
+            rain = X(0, 0, 3e-4, 5e3)
+            S_in, D_sed = X(0, 0, S * FT(6.5e-8), S), X(0, 0, D, 3 * D / 4)
+            step = BMT.coupled_step_2m(FDE, mp, tps, ρ, T, FT(rh) * q_sat + rain.q_rai, rain, S_in, D_sed, Δt)
+            @test step.rates.evap < 0
+            step.x_new.q_rai > FT(1e-8) && @test x_min <= step.x_new.q_rai / step.x_new.n_rai <= x_max
+        end
+        # An activation rate of cloud droplets enters as an inflow of their number: it is a constant
+        # source over the step, and the droplets take part in the collisions of the step.
+        cloud = X(1e-3, 5e7, 0, 0)
+        activation = X(0, 1e5, 0, 0)
+        args = (FDE, mp, tps, ρ, T, q_sat + cloud.q_lcl, cloud)
+        step = BMT.coupled_step_2m(args..., activation, zero(X), FT(300))
+        without = BMT.coupled_step_2m(args..., zero(X), zero(X), FT(300))
+        @test without.x_new.n_lcl < step.x_new.n_lcl < without.x_new.n_lcl + activation.n_lcl * 300
+        @test step.rates.acnv < without.rates.acnv
+    end
+
+    @testset "inference, allocations, ForwardDiff ($FT)" begin
+        ρ, T, Δt = FT(0.9), FT(285), FT(120)
+        x = X(8e-4, 6e7, 3e-4, 4e3)
+        q_tot = FT(0.97) * q_sat_liq_2m(tps, T, ρ) + x.q_lcl + x.q_rai
+        S_in, D_sed = X(0, 1e3, 2e-6, 30), X(1e-4, 1e-4, 5e-3, 4e-3)
+        for constraint in CELL_2M_CONSTRAINTS
+            args = (constraint, mp, tps, ρ, T, q_tot, x, S_in, D_sed, Δt)
+            step = @inferred BMT.coupled_step_2m(args...)
+            @test step.x_new isa X && step.x_out isa X && step.ΔT isa FT
+            @test cell_2m_allocated_after_warmup(BMT.coupled_step_2m, args) == 0
+            # negative inputs are treated as zero
+            clamped = BMT.coupled_step_2m(constraint, mp, tps, ρ, T, q_tot, x, -S_in, -D_sed, Δt)
+            @test clamped == BMT.coupled_step_2m(constraint, mp, tps, ρ, T, q_tot, x, zero(x), zero(x), Δt)
+            # the parameters with P3 ice give the step of their warm rain parameters
+            mp_p3 = CMP.Microphysics2MParams(FT; with_ice = true)
+            @test BMT.coupled_step_2m(constraint, mp_p3, tps, ρ, T, q_tot, x, S_in, D_sed, Δt) == step
+            # arguments of different number types: the outputs have the float type of the state for
+            # a step width of another float type, and single arguments can be `ForwardDiff.Dual`s
+            mixed = @inferred BMT.coupled_step_2m(constraint, mp, tps, ρ, T, q_tot, x, S_in, D_sed, 120.0)
+            @test mixed.x_new isa X && mixed.ΔT isa FT && mixed.x_new ≈ step.x_new
+            h = FT === Float64 ? 1e-6 : 1.0f-2
+            single_argument = (
+                (y -> BMT.coupled_step_2m(constraint, mp, tps, ρ, y, q_tot, x, S_in, D_sed, Δt).ΔT, T),
+                (y -> BMT.coupled_step_2m(constraint, mp, tps, ρ, T, q_tot, x, S_in, D_sed, y).ΔT, Δt),
+                (y -> BMT.coupled_step_2m(constraint, mp, tps, ρ, T, y, x, S_in, D_sed, Δt).ΔT, q_tot),
+                (
+                    y -> BMT.coupled_step_2m(constraint, mp, tps, ρ, T, q_tot, x, y * S_in, D_sed, Δt).x_new.n_rai,
+                    one(FT),
+                ),
+                (
+                    y -> BMT.coupled_step_2m(constraint, mp, tps, ρ, T, q_tot, x, S_in, y * D_sed, Δt).x_out.q_rai,
+                    one(FT),
+                ),
+            )
+            for (g, y) in single_argument
+                derivative = FD.derivative(g, y)
+                @test isfinite(derivative)
+                difference = (g(y * (1 + h)) - g(y * (1 - h))) / (2 * h * y)
+                @test derivative ≈ difference rtol = (FT === Float64 ? 1e-5 : 0.2) atol = 1e-6 * abs(difference)
+            end
+        end
+    end
+end
+
+#####
+##### Accuracy against the time integration of the instantaneous tendencies
+#####
+
+# Cells of the accuracy test: seven states with three settings of the sedimentation. The rain
+# that enters has drops of 6.5e-8 kg (0.5 mm in diameter), and the numbers fall at 3/4 of the
+# speed of the masses.
+function accuracy_cells_2m(FT, tps)
+    X = BMT.WarmRain2M{FT}
+    state(ρ, T, rh, x) =
+        (; ρ = FT(ρ), T = FT(T), x = X(x...), q_tot = FT(rh * q_sat_liq_2m(tps, FT(T), FT(ρ)) + x[1] + x[3]))
+    states = (
+        state(1.0, 288, 1.0, (1e-3, 1e8, 0, 0)),          # cloud: rain enters and collects it
+        state(1.0, 288, 1.0, (1e-3, 5e7, 2e-4, 3e3)),     # cloud with rain
+        state(1.1, 290, 0.7, (0, 0, 0, 0)),               # clear air at 70%: rain enters and evaporates
+        state(1.1, 290, 0.7, (0, 0, 5e-4, 8e3)),          # rain in clear air at 70%
+        state(1.0, 285, 1.0, (0, 0, 0, 0)),               # empty saturated cell
+        state(1.0, 285, 1.02, (5e-4, 1e8, 0, 0)),         # cloud in air supersaturated by 2%
+        state(0.9, 280, 0.95, (3e-4, 8e7, 1e-4, 2e3)),    # cloud and rain in air at 95%
+    )
+    sedimentation = (
+        (; S_in = X(0, 0, 0, 0), D_sed = X(0, 0, 0, 0)),                  # box
+        (; S_in = X(0, 0, 1e-6, 15), D_sed = X(1e-5, 1e-5, 4e-3, 3e-3)),  # inflow and fall-out of a deep cell
+        (; S_in = X(0, 0, 4e-6, 60), D_sed = X(1e-4, 1e-4, 4e-2, 3e-2)),  # and of a shallow cell
+    )
+    return [merge(s, sed) for s in states for sed in sedimentation]
+end
+
+# time derivative of `(x..., q_vap, T, x_out...)`: the instantaneous tendencies, the inflow and the decay of
+# the sedimentation, and the temperature change of the condensation under the constraint
+function reference_tendency_2m(constraint, mp, tps, ρ, S_in::X, D_sed, u) where {X}
+    x = max.(X(u[1], u[2], u[3], u[4]), 0)
+    (q_vap, T) = (u[5], u[6])
+    q_tot = q_vap + x.q_lcl + x.q_rai
+    t = BMT.bulk_microphysics_tendencies(BMT.Microphysics2Moment(), mp, tps, ρ, T, q_tot, x...)
+    Δq = t.dq_lcl_dt + t.dq_rai_dt
+    heating = BMT.PhaseChangeHeating(constraint, tps, T, q_tot, x.q_lcl + x.q_rai, zero(T))
+    out = D_sed .* x
+    dx = S_in - out + X(t.dq_lcl_dt, t.dn_lcl_dt, t.dq_rai_dt, t.dn_rai_dt)
+    return (dx..., -Δq, heating.L_vl * Δq / heating.c, out...)
+end
+
+"""
+    reference_2m(constraint, mp, tps, cell, Δt, h)
+
+The masses and numbers of `cell` after the time `Δt` and their outflow, `(; x, x_out)`: the
+classical Runge-Kutta method with steps of about `h` [s] for the instantaneous 2-moment
+tendencies with the inflow and the decay of the sedimentation.
+"""
+function reference_2m(constraint, mp, tps, (; ρ, T, q_tot, x, S_in, D_sed), Δt, h = 0.05)
+    n = ceil(Int, Δt / h)
+    h = Δt / n
+    f(u) = reference_tendency_2m(constraint, mp, tps, ρ, S_in, D_sed, u)
+    u = (x..., q_tot - x.q_lcl - x.q_rai, T, zero(x)...)
+    for _ in 1:n
+        k1 = f(u)
+        k2 = f(u .+ (h / 2) .* k1)
+        k3 = f(u .+ (h / 2) .* k2)
+        k4 = f(u .+ h .* k3)
+        u = u .+ (h / 6) .* (k1 .+ 2 .* k2 .+ 2 .* k3 .+ k4)
+    end
+    return (; x = typeof(x)(u[1:4]...), x_out = typeof(x)(u[7:10]...))
+end
+
+"""
+    cell_step_error_2m(result, reference, x₀)
+
+Errors `(masses, numbers)` of `result` against `reference`. That of the masses is the largest
+error of a mass and of its outflow relative to the largest change of a mass and the largest
+outflow of the reference. That of the numbers is the larger of the errors of the two numbers,
+each relative to the change and the outflow of its number in the reference (at least 1e4 per
+kg for cloud droplets and 10 per kg for rain drops).
+"""
+function cell_step_error_2m(result, reference, x₀)
+    masses = (:q_lcl, :q_rai)
+    change(k) = abs(reference.x[k] - x₀[k])
+    error(k) = max(abs(result.x[k] - reference.x[k]), abs(result.x_out[k] - reference.x_out[k]))
+    scale = max(maximum(change, masses), maximum(k -> reference.x_out[k], masses), 1e-9)
+    number_error(k, floor) = error(k) / max(change(k), reference.x_out[k], floor)
+    return (maximum(error, masses) / scale, max(number_error(:n_lcl, 1e4), number_error(:n_rai, 1e1)))
+end
+
+const CELL_2M_STEP_WIDTHS = (30, 60, 300, 600)  # Δt [s]
+const CELL_2M_STEPS = (1, 4)
+
+"""
+    cell_step_errors_2m(FT, constraint)
+
+Errors of `n in CELL_2M_STEPS` steps of the cell step against the reference for the cells of
+`accuracy_cells_2m` and the step widths `CELL_2M_STEP_WIDTHS`: `(; masses, numbers)`, each with
+one row per cell and step width and one column per `n`.
+"""
+function cell_step_errors_2m(FT, constraint)
+    tps = TDI.TD.Parameters.ThermodynamicsParameters(FT)
+    mp = CMP.Microphysics2MParams(FT; with_ice = false)
+    tps64 = TDI.TD.Parameters.ThermodynamicsParameters(Float64)
+    mp64 = CMP.Microphysics2MParams(Float64; with_ice = false)
+    cells = accuracy_cells_2m(FT, tps)
+    cells64 = accuracy_cells_2m(Float64, tps64)
+    n_widths = length(CELL_2M_STEP_WIDTHS)
+    masses = zeros(length(cells) * n_widths, length(CELL_2M_STEPS))
+    numbers = zero(masses)
+    for (i, cell) in enumerate(cells), (j, Δt) in enumerate(CELL_2M_STEP_WIDTHS)
+        row = (i - 1) * n_widths + j
+        reference = reference_2m(constraint, mp64, tps64, cells64[i], Float64(Δt))
+        for (col, n) in enumerate(CELL_2M_STEPS)
+            result = cell_steps_2m(constraint, mp, tps, cell, Δt, n)
+            result64 = (; x = Float64.(result.x), x_out = Float64.(result.x_out))
+            (masses[row, col], numbers[row, col]) = cell_step_error_2m(result64, reference, cells64[i].x)
+        end
+    end
+    return (; masses, numbers)
+end
+
+cell_2m_median(x) = (y = sort(x); n = length(y); isodd(n) ? y[(n + 1) ÷ 2] : (y[n ÷ 2] + y[n ÷ 2 + 1]) / 2)
+cell_2m_statistics(errors) = (;
+    median = map(cell_2m_median, eachcol(errors)),
+    mean = map(x -> sum(x) / length(x), eachcol(errors)),
+    max = map(maximum, eachcol(errors)),
+)
+
+# Statistics of the errors over the 21 cells and 4 step widths, for n = 1 and n = 4 steps,
+# measured with this file in `Float64` for the default `Microphysics2MParams`
+# (ClimaParams 1.3.14). The test allows 10% above them. The reference holds the density, also
+# with `FixedPressureEnthalpy`, as the steps do.
+# The largest errors of the masses are those of rain in clear air at 70% relative humidity
+# without sedimentation: within 300 s, the evaporation lowers the number of drops by a factor
+# of 20 and the evaporation rate with it, and one step holds the rate of its start. The
+# largest errors of the numbers are those of rain drops whose number changes by 6% in the
+# reference (cloud and rain at 95% relative humidity without sedimentation).
+const CELL_2M_ERRORS = (;
+    FixedDensityEnergy = (;
+        masses = (; median = (0.0157, 0.00735), mean = (0.105, 0.0380), max = (1.27, 0.628)),
+        numbers = (; median = (0.0743, 0.0293), mean = (0.223, 0.0816), max = (1.91, 0.597)),
+    ),
+    FixedPressureEnthalpy = (;
+        masses = (; median = (0.0302, 0.00831), mean = (0.109, 0.0387), max = (1.32, 0.628)),
+        numbers = (; median = (0.0741, 0.0293), mean = (0.217, 0.0806), max = (1.71, 0.597)),
+    ),
+)
+
+function test_cell_step_2m_accuracy()
+    tps = TDI.TD.Parameters.ThermodynamicsParameters(Float64)
+    mp = CMP.Microphysics2MParams(Float64; with_ice = false)
+    @testset "many steps approach the integration of the instantaneous tendencies" begin
+        for constraint in CELL_2M_CONSTRAINTS, cell in accuracy_cells_2m(Float64, tps)
+            reference = reference_2m(constraint, mp, tps, cell, 60.0)
+            # the reference with steps of half the width (measured 8.9e-7)
+            halved = reference_2m(constraint, mp, tps, cell, 60.0, 0.025)
+            @test maximum(cell_step_error_2m(halved, reference, cell.x)) < 5e-6
+            # 1000 steps of 0.06 s (measured 6.5e-4)
+            many = cell_steps_2m(constraint, mp, tps, cell, 60.0, 1000)
+            @test maximum(cell_step_error_2m(many, reference, cell.x)) < 2e-3
+        end
+    end
+    @testset "accuracy of one step and of four steps" begin
+        for constraint in CELL_2M_CONSTRAINTS
+            name = nameof(typeof(constraint))
+            @testset "$name" begin
+                errors = cell_step_errors_2m(Float64, constraint)
+                errors32 = cell_step_errors_2m(Float32, constraint)
+                for field in keys(errors)
+                    stats = cell_2m_statistics(errors[field])
+                    stats32 = cell_2m_statistics(errors32[field])
+                    for key in keys(stats)
+                        @test issorted(stats[key]; rev = true)
+                        for col in eachindex(CELL_2M_STEPS)
+                            @test stats[key][col] <= 1.1 * CELL_2M_ERRORS[name][field][key][col]
+                            @test stats32[key][col] <= 1.1 * CELL_2M_ERRORS[name][field][key][col]
+                        end
+                    end
+                end
+            end
+        end
+    end
+end
+
+@testset "2M cell step" begin
+    for FT in (Float64, Float32)
+        test_cell_step_2m(FT)
+    end
+    test_cell_step_2m_accuracy()
+end
+nothing
