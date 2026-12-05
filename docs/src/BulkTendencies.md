@@ -591,9 +591,10 @@ between 50% less and 15% more than the reference (median 8% less over the 144 ca
 ## Average 2-moment warm rain tendencies
 
 `bulk_microphysics_tendencies(LinearizedAverage(), Microphysics2Moment(), mp, tps, ρ, T, q_tot,
-q_lcl, n_lcl, q_rai, n_rai, Δt, nsub)` returns the average tendencies of the 2-moment warm rain
-scheme over $\Delta t$, with the fields of the instantaneous method. Each of the `nsub` substeps
-uses the machinery of the exponential substep above for the masses of cloud liquid and rain:
+q_lcl, n_lcl, q_rai, n_rai, Δt, nsub, constraint)` returns the average tendencies of the
+2-moment warm rain scheme over $\Delta t$, with the fields of the instantaneous method; `nsub`
+(1 by default) and `constraint` are optional. Each of the `nsub` substeps uses the machinery of
+the exponential substep above for the masses of cloud liquid and rain:
 
 - The relaxation of cloud liquid toward saturation (timescale `condevap.τ_relax`, 10 s by
   default) and rain evaporation relax the vapor excess over liquid together, with the averaged
@@ -613,8 +614,32 @@ uses the machinery of the exponential substep above for the masses of cloud liqu
   integrated over the substep, so a number ends between its value and the nearest number
   within the limits.
 
-The temperature changes between the substeps by the latent heat of the condensate, with the
-latent heat and the moist heat capacity of the factor $\Gamma$.
+The latent heat of the condensation changes the saturation while the excess decays, and the
+decay depends on what the host holds fixed while it adds the tendencies. `constraint` states it,
+as for the cell step: `FixedDensityEnergy()` for a grid cell of a model with density and energy
+as prognostic variables, `FixedPressureEnthalpy()` for a parcel or a subdomain at the pressure
+of its environment. The excess decays at the rate $\Gamma/(\tau\,\Gamma_{\mathrm{rate}})$, with
+the factor $\Gamma$ of the constraint and the factor $\Gamma_{\mathrm{rate}}$ of the rate of the
+scheme, and the temperature changes between the substeps by `phase_change_ΔT`; at fixed
+pressure, the density of a substep is that of the pressure at the start of the interval. A host
+at fixed density and energy that adds the tendencies of `FixedDensityEnergy()` approaches
+saturation monotonically for any $\Delta t$: a step of 30 s leaves 3% of an excess, and steps of
+120 s to 600 s leave the curvature of the saturation (0.002% of an excess of $10^{-3}$ g/kg,
+0.2% of an excess of 0.1 g/kg, at 285 K). At fixed pressure, the gas constant of the moist air
+changes with the vapor content, which $\Gamma$ leaves out: a host at fixed pressure and enthalpy
+that adds the tendencies of `FixedPressureEnthalpy()` keeps
+$R_v\,q_{\mathrm{sat}}/(R_m\,\Gamma)$ of the excess after a long step, 0.6% at 285 K.
+
+Without `constraint`, $\Gamma = \Gamma_{\mathrm{rate}}$: the latent heat $L_v(T)$, the moist
+isobaric heat capacity, and $dq_{\mathrm{sat}}/dT$ at fixed density, with the temperature
+changing by $L_v(T)/c_{pm}$ times the condensed mass between the substeps. A host at fixed
+density and energy that adds these tendencies passes saturation in a step of 30 s or more,
+by 14% of the excess at 30 s and by 20% at 120 s to 600 s (at 285 K and 1 kg/m³), because the
+isochoric heat capacity warms the air more than $\Gamma_{\mathrm{rate}}$ assumes. The tendencies
+of `FixedPressureEnthalpy()` differ from those without `constraint` by a median of 0.02% and at
+most 6.5% of the largest mass tendency of a state, and those of `FixedDensityEnergy()` by a
+median of 0.15% and at most 29% (3000 random warm states, `Δt` of 1 s to 1000 s, 1 to 3 substeps).
+
 The average tendencies are those of the warm rain processes; the scheme with P3 ice has the
 instantaneous method only.
 

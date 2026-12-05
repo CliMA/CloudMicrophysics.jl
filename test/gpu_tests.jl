@@ -448,12 +448,12 @@ end
 end
 
 @kernel inbounds = true function test_average_bulk_tendencies_2m_warm_kernel!(
-    mp, tps, output, ρ, T, q_tot, q_lcl, n_lcl, q_rai, n_rai, Δt,
+    constraint, mp, tps, output, ρ, T, q_tot, q_lcl, n_lcl, q_rai, n_rai, Δt,
 )
     i = @index(Global, Linear)
     output[i] = BMT.bulk_microphysics_tendencies(
         BMT.LinearizedAverage(), BMT.Microphysics2Moment(), mp, tps,
-        ρ[i], T[i], q_tot[i], q_lcl[i], n_lcl[i], q_rai[i], n_rai[i], Δt[i], 2,
+        ρ[i], T[i], q_tot[i], q_lcl[i], n_lcl[i], q_rai[i], n_rai[i], Δt[i], 2, constraint,
     )
 end
 
@@ -1396,18 +1396,22 @@ function test_gpu(FT)
         kernel! = test_average_bulk_tendencies_2m_warm_kernel!(backend, work_groups)
         TT.@testset "2M warm average" begin
             Δt_2m = constant_data(FT(60); ndrange)
-            kernel!(mp_2m_warm, tps, output, ρ, T, q_tot, q_lcl, n_lcl, q_rai, n_rai, Δt_2m; ndrange)
-            TT.@test allequal(Array(output))
-            expected = BMT.bulk_microphysics_tendencies(
-                BMT.LinearizedAverage(), BMT.Microphysics2Moment(), mp_2m_warm, tps,
-                map(x -> Array(x)[1], (ρ, T, q_tot, q_lcl, n_lcl, q_rai, n_rai, Δt_2m))..., 2,
-            )
-            # the tendencies are differences of the masses (up to 1e-2 kg/kg) and of the numbers (up to 1e8 /kg)
-            # over the step divided by its width
-            result = Array(output)[1]
-            for name in keys(expected)
-                scale = name in (:dn_lcl_dt, :dn_rai_dt) ? FT(1e8) : FT(1e-2)
-                TT.@test isapprox(result[name], expected[name]; rtol = FT(1e-4), atol = 64 * eps(FT) * scale / 60)
+            # the thermodynamics of the method without a constraint, and the constraints of a host
+            constraints = (BMT.SubstepThermodynamics(), BMT.FixedDensityEnergy(), BMT.FixedPressureEnthalpy())
+            for constraint in constraints
+                kernel!(constraint, mp_2m_warm, tps, output, ρ, T, q_tot, q_lcl, n_lcl, q_rai, n_rai, Δt_2m; ndrange)
+                TT.@test allequal(Array(output))
+                expected = BMT.bulk_microphysics_tendencies(
+                    BMT.LinearizedAverage(), BMT.Microphysics2Moment(), mp_2m_warm, tps,
+                    map(x -> Array(x)[1], (ρ, T, q_tot, q_lcl, n_lcl, q_rai, n_rai, Δt_2m))..., 2, constraint,
+                )
+                # the tendencies are differences of the masses (up to 1e-2 kg/kg) and of the numbers (up to
+                # 1e8 /kg) over the step divided by its width
+                result = Array(output)[1]
+                for name in keys(expected)
+                    scale = name in (:dn_lcl_dt, :dn_rai_dt) ? FT(1e8) : FT(1e-2)
+                    TT.@test isapprox(result[name], expected[name]; rtol = FT(1e-4), atol = 64 * eps(FT) * scale / 60)
+                end
             end
         end
 

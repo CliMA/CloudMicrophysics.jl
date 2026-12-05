@@ -13,23 +13,24 @@ import CloudMicrophysics.ThermodynamicsInterface as TDI
 # the relaxation timescale of 10 s.
 
 """
-    host_steps_2m(tendencies, tps, state, Δt, n_steps)
+    host_steps_2m(tendencies, tps, state, Δt, n_steps, constraint = nothing)
 
 Take `n_steps` steps of width `Δt` from `state = (; ρ, T, q_tot, q_lcl, n_lcl,
 q_rai, n_rai)` as a host model does: the tendencies `tendencies(state, Δt)` are
 added to the species, and the temperature changes by the latent heat of the
-condensate at constant pressure. Returns the states after each step.
+condensate: with `L_v(T) / c_pm` at fixed density without `constraint`, and at
+fixed density and internal energy or at fixed pressure and enthalpy with a
+`BMT.ThermodynamicConstraint`. Returns the states after each step.
 """
-function host_steps_2m(tendencies, tps, state, Δt, n_steps)
+function host_steps_2m(tendencies, tps, state, Δt, n_steps, constraint = nothing)
     states = [state]
     for _ in 1:n_steps
         t = tendencies(state, Δt)
         Δq = (t.dq_lcl_dt + t.dq_rai_dt) * Δt
-        c_p = TDI.cpₘ(tps, state.q_tot, state.q_lcl + state.q_rai, zero(state.q_tot))
-        L_v_over_c_p = TDI.Lᵥ(tps, state.T) / c_p
+        T = state.T + host_ΔT_2m(constraint, tps, state, Δq)
         state = (;
-            state.ρ,
-            T = state.T + L_v_over_c_p * Δq,
+            ρ = host_ρ_2m(constraint, tps, state, T, Δq),
+            T,
             state.q_tot,
             q_lcl = state.q_lcl + t.dq_lcl_dt * Δt,
             n_lcl = state.n_lcl + t.dn_lcl_dt * Δt,
@@ -39,6 +40,23 @@ function host_steps_2m(tendencies, tps, state, Δt, n_steps)
         push!(states, state)
     end
     return states
+end
+
+host_ΔT_2m(::Nothing, tps, state, Δq) =
+    TDI.Lᵥ(tps, state.T) / TDI.cpₘ(tps, state.q_tot, state.q_lcl + state.q_rai, zero(state.q_tot)) * Δq
+function host_ΔT_2m(constraint, tps, state, Δq)
+    heating =
+        BMT.PhaseChangeHeating(constraint, tps, state.T, state.q_tot, state.q_lcl + state.q_rai, zero(state.q_tot))
+    return BMT.phase_change_ΔT(heating, Δq, zero(Δq))
+end
+
+# density of the host after the condensation of `Δq` takes its temperature to `T`:
+# fixed, or that of the pressure of `state` at fixed pressure
+host_ρ_2m(constraint, tps, state, T, Δq) = state.ρ
+function host_ρ_2m(::BMT.FixedPressureEnthalpy, tps, state, T, Δq)
+    q_liq = state.q_lcl + state.q_rai
+    p = TDI.TD.air_pressure(tps, state.T, state.ρ, state.q_tot, q_liq, zero(q_liq))
+    return TDI.TD.air_density(tps, T, p, state.q_tot, q_liq + Δq, zero(q_liq))
 end
 
 "Vapor excess over liquid saturation of a state [kg/kg]"
@@ -85,6 +103,65 @@ function test_average_2m_tendencies(FT)
             # the condensate changes by a fraction of the excess, and the cloud stays
             @test all(s -> isapprox(s.q_lcl + s.q_rai, state.q_lcl; atol = abs(FT(excess))), states)
         end
+    end
+
+    @testset "approach to saturation under the constraint of the host ($FT)" begin
+        for constraint in (BMT.FixedDensityEnergy(), BMT.FixedPressureEnthalpy())
+            constrained(s, Δt, nsub = 1) = BMT.bulk_microphysics_tendencies(
+                BMT.LinearizedAverage(), sm, mp, tps, s.ρ, s.T, s.q_tot, s.q_lcl, s.n_lcl, s.q_rai, s.n_rai, Δt,
+                nsub, constraint,
+            )
+            τ = mp.warm_rain.condevap.τ_relax
+            # Part of the excess that a step leaves beside the decay. At fixed pressure, the gas
+            # constant of the moist air and with it the density change with the vapor content,
+            # which the factor Γ leaves out: R_v / R_m q_sat / Γ of the excess, 0.6% at 285 K.
+            residual = constraint isa BMT.FixedPressureEnthalpy ? FT(1e-2) : FT(2e-3)
+            for excess in (1e-6, -1e-6, 1e-4, -1e-4), Δt in FT[10, 30, 120, 360, 600]
+                state = cloud(excess)
+                # The saturation is linearized over the temperature change of a step: its curvature
+                # leaves 3e-5 of the excess per 1e-6 kg/kg of it (measured 2.6e-3 of an excess of 1e-4).
+                tolerance = max(16 * eps(FT) * state.q_tot, FT(40) * abs(FT(excess))^2)
+                states = host_steps_2m(constrained, tps, state, Δt, max(3, round(Int, 1200 / Δt)), constraint)
+                excesses = saturation_excess.(Ref(tps), states)
+                # the excess keeps its sign and shrinks
+                @test all(e -> sign(excess) * e >= -tolerance, excesses)
+                @test all(diff(abs.(excesses)) .<= tolerance)
+                # after one step, it is that of the decay at the rate Γ / (τ Γ_rate)
+                sat = BMT._saturation_state(
+                    constraint, tps, state.ρ, state.T, state.q_tot, state.q_lcl, zero(FT), zero(FT), zero(FT),
+                    (; state.ρ, state.T),
+                )
+                decay = exp(-Δt * sat.Γₗ / (τ * sat.Γₗ_rate))
+                @test isapprox(excesses[2], excess * decay; atol = max(tolerance, residual * abs(FT(excess))))
+                # With 4 substeps, the decay is that of the 4 substeps under the constraint. Each
+                # substep rounds the vapor content (measured up to 24 eps q_tot in Float32).
+                substepped = host_steps_2m((s, Δt) -> constrained(s, Δt, 4), tps, state, Δt, 1, constraint)
+                @test isapprox(
+                    saturation_excess(tps, substepped[2]), excess * decay;
+                    atol = max(tolerance, 64 * eps(FT) * state.q_tot, residual * abs(FT(excess))),
+                )
+            end
+        end
+        # Without the constraint, the relaxation has the factor Γ of the rates (isobaric heat
+        # capacity), and a host at fixed density and internal energy passes saturation in a
+        # step of 30 s or more: by 10% to 25% of the excess (measured 14% at 30 s, and 20% at
+        # 120 s to 600 s).
+        default(s, Δt) = average(s, Δt)
+        for Δt in FT[30, 120, 360, 600]
+            states = host_steps_2m(default, tps, cloud(1e-6), Δt, 2, BMT.FixedDensityEnergy())
+            @test FT(-0.25e-6) < saturation_excess(tps, states[2]) < FT(-0.1e-6)
+        end
+        # the method without the constraint is the one with `SubstepThermodynamics`
+        state = cloud(1e-6)
+        args = (state.ρ, state.T, state.q_tot, state.q_lcl, state.n_lcl, state.q_rai, state.n_rai)
+        @test BMT.bulk_microphysics_tendencies(BMT.LinearizedAverage(), sm, mp, tps, args..., FT(60), 2) ===
+              BMT.bulk_microphysics_tendencies(
+            BMT.LinearizedAverage(), sm, mp, tps, args..., FT(60), 2, BMT.SubstepThermodynamics(),
+        )
+        t = @inferred BMT.bulk_microphysics_tendencies(
+            BMT.LinearizedAverage(), sm, mp, tps, args..., FT(60), 2, BMT.FixedDensityEnergy(),
+        )
+        @test all(x -> x isa FT, values(t))
     end
 
     @testset "the instantaneous tendencies pass saturation for long steps ($FT)" begin

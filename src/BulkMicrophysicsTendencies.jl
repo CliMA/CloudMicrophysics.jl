@@ -1502,10 +1502,11 @@ end
 @inline _mass_limits_rai(sb) = (; sb.numadj.τ, x_min = sb.pdf_r.xr_min, x_max = sb.pdf_r.xr_max)
 
 """
-    _substep_2m_warm(warm_rain, tps, ρ, T, q_tot, q_lcl, n_lcl, q_rai, n_rai, Δt)
+    _substep_2m_warm(constraint, warm_rain, tps, ρ, T, q_tot, q_lcl, n_lcl, q_rai, n_rai, Δt)
 
-Advance cloud liquid and rain of the 2-moment warm rain scheme and the temperature over one
-substep of width `Δt`, and return `(; q_lcl, n_lcl, q_rai, n_rai, T)` at its end.
+Advance cloud liquid and rain of the 2-moment warm rain scheme, the temperature and the air
+density over one substep of width `Δt`, and return `(; q_lcl, n_lcl, q_rai, n_rai, T, ρ)` at
+its end.
 
 Masses: the rates of [`_warm_rain_rates_2m`](@ref) become the terms of a donor-based
 linearization (`donor_linearization`), which is integrated in time (`exponential_solve`):
@@ -1531,10 +1532,12 @@ breakup). The relaxation toward the limits of the mean particle mass is then
 integrated over the substep with the masses at its end, so the number ends between its value
 and the nearest number within the limits.
 
-The temperature changes by the latent heat of the mass changes, with the latent heat `L_v(T)`
-and the moist heat capacity of the relaxation toward saturation.
+The [`ThermodynamicConstraint`](@ref) `constraint` sets the latent-heat feedback of the
+relaxation toward saturation (`_saturation_state`), the temperature change of the mass
+changes (`_warm_rain_ΔT`), and the density at the end: that of the pressure at the start with
+[`FixedPressureEnthalpy`](@ref), and `ρ` otherwise.
 """
-@inline function _substep_2m_warm(warm_rain, tps, ρ, T, q_tot, q_lcl, n_lcl, q_rai, n_rai, Δt)
+@inline function _substep_2m_warm(constraint, warm_rain, tps, ρ, T, q_tot, q_lcl, n_lcl, q_rai, n_rai, Δt)
     FT = typeof(ρ)
     sb = warm_rain.seifert_beheng
     r = _warm_rain_rates_2m(warm_rain, tps, T, q_tot, q_lcl, q_rai, zero(FT), ρ, n_lcl, n_rai)
@@ -1549,7 +1552,7 @@ and the moist heat capacity of the relaxation toward saturation.
         S_phase_change_vap_rai = VaporExchange(:q_rai, r.evap.∂ₜq_rai),
         S_phase_change_vap_sno = VaporExchange(:q_sno, zero(FT)),
     )
-    jv = _joint_vapor_transfers(vapor, tps, ρ, T, q_tot, q..., Δt)
+    jv = _joint_vapor_transfers(vapor, tps, ρ, T, q_tot, q..., Δt, (; ρ, T), constraint)
     # The vapor limiter removes deposition that a pool exhausted within the substep could not feed. The liquid
     # species have one saturation, which the joint relaxation approaches; the infinite tolerance leaves it inactive.
     sf = (; q_smin = zero(FT), λ_min = zero(FT), Γ_min = one(FT), q_tol = FT(Inf))
@@ -1579,10 +1582,27 @@ and the moist heat capacity of the relaxation toward saturation.
     n_lcl_new = _relax_to_mass_limits(_mass_limits_lcl(sb), q_new.q_lcl, n_lcl_new, Δt)
     n_rai_new = _relax_to_mass_limits(_mass_limits_rai(sb), q_new.q_rai, n_rai_new, Δt)
 
-    # latent heat and heat capacity of the factor Γ of the relaxation toward saturation
-    Δq_liq = sum(q_new - q)
-    T_new = T + TDI.Lᵥ(tps, T) / TDI.cpₘ(tps, q_tot, q_lcl + q_rai, zero(FT)) * Δq_liq
-    return (; q_lcl = q_new.q_lcl, n_lcl = n_lcl_new, q_rai = q_new.q_rai, n_rai = n_rai_new, T = T_new)
+    T_new = T + _warm_rain_ΔT(constraint, tps, T, q_tot, q_lcl + q_rai, sum(q_new - q))
+    ρ_new = _warm_rain_ρ(constraint, tps, ρ, T, T_new, q_tot, q_lcl + q_rai, q_new.q_lcl + q_new.q_rai)
+    return (; q_lcl = q_new.q_lcl, n_lcl = n_lcl_new, q_rai = q_new.q_rai, n_rai = n_rai_new, T = T_new, ρ = ρ_new)
+end
+
+# Temperature change [K] of air with the liquid content `q_liq` by the condensation of `Δq_liq` [kg/kg]. With
+# `SubstepThermodynamics`, it has the latent heat `L_v(T)` and the moist isobaric heat capacity of the factor Γ
+# of the rates; with a constraint of a host, it is that of the constraint (`phase_change_ΔT`).
+@inline _warm_rain_ΔT(::SubstepThermodynamics, tps, T, q_tot, q_liq, Δq_liq) =
+    TDI.Lᵥ(tps, T) / TDI.cpₘ(tps, q_tot, q_liq, zero(q_liq)) * Δq_liq
+@inline _warm_rain_ΔT(constraint::ThermodynamicConstraint, tps, T, q_tot, q_liq, Δq_liq) =
+    phase_change_ΔT(PhaseChangeHeating(constraint, tps, T, q_tot, q_liq, zero(q_liq)), Δq_liq, zero(Δq_liq))
+
+# Air density [kg/m³] after the temperature and the liquid content of air change from `T` and `q_liq` to `T_new`
+# and `q_liq_new`: the density `ρ` before the change, or that of the pressure before it with
+# `FixedPressureEnthalpy` (ideal gas law with the gas constant of the moist air).
+@inline _warm_rain_ρ(::ThermodynamicConstraint, tps, ρ, T, T_new, q_tot, q_liq, q_liq_new) = ρ
+@inline function _warm_rain_ρ(::FixedPressureEnthalpy, tps, ρ, T, T_new, q_tot, q_liq, q_liq_new)
+    R_m = TDI.TD.gas_constant_air(tps, q_tot, q_liq, zero(q_liq))
+    R_m_new = TDI.TD.gas_constant_air(tps, q_tot, q_liq_new, zero(q_liq))
+    return ρ * (R_m * T) / (R_m_new * T_new)
 end
 
 # number `n` after a substep of width `Δt` with the sink rate `sink ≥ 0` at its start, taken as a decay of `n`,
@@ -1685,7 +1705,7 @@ end
     bulk_microphysics_tendencies(
         ::LinearizedAverage, ::Microphysics2Moment,
         mp::Microphysics2MParams{WR, Nothing}, tps,
-        ρ, T, q_tot, q_lcl, n_lcl, q_rai, n_rai, Δt, nsub = 1,
+        ρ, T, q_tot, q_lcl, n_lcl, q_rai, n_rai, Δt, nsub = 1, [constraint],
     )
 
 Compute average 2-moment **warm rain only** microphysics tendencies over `Δt`, as the
@@ -1701,9 +1721,23 @@ linearization of the saturation in the temperature change of the step. The insta
 tendencies hold the rate `(q_v - q_sat) / (τ Γ)` over the step, which passes saturation for
 steps longer than `τ` and oscillates with growing amplitude for steps longer than `2τ`.
 
+The latent heat of the condensation changes the saturation as the excess decays. The
+[`ThermodynamicConstraint`](@ref) `constraint` states what the host holds fixed while it does:
+[`FixedDensityEnergy`](@ref) for a grid cell of a model with density and energy as prognostic
+variables, or [`FixedPressureEnthalpy`](@ref) for a parcel or a subdomain at the pressure of
+its environment. With it, the excess decays at the rate `Γ / (τ Γ_rate)`, with the factor `Γ`
+of the constraint and the factor `Γ_rate` of the rate of the scheme, and the temperature
+changes between the substeps by [`phase_change_ΔT`](@ref); with `FixedPressureEnthalpy`, the
+density of a substep is that of the pressure at the start of the interval. A host that updates
+its temperature under the constraint then approaches saturation monotonically. Without
+`constraint`, both factors are `Γ_rate`, which has the latent heat `L_v(T)`, the moist isobaric
+heat capacity, and `dq_sat/dT` at fixed density; the temperature changes by
+`L_v(T) / c_pm` times the condensed mass.
+
 # Arguments
 - `Δt`: width of the interval [s], positive.
 - `nsub`: number of substeps.
+- `constraint`: [`ThermodynamicConstraint`](@ref) of the host (optional).
 - The other arguments are those of the method without `LinearizedAverage`.
 
 # Returns
@@ -1714,20 +1748,21 @@ the zero fields `dq_ice_dt`, `dq_rim_dt`, `db_rim_dt` and `dn_lcl_activation_dt`
 @inline function bulk_microphysics_tendencies(
     ::LinearizedAverage, ::Microphysics2Moment, mp::CMP.Microphysics2MParams{WR, Nothing}, tps,
     ρ, T, q_tot, q_lcl, n_lcl, q_rai, n_rai, Δt::AbstractFloat, nsub::Integer = 1,
+    constraint::ThermodynamicConstraint = SubstepThermodynamics(),
 ) where {WR}
     FT = UT.promote_typeof(ρ, T, q_tot, q_lcl, n_lcl, q_rai, n_rai)
     ρ, T, q_tot = UT.clamp_to_nonneg(FT(ρ)), FT(T), UT.clamp_to_nonneg(FT(q_tot))
     state₀ = (;
         q_lcl = UT.clamp_to_nonneg(FT(q_lcl)), n_lcl = UT.clamp_to_nonneg(FT(n_lcl)),
-        q_rai = UT.clamp_to_nonneg(FT(q_rai)), n_rai = UT.clamp_to_nonneg(FT(n_rai)), T,
+        q_rai = UT.clamp_to_nonneg(FT(q_rai)), n_rai = UT.clamp_to_nonneg(FT(n_rai)), T, ρ,
     )
     Δt = UT.real_float_type(FT)(Δt)
     Δt_sub = Δt / nsub
 
     state = state₀
     for _ in 1:nsub
-        (; q_lcl, n_lcl, q_rai, n_rai, T) = state
-        state = _substep_2m_warm(mp.warm_rain, tps, ρ, T, q_tot, q_lcl, n_lcl, q_rai, n_rai, Δt_sub)
+        (; q_lcl, n_lcl, q_rai, n_rai, T, ρ) = state
+        state = _substep_2m_warm(constraint, mp.warm_rain, tps, ρ, T, q_tot, q_lcl, n_lcl, q_rai, n_rai, Δt_sub)
     end
     return (;
         dq_lcl_dt = (state.q_lcl - state₀.q_lcl) / Δt, dn_lcl_dt = (state.n_lcl - state₀.n_lcl) / Δt,
