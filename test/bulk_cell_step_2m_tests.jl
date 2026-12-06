@@ -145,6 +145,59 @@ function test_cell_step_2m(FT)
         @test maximum(overshoot) < 0.02
     end
 
+    @testset "positivity and water conservation under dry/heavy-shaft stress ($FT)" begin
+        rng = Random.MersenneTwister(29)
+        for constraint in CELL_2M_CONSTRAINTS, passes in (1, 2), i in 1:400
+            ρ = FT(0.4 + 0.9 * rand(rng))
+            T = FT(273 + 30 * rand(rng))
+            present(lo, hi) = rand(rng) < 0.25 ? zero(FT) : FT(lo * (hi / lo)^rand(rng))
+            x = X(
+                present(1e-7, 5e-3),
+                FT(10.0^(6 + 2.5 * rand(rng))),
+                present(1e-7, 1e-2),
+                FT(10.0^(2 + 3.5 * rand(rng))),
+            )
+            q_sat = q_sat_liq_2m(tps, T, ρ)
+            regime = mod(i, 4)
+            q_vap = if regime == 0
+                zero(FT)
+            elseif regime == 1
+                FT(10.0^(-12 + 4 * rand(rng)))
+            elseif regime == 2
+                FT(rand(rng)) * q_sat
+            else
+                FT(1 + 2 * rand(rng)) * q_sat
+            end
+            Δt = FT(10.0^(3 * rand(rng)))
+            S_in = X(
+                present(1e-8, 1e-4),
+                present(1e2, 1e6),
+                present(1e-8, 1e-3),
+                present(1e-2, 1e3),
+            )
+            D_sed = X(ntuple(_ -> rand(rng) < 0.25 ? zero(FT) : FT(10.0^(-4 + 5 * rand(rng))), 4)...)
+            q_tot_in = q_vap + x.q_lcl + x.q_rai
+            step = @inferred BMT.coupled_step_2m(constraint, mp, tps, ρ, T, q_tot_in, x, S_in, D_sed, Δt, passes)
+            (; x_new, x_out) = step
+            @test all(isfinite, x_new) && all(isfinite, x_out)
+            @test all(>=(zero(FT)), x_new) && all(>=(zero(FT)), x_out)
+            q_vap_start = max(q_tot_in - (x.q_lcl + x.q_rai), zero(FT))
+            q_in = (S_in.q_lcl + S_in.q_rai) * Δt
+            q_start = x.q_lcl + x.q_rai
+            q_end = x_new.q_lcl + x_new.q_rai
+            q_out_sum = x_out.q_lcl + x_out.q_rai
+            scale = max(q_start + q_in + q_vap_start, floatmin(FT))
+            tol = 16 * eps(FT) * scale
+            q_vap_new = q_vap_start - (q_end - q_start - q_in + q_out_sum)
+            @test q_vap_new >= -tol
+            @test isapprox(
+                q_vap_new + q_end + q_out_sum,
+                q_vap_start + q_start + q_in;
+                atol = tol,
+            )
+        end
+    end
+
     @testset "rain that enters a cell ($FT)" begin
         ρ, T, Δt = FT(1), FT(288), FT(120)
         q_sat = q_sat_liq_2m(tps, T, ρ)

@@ -178,6 +178,52 @@ function test_cell_step(FT)
         @test maximum(above_saturation) < 0.01
     end
 
+    @testset "positivity and water conservation under dry/heavy-shaft stress ($FT)" begin
+        rng = Random.MersenneTwister(19)
+        for constraint in CELL_CONSTRAINTS, joint in (true, false)
+            vapor_relaxation = joint ? CMP.JointVaporRelaxation() : CMP.PerProcessVaporRelaxation()
+            mp_k = params_1m_cell(FT; vapor_relaxation)
+            for i in 1:400
+                ρ = FT(0.2 + 1.1 * rand(rng))
+                T = FT(205 + 100 * rand(rng))
+                q = Q(ntuple(_ -> rand(rng) < 0.25 ? zero(FT) : FT(10.0^(-7 + 5 * rand(rng))), 4)...)
+                q_sat = q_sat_liq(tps, T, ρ)
+                # Stress dry cells (`q_vap == 0` or `q_vap << sum(q)`), saturated, and strongly supersaturated cells.
+                regime = mod(i, 4)
+                q_vap = if regime == 0
+                    zero(FT)
+                elseif regime == 1
+                    FT(10.0^(-12 + 4 * rand(rng)))
+                elseif regime == 2
+                    FT(rand(rng)) * q_sat
+                else
+                    FT(1 + 2 * rand(rng)) * q_sat
+                end
+                Δt = FT(10.0^(3 * rand(rng)))
+                S_in = Q(ntuple(_ -> rand(rng) < 0.3 ? zero(FT) : FT(10.0^(-8 + 5 * rand(rng))), 4)...)
+                D_sed = Q(ntuple(_ -> rand(rng) < 0.25 ? zero(FT) : FT(10.0^(-4 + 5 * rand(rng))), 4)...)
+                q_tot_in = q_vap + sum(q)
+                step =
+                    @inferred BMT.coupled_step_1m(constraint, mp_k, tps, ρ, T, zero(FT), q_tot_in, q, S_in, D_sed, Δt)
+                (; q_new, q_out) = step
+                @test all(isfinite, q_new) && all(isfinite, q_out)
+                @test all(>=(zero(FT)), q_new) && all(>=(zero(FT)), q_out)
+                q_vap_start = max(q_tot_in - sum(q), zero(FT))
+                inflow = S_in * Δt
+                scale = max(sum(q) + sum(inflow) + q_vap_start, floatmin(FT))
+                tol = 16 * eps(FT) * scale
+                Δq_mp = q_new - q - inflow + q_out
+                q_vap_new = q_vap_start - sum(Δq_mp)
+                @test q_vap_new >= -tol
+                @test isapprox(
+                    q_vap_new + sum(q_new) + sum(q_out),
+                    q_vap_start + sum(q) + sum(inflow);
+                    atol = tol,
+                )
+            end
+        end
+    end
+
     @testset "rain entering an empty subsaturated cell ($FT)" begin
         # A cell without condensate at 70% relative humidity, and rain falling in from above. The
         # rain evaporates in the step in which it arrives, at most to saturation.

@@ -515,13 +515,14 @@ The substep is the cell step without sedimentation (`_exponential_cell_solve`).
 @inline function _exponential_donor_step(mp, tps, lin, terms, q::Q, sf, q_tot, q_min, Δt) where {Q}
     FT = eltype(q)
     ΔT_max = mp.max_latent_heating_rate * Δt
+    q_vap = max(q_tot - sum(q), zero(FT))
     return _exponential_cell_solve(
-        ReferenceHeating(tps), ΔT_max, FT(Inf), lin, terms, q, q, zero(q), zero(q), sf, q_tot, q_min, Δt,
+        ReferenceHeating(tps), ΔT_max, FT(Inf), lin, terms, q, q, zero(q), zero(q), sf, q_vap, q_min, Δt,
     )
 end
 
 """
-    _exponential_cell_solve(heating, ΔT_max, melt_max, lin, terms, q, pools, S_in, D_sed, sf, q_tot, q_min, Δt)
+    _exponential_cell_solve(heating, ΔT_max, melt_max, lin, terms, q, pools, S_in, D_sed, sf, q_vap, q_min, Δt)
 
 The solution in time of the donor-based linearization `lin` of the `terms` over a step of
 width `Δt`, with the sources `S_in` [kg/kg/s] and the decay rates `D_sed` [1/s] of the
@@ -537,7 +538,7 @@ q_mean Δt`, which leaves out the sedimentation:
 - `heating` gives the temperature change of the phase changes ([`phase_change_ΔT`](@ref)) for
   the vapor limiter and for the bound `ΔT_max` [K] on it (`_heating_factor`).
 - `melt_max` bounds the mass of ice that melts [kg/kg] (`_bound_melt`).
-- The condensate gains at most the vapor `q_tot - sum(q)` of the start of the step.
+- The condensate gains at most the vapor `q_vap` of the start of the step.
 - The mass that each species loses to the vapor is bounded (`_vapor_sink_bound`): by the
   transfer of a decay that is matched to a transfer, and by what the decay of a rate removes
   from the pool `q + S_in Δt` in a box. The mass beyond the bound stays in the species.
@@ -547,7 +548,7 @@ q_mean Δt`, which leaves out the sedimentation:
 limiter (`_vapor_terms`).
 """
 @inline function _exponential_cell_solve(
-    heating, ΔT_max, melt_max, lin, terms, q::Q, pools, S_in, D_sed, sf, q_tot, q_min, Δt,
+    heating, ΔT_max, melt_max, lin, terms, q::Q, pools, S_in, D_sed, sf, q_vap, q_min, Δt,
 ) where {Q}
     FT = eltype(q)
     e = Q(lin.e...)
@@ -561,7 +562,7 @@ limiter (`_vapor_terms`).
     (q1, q1_mean) = exponential_solve(propagator, q, e + S_in)
     q1 += last(_vapor_sink_bound(lin, terms, pools, q1_mean, q_min, Δt))
     Δq1 = microphysical_change(q1, q1_mean)
-    q_v1 = q_tot - sum(q1) + sum(inflow - D_sed .* q1_mean * Δt)
+    q_v1 = q_vap - sum(Δq1)
     α_cap = _vapor_limiter_α(phase_change_ΔT(heating, Δq1), q_v1, e, sf, Δt)
 
     (q_α, q_α_mean) = exponential_solve(propagator, q, α_cap * e + S_in)
@@ -571,7 +572,7 @@ limiter (`_vapor_terms`).
     f_lim = min(
         _heating_factor(heating, Δq_α, ΔT_max),
         _bounded_fraction(_melted_mass(lin, q_α_mean, Δt), melt_max),
-        _bounded_fraction(sum(Δq_α), max(q_tot - sum(q), zero(FT))),
+        _bounded_fraction(sum(Δq_α), max(q_vap, zero(FT))),
     )
 
     (q_0, q_0_mean) = exponential_solve_within_phase(lin, q, Δt, S_in, D_sed)
@@ -777,9 +778,9 @@ end
     lin = donor_linearization(terms, pools, q_min, Δt, CMP.ExponentialSubstep())
     ΔT_max = mp.max_latent_heating_rate * Δt
     (; q2, q_mean, rates, α_cap, f_lim) =
-        _exponential_cell_solve(heating, ΔT_max, melt_max, lin, terms, q, pools, S_in, D_sed, sf, q_tot, q_min, Δt)
+        _exponential_cell_solve(heating, ΔT_max, melt_max, lin, terms, q, pools, S_in, D_sed, sf, q_vap, q_min, Δt)
     q_new = max.(q2, zero(FT))  # the sums of the solve can leave a species negative by rounding
-    q_out = D_sed .* q_mean * Δt
+    q_out = max.(D_sed .* q_mean * Δt, zero(FT))
     ΔT = phase_change_ΔT(heating, q_new - q - inflow + q_out)
     return (; q_new, q_out, ΔT, rates, α_cap, f_lim, f_melt)
 end
@@ -1987,9 +1988,9 @@ end
     heating = PhaseChangeHeating(constraint, tps, T, q_tot, sum(q), zero(FT))
     # the 2-moment parameters have no bound on the heating, and the step has no melt
     (; q2, q_mean, rates, α_cap, f_lim) =
-        _exponential_cell_solve(heating, FT(Inf), FT(Inf), lin, terms, q, pools, S_q, D_q, sf, q_tot, q_min, Δt)
+        _exponential_cell_solve(heating, FT(Inf), FT(Inf), lin, terms, q, pools, S_q, D_q, sf, q_vap, q_min, Δt)
     q_new = max.(q2, zero(FT))  # the sums of the solve can leave a species negative by rounding
-    q_out = D_q .* q_mean * Δt
+    q_out = max.(D_q .* q_mean * Δt, zero(FT))
     ΔT = phase_change_ΔT(heating, q_new - q - inflow + q_out)
 
     # numbers: decays by the sinks relative to the numbers at which the rates are evaluated
@@ -2013,7 +2014,12 @@ end
 
     x_new = X(q_new.q_lcl, n_lcl, q_new.q_rai, n_rai)
     x_mean = X(q_mean.q_lcl, n_lcl_mean, q_mean.q_rai, n_rai_mean)
-    x_out = X(q_out.q_lcl, D_sed.n_lcl * Δt * n_lcl_mean, q_out.q_rai, D_sed.n_rai * Δt * n_rai_mean)
+    x_out = X(
+        q_out.q_lcl,
+        max(D_sed.n_lcl * Δt * n_lcl_mean, zero(FT)),
+        q_out.q_rai,
+        max(D_sed.n_rai * Δt * n_rai_mean, zero(FT)),
+    )
     return (; x_new, x_out, ΔT, rates, α_cap, f_lim, x_mean)
 end
 
