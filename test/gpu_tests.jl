@@ -11,6 +11,7 @@ import SpecialFunctions as SF
 
 # Modules to test
 import CloudMicrophysics.Utilities as UT
+import CloudMicrophysics.ExponentialIntegrators as EI
 import CloudMicrophysics.Parameters as CMP
 import CloudMicrophysics.ThermodynamicsInterface as TDI
 import CloudMicrophysics.AerosolModel as AM
@@ -442,6 +443,14 @@ end
         CM2M, mp, tps, ρ[i], T[i], q_tot[i], q_lcl[i], n_lcl[i], q_rai[i], n_rai[i],
         q_ice[i], n_ice[i], q_rim[i], b_rim[i],
     )
+end
+
+# The matrix functions of `ExponentialIntegrators`, which call its scalar functions and divided differences
+@kernel inbounds = true function test_metzler_exponential_kernel!(output, D1, D2, D12, D21, Δt)
+    i = @index(Global, Linear)
+    (E, Φ₁, Φ₂) = EI.metzler_2x2_exp_phi1_phi2(D1[i], D2[i], D12[i], D21[i], Δt[i])
+    (ψ₁, ψ₂) = EI.psi1_psi2_neg(D1[i] * Δt[i])
+    output[i] = (; E = Tuple(E), Φ₁ = Tuple(Φ₁), Φ₂ = Tuple(Φ₂), φ₁ = EI.phi1_neg(D1[i] * Δt[i]), ψ₁, ψ₂)
 end
 
 @kernel inbounds = true function test_P3_distribution_logλ_kernel!(
@@ -1488,6 +1497,30 @@ function test_gpu(FT)
             TT.@test isapprox(out[i].Q, Q_sf; atol = atol_PQ)
             x_sf = SF.gamma_inc_inv(avals[i], pvals[i], FT(1) - pvals[i])
             TT.@test isapprox(out[i].x_inv, x_sf; rtol = rtol_inv, atol = rtol_inv)
+        end
+    end
+    TT.@testset "exponential integrators on device" begin
+        # zero matrix, diagonal, one-way transfer, equal decay rates, two-way transfer, stiff
+        D1 = FT[0, 1e-3, 2e-3, 3e-3, 2e-2, 250]
+        D2 = FT[0, 5e-3, 1e-3, 3e-3, 5e-2, 180]
+        D12 = FT[0, 0, 2e-3, 1e-3, 1e-2, 120]
+        D21 = FT[0, 0, 0, 0, 3e-2, 90]
+        Δt = FT[300, 60, 600, 100, 20, 400]
+        DT = @NamedTuple{E::NTuple{4, FT}, Φ₁::NTuple{4, FT}, Φ₂::NTuple{4, FT}, φ₁::FT, ψ₁::FT, ψ₂::FT}
+        (; output, ndrange) = setup_output(length(D1), DT)
+        kernel! = test_metzler_exponential_kernel!(backend, work_groups)
+        kernel!(output, map(ArrayType, (D1, D2, D12, D21, Δt))...; ndrange)
+        out = Array(output)
+        for i in eachindex(D1)
+            (E, Φ₁, Φ₂) = EI.metzler_2x2_exp_phi1_phi2(D1[i], D2[i], D12[i], D21[i], Δt[i])
+            (ψ₁, ψ₂) = EI.psi1_psi2_neg(D1[i] * Δt[i])
+            rtol = 16 * eps(FT)
+            TT.@test all(isapprox.(out[i].E, Tuple(E); rtol, atol = floatmin(FT)))
+            TT.@test all(isapprox.(out[i].Φ₁, Tuple(Φ₁); rtol))
+            TT.@test all(isapprox.(out[i].Φ₂, Tuple(Φ₂); rtol))
+            TT.@test isapprox(out[i].φ₁, EI.phi1_neg(D1[i] * Δt[i]); rtol)
+            TT.@test isapprox(out[i].ψ₁, ψ₁; rtol)
+            TT.@test isapprox(out[i].ψ₂, ψ₂; rtol = 64 * eps(FT))
         end
     end
 end  # function test_gpu(FT)

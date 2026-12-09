@@ -372,6 +372,22 @@ Pages   = [
 ]
 ```
 
+# Exponential integrators
+
+Scalar and `2 × 2` matrix functions for the exact integration of linear decay
+systems over a step.
+
+```@docs
+ExponentialIntegrators
+ExponentialIntegrators.phi1_neg
+ExponentialIntegrators.phi2_neg
+ExponentialIntegrators.exp_phi1_phi2_neg
+ExponentialIntegrators.psi1_psi2_neg
+ExponentialIntegrators.dd_exp_phi1_phi2_neg
+ExponentialIntegrators.metzler_det
+ExponentialIntegrators.metzler_2x2_exp_phi1_phi2
+```
+
 # Utilities
 
 Lightweight numerical utility functions shared across modules.
@@ -380,6 +396,7 @@ Lightweight numerical utility functions shared across modules.
 Utilities
 Utilities.clamp_to_nonneg
 Utilities.promote_typeof
+Utilities.real_float_type
 Utilities.return_type_of
 Utilities.find_zeros
 Utilities.scan_zeros
