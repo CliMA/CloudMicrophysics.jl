@@ -257,13 +257,9 @@ Morrison & Milbrandt (2015), https://doi.org/10.1175/JAS-D-14-0065.1.
     (; τ_relax) = CMP.process_params(mp, opt)
     return _conv_q_vap_to_q_icl_const(τ_relax, tps, micro, thermo)
 end
-@inline function conv_q_vap_to_q_icl(
-    ::CMP.PrescribedIceNumber, mp, tps::TDI.PS, micro, thermo)
-    (; q_icl) = micro
-    (; ρ) = thermo
-    τ = τ_relax(mp.cloud.ice, mp.air_properties, q_icl, ρ)
-    return _conv_q_vap_to_q_icl_const(τ, tps, micro, thermo)
-end
+@inline conv_q_vap_to_q_icl(
+    opt::CMP.PrescribedIceNumber, mp, tps::TDI.PS, micro, thermo,
+) = first(_conv_τ_τ_reverse_vap_to_q_icl(opt, mp, tps, micro, thermo))
 @inline conv_q_vap_to_q_icl(opt::CMP.TemperatureDependentIceNumber, mp, tps::TDI.PS, micro, thermo) =
     first(conv_and_τ_vap_to_q_icl(opt, mp, tps, micro, thermo))
 
@@ -318,36 +314,48 @@ end
     limiter = INP_limiter(tendency, tps, T; q_lcl, limits...)
     return ifelse(limiter, zero(tendency), tendency)
 end
-@inline function conv_q_vap_to_q_icl(
-    opt::CMP.TemperatureDependent, mp, tps::TDI.PS, micro, thermo)
+@inline conv_q_vap_to_q_icl(
+    opt::CMP.TemperatureDependent, mp, tps::TDI.PS, micro, thermo,
+) = first(_conv_τ_τ_reverse_vap_to_q_icl(opt, mp, tps, micro, thermo))
+
+# Return `(S, τ, τ_reverse)` [kg/kg/s, s, s] in a single pass so `_vapor_source_terms` evaluates
+# `τ_relax` and saturation once per state for every cloud-ice formation option.
+@inline function _conv_τ_τ_reverse_vap_to_q_icl(opt, mp, tps::TDI.PS, micro, thermo)
+    (S, τ) = conv_and_τ_vap_to_q_icl(opt, mp, tps, micro, thermo)
+    return (S, τ, τ)
+end
+@inline function _conv_τ_τ_reverse_vap_to_q_icl(::CMP.PrescribedIceNumber, mp, tps::TDI.PS, micro, thermo)
+    τ = τ_relax(mp.cloud.ice, mp.air_properties, micro.q_icl, thermo.ρ)
+    S = _conv_q_vap_to_q_icl_const(τ, tps, micro, thermo)
+    return (S, τ, τ)
+end
+@inline function _conv_τ_τ_reverse_vap_to_q_icl(opt::CMP.TemperatureDependent, mp, tps::TDI.PS, micro, thermo)
     (; q_tot, q_lcl, q_icl, q_rai, q_sno) = micro
     (; ρ, T) = thermo
     pp = CMP.process_params(mp, opt)
-    τ_sub = pp.τ_relax
     τ_dep = τ_relax(mp.cloud.ice, mp.air_properties, pp.frostenberg, q_icl, T, ρ)
+    τ_sub = oftype(τ_dep, pp.τ_relax)
 
     Rᵥ = TDI.Rᵥ(tps)
     Lₛ = TDI.Lₛ(tps, T)
     cₚ_air = TDI.cpₘ(tps, q_tot, q_lcl + q_rai, q_icl + q_sno)
     qᵥ = TDI.q_vap(q_tot, q_lcl + q_rai, q_icl + q_sno)
-
     qᵥ_sat_ice = TDI.saturation_vapor_specific_content_over_ice(tps, thermo)
 
     dqsi_dT = dqcld_dT(qᵥ_sat_ice, Lₛ, Rᵥ, T)
     Γᵢ = gamma_helper(Lₛ, cₚ_air, dqsi_dT)
 
     sat_excess = qᵥ - qᵥ_sat_ice
-    sublimation_timescale = τ_sub * Γᵢ
-    deposition_timescale = τ_dep * Γᵢ
-
-    # compute the tendency (sublimation bounded as in `_conv_q_vap_to_q_icl_const`)
+    is_subsat = sat_excess < 0
+    # Sublimation is bounded as in `_conv_q_vap_to_q_icl_const`.
     tendency = ifelse(
-        sat_excess < 0,
-        -min(-sat_excess, Γᵢ * max(0, q_icl)) / sublimation_timescale,
-        sat_excess / deposition_timescale,
+        is_subsat,
+        -min(-sat_excess, Γᵢ * max(0, q_icl)) / (τ_sub * Γᵢ),
+        sat_excess / (τ_dep * Γᵢ),
     )
     limiter = INP_limiter(tendency, tps, T)
-    return ifelse(limiter, zero(tendency), tendency)
+    S = ifelse(limiter, zero(tendency), tendency)
+    return (S, ifelse(is_subsat, τ_sub, τ_dep), ifelse(is_subsat, τ_dep, τ_sub))
 end
 
 """
@@ -402,16 +410,39 @@ for how the timescale is used.
     τ_relax(mp.cloud.ice, mp.air_properties, micro.q_icl, thermo.ρ)
 @inline τ_vap_to_q_icl(opt::CMP.TemperatureDependentIceNumber, mp, tps::TDI.PS, micro, thermo) =
     last(conv_and_τ_vap_to_q_icl(opt, mp, tps, micro, thermo))
-@inline function τ_vap_to_q_icl(opt::CMP.TemperatureDependent, mp, tps::TDI.PS, micro, thermo)
+# Forward and reverse relaxation timescales `(τ_fwd, τ_rev)` [s] for `TemperatureDependent`.
+@inline function _τ_vap_to_q_icl_pair(opt::CMP.TemperatureDependent, mp, tps::TDI.PS, micro, thermo)
     (; q_tot, q_lcl, q_icl, q_rai, q_sno) = micro
     (; ρ, T) = thermo
     pp = CMP.process_params(mp, opt)
     qᵥ = TDI.q_vap(q_tot, q_lcl + q_rai, q_icl + q_sno)
     qᵥ_sat_ice = TDI.saturation_vapor_specific_content_over_ice(tps, thermo)
     τ_dep = τ_relax(mp.cloud.ice, mp.air_properties, pp.frostenberg, q_icl, T, ρ)
-    # promote the constant branch to the state type so that `ifelse` is type stable
-    return ifelse(qᵥ - qᵥ_sat_ice < 0, oftype(τ_dep, pp.τ_relax), τ_dep)
+    # Promote the constant branch to the state type so that `ifelse` is type-stable.
+    τ_sub = oftype(τ_dep, pp.τ_relax)
+    is_subsat = qᵥ - qᵥ_sat_ice < 0
+    return (ifelse(is_subsat, τ_sub, τ_dep), ifelse(is_subsat, τ_dep, τ_sub))
 end
+
+@inline τ_vap_to_q_icl(opt::CMP.TemperatureDependent, mp, tps::TDI.PS, micro, thermo) =
+    first(_τ_vap_to_q_icl_pair(opt, mp, tps, micro, thermo))
+
+"""
+    τ_reverse_vap_to_q_icl(opt, mp, tps, micro, thermo)
+
+Return the relaxation timescale τ [s] of the direction opposite to that of
+[`τ_vap_to_q_icl`](@ref) at the given state: the timescale of sublimation where the vapor is
+supersaturated over ice, and that of deposition where it is subsaturated.
+
+The two timescales differ for `TemperatureDependent`, whose sublimation relaxes with a
+constant timescale and whose deposition with the timescale of the ice number at the
+temperature. The vapor excess over ice can change sign within a step, for example where cloud
+liquid evaporates into air that is subsaturated over ice; the phase change then continues with
+this timescale. For the other options, it is the timescale of `τ_vap_to_q_icl`.
+"""
+@inline τ_reverse_vap_to_q_icl(opt, mp, tps::TDI.PS, micro, thermo) = τ_vap_to_q_icl(opt, mp, tps, micro, thermo)
+@inline τ_reverse_vap_to_q_icl(opt::CMP.TemperatureDependent, mp, tps::TDI.PS, micro, thermo) =
+    last(_τ_vap_to_q_icl_pair(opt, mp, tps, micro, thermo))
 
 ### -------------------------- ###
 ### 1-moment terminal velocity ###

@@ -434,6 +434,19 @@ end
     )
 end
 
+# The 1-moment cell step with sedimentation, under a thermodynamic constraint
+@kernel inbounds = true function test_coupled_step_1m_kernel!(
+    constraint, mp, tps, output, ρ, T, q_tot, q_lcl, q_icl, q_rai, q_sno, S_rai, D_rai, Δt,
+)
+    i = @index(Global, Linear)
+    FT = eltype(ρ)
+    q = BMT.Condensates1M(q_lcl[i], q_icl[i], q_rai[i], q_sno[i])
+    S_in = BMT.Condensates1M(zero(FT), zero(FT), S_rai[i], S_rai[i] / 2)
+    D_sed = BMT.Condensates1M(D_rai[i] / 100, D_rai[i] / 10, D_rai[i], D_rai[i] / 4)
+    step = BMT.coupled_step_1m(constraint, mp, tps, ρ[i], T[i], zero(FT), q_tot[i], q, S_in, D_sed, Δt[i])
+    output[i] = (; q_new = Tuple(step.q_new), q_out = Tuple(step.q_out), step.ΔT, step.f_melt)
+end
+
 @kernel inbounds = true function test_bulk_tendencies_2m_p3_kernel!(
     mp, tps, output, ρ, T, q_tot, q_lcl, n_lcl, q_rai, n_rai, q_ice, n_ice, q_rim, b_rim,
 )
@@ -1284,6 +1297,49 @@ function test_gpu(FT)
             TT.@test allequal(Array(output))
             tendencies = Array(output)[1]
             TT.@test all(isfinite, tendencies)
+        end
+
+        TT.@testset "1M cell step with sedimentation" begin
+            # a mixed-phase cell, and snow melting above freezing
+            states = (
+                (FT(0.9), FT(265), FT(4.3e-3), FT(8e-4), FT(2e-4), FT(3e-4), FT(5e-4)),
+                (FT(1.1), FT(273.65), FT(4.6e-3), FT(0), FT(0), FT(1e-4), FT(1e-3)),
+            )
+            cell_ndrange = (length(states),)
+            DT_cell = @NamedTuple{q_new::NTuple{4, FT}, q_out::NTuple{4, FT}, ΔT::FT, f_melt::FT}
+            cell_output = setup_output(cell_ndrange, DT_cell).output
+            host = (map(k -> FT[s[k] for s in states], 1:7)..., FT[2e-6, 1e-6], FT[4e-3, 1e-3], FT[120, 300])
+            cell_kernel! = test_coupled_step_1m_kernel!(backend, work_groups)
+            for constraint in (BMT.FixedDensityEnergy(), BMT.FixedPressureEnthalpy())
+                cell_kernel!(constraint, mp_1m, tps, cell_output, map(ArrayType, host)...; ndrange = cell_ndrange)
+                result = Array(cell_output)
+                for i in eachindex(states)
+                    (ρ_i, T_i, q_tot_i, q_i...) = states[i]
+                    S_i, D_i, Δt_i = host[8][i], host[9][i], host[10][i]
+                    step = BMT.coupled_step_1m(
+                        constraint, mp_1m, tps, ρ_i, T_i, zero(FT), q_tot_i, BMT.Condensates1M(q_i...),
+                        BMT.Condensates1M(zero(FT), zero(FT), S_i, S_i / 2),
+                        BMT.Condensates1M(D_i / 100, D_i / 10, D_i, D_i / 4), Δt_i,
+                    )
+                    atol = 64 * eps(FT) * FT(1e-2)
+                    TT.@test all(isapprox.(result[i].q_new, Tuple(step.q_new); rtol = FT(1e-4), atol))
+                    TT.@test all(isapprox.(result[i].q_out, Tuple(step.q_out); rtol = FT(1e-4), atol))
+                    TT.@test isapprox(result[i].ΔT, step.ΔT; rtol = FT(1e-4), atol = 64 * eps(FT))
+                    TT.@test isapprox(result[i].f_melt, step.f_melt; rtol = FT(1e-4))
+                end
+            end
+        end
+        TT.@testset "1M average, exponential substep" begin
+            mp_1m_exp = CMP.Microphysics1MParams(FT; substep_solver = CMP.ExponentialSubstep())
+            kernel!(mp_1m_exp, tps, output, ρ, T, w, q_tot, q_lcl, q_icl, q_rai, q_sno, Δt; ndrange)
+            TT.@test allequal(Array(output))
+            expected = BMT.bulk_microphysics_tendencies(
+                BMT.LinearizedAverage(), BMT.Microphysics1Moment(), mp_1m_exp, tps,
+                map(x -> Array(x)[1], (ρ, T, w, q_tot, q_lcl, q_icl, q_rai, q_sno, Δt))...,
+            )
+            # the tendencies are differences of the species (up to 1e-2 kg/kg) over the step divided by its width
+            atol = 64 * eps(FT) * FT(1e-2) / Array(Δt)[1]
+            TT.@test all(map((a, b) -> isapprox(a, b; rtol = FT(1e-4), atol), Array(output)[1], expected))
         end
 
         # 1M LinearizedAverageVerbose: rate of one process

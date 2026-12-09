@@ -188,6 +188,7 @@ The average excesses over the substep and the transfers are
 with $\bar\delta_l$ for cloud liquid and rain and $\bar\delta_i$ for cloud ice and snow; sinks are clamped to their pools.
 For a phase that is a sink at the start of the substep and on average, $c$ is lowered to the scheme's pool-bounded rate per unit excess, $\min(c, S/\delta)$, and the averages are evaluated again; a phase whose average excess turns positive within the substep (its pool exhausted, deposition starting) is not bounded.
 So a small cloud in air much drier than its water content evaporates at the scheme's rate $S$ for $\Delta t \ll \tau$, and a residue left by complete evaporation cannot hold the air below ice saturation.
+With `TemperatureDependent` cloud ice formation, deposition and sublimation have different timescales; where the average excess over ice has the other sign than the initial one (cloud liquid evaporating into air that is subsaturated over ice), the cloud ice coefficient is that of the direction of the average excess, and the averages are evaluated again.
 With a single liquid process $c_i = 0$ gives $A = 0$ and $1/\tau = \Gamma_l c_l$, the single-process result.
 The code integrates the equation for the phase with the larger $\Gamma c$, which makes a single active process of either phase exact, and recovers the other excess from $\Delta s$.
 The average never crosses the equilibrium $A\tau$, so the transfers cannot overshoot the joint saturation for any $\Delta t/\tau$.
@@ -394,6 +395,243 @@ Negative species are clamped to zero on input.
 
 ---
 
+## Exponential substep
+
+The option `substep_solver = ExponentialSubstep()` of `Microphysics1MOptions` (default
+`BackwardEulerSubstep()`) replaces the backward Euler steps of the last two sections by the
+solution in time of the linearized tendency over the substep,
+
+```math
+\frac{dq}{dt} = M q + \alpha\, e, \qquad
+q(\Delta t) = e^{\Delta t M} q^n + \Delta t\, \varphi_1(\Delta t M)\, \alpha\, e, \qquad
+\bar q = \varphi_1(\Delta t M)\, q^n + \Delta t\, \varphi_2(\Delta t M)\, \alpha\, e ,
+```
+with $\varphi_1(z) = (e^z - 1)/z$, $\varphi_2(z) = (e^z - 1 - z)/z^2$ and $\bar q$ the mean of
+the species over the substep. A donor with the decay $D$ keeps $e^{-D\Delta t}$ of its pool, where
+the backward Euler step keeps $1/(1 + D\Delta t)$ (37% against 50% at $D\Delta t = 1$, 5% against
+25% at $D\Delta t = 3$).
+
+The solve uses the block structure of $M$ (see [Sparse 4×4 structure](@ref) below). The cloud species are integrated
+exactly, with the exponential of their $2\times 2$ block and its $\varphi$ functions
+(`ExponentialIntegrators.metzler_2x2_exp_phi1_phi2`). The precipitation species are integrated
+exactly with the transfer from the cloud species at its mean rate over the substep,
+$M_{pc}\,\bar q_c$, as a constant source. The species then change by
+$q^{n+1} - q^n = \Delta t\,(M \bar q + \alpha e)$: a transfer moves mass at the rate
+$D\,\bar q_{\text{donor}}$, each transfer removes from its donor what it adds to its receiver,
+and all species stay non-negative.
+
+The decay matched to a negative vapor transfer $\Delta q$ of a pool $q$ is the one that removes
+$|\Delta q|$ under exponential decay when acting alone,
+$D = \ln\!\big(q / (q + \Delta q)\big)/\Delta t$. It exceeds the rate per unit mass,
+$-\Delta q/(q\,\Delta t)$, by the depletion of the pool within the substep, and a transfer that
+is the whole pool has the decay $\ln(1 + q/q_{\min})/\Delta t$, which depends on the floor
+$q_{\min}$ of the pool left. The decays of the sinks of the joint relaxation are therefore
+bounded. The evaporation of cloud liquid or cloud ice that the scheme bounds by the pool,
+$S = -q/\tau$, decays at most at $(\bar\delta/\delta)/\tau$, the decay of the rate
+$S\,\bar\delta/\delta$ that the joint relaxation holds. Rain evaporation and snow sublimation,
+whose rates fall more slowly than their mass, decay at most at 5/4 of their rate per unit mass,
+$-\tfrac54\,c\,\bar\delta/q$, with the coefficient $c$ and the averaged excess $\bar\delta$ of
+the joint relaxation.
+
+The limiters use that the solution is linear in the sources and in the initial species:
+
+- The vapor limiter scales the sources by $\alpha$ as above; the solve with the scaled sources
+  reuses the matrix functions and gives the species $q_\alpha$ and their heating $\Delta T_\alpha$.
+- The latent heating limiter ends the substep at
+  ```math
+  q^{n+1} = f\, q_\alpha + (1 - f)\, q_0, \qquad f \le \min\!\left(1, \frac{\Delta T_{\max}}{|\Delta T_\alpha|}\right),
+  ```
+  where $q_0$ is the end of the substep without phase changes (the transfers within a phase
+  only: autoconversion, accretion), which does not heat. The realized transfer of every
+  term that changes phase is $f$ times that of the solve with $\alpha$, and the heating is
+  $f\,\Delta T_\alpha$: the bound holds also for pools that feed each other, to the rounding
+  of the species in $\Delta T_\alpha$. The species are a convex combination of two
+  non-negative states.
+- The mass that each species loses to the vapor is bounded by what its decay removes from its
+  initial pool alone, $q^n_k\,(1 - e^{-D^{\mathrm{vap}}_k \Delta t})$ with $D^{\mathrm{vap}}_k$ the decay
+  of species $k$ to the vapor; the mass beyond the bound stays in the species. A pool that its
+  vapor exchange empties has a fast matched decay, which would also take what other species
+  add to the pool within the substep (rain from autoconversion in subsaturated air) and leave
+  the vapor above saturation. The bound applies in both solves, so the vapor limiter sees
+  the vapor that the bounded sinks leave.
+- The factor $f$ also bounds the gain of the condensate by the vapor available.
+
+!!! details "Accuracy in a box"
+
+    Test cases (`test/bulk_step_accuracy_tests.jl`): seven states (warm rain, evaporating
+    rain, condensation onset, mixed phase, melting snow, ice cloud with snow, all four species),
+    steps of 10 s to 600 s in $n$ substeps, against 20,000 substeps. The error of a step is the
+    largest species error relative to the largest species change; the table gives its median, mean
+    and maximum over the 42 cases, with the limiters active.
+
+    | $n$ | Backward Euler | Exponential |
+    |:--- |:--- |:--- |
+    | 1 | 0.096, 0.119, 0.439 | 0.047, 0.074, 0.310 |
+    | 2 | 0.051, 0.064, 0.271 | 0.014, 0.030, 0.170 |
+    | 3 | 0.032, 0.045, 0.194 | 0.009, 0.021, 0.116 |
+    | 8 | 0.013, 0.018, 0.083 | 0.003, 0.008, 0.045 |
+
+    The gain is largest where decays dominate (melting snow, ice cloud with snow) and absent where
+    the vapor relaxation dominates, which both solvers integrate with the same averaged excess.
+    Both solvers are first order in $n$: the error that remains is that of the linearization held
+    over the substep, since collection rates also depend on the receiver.
+
+---
+
+## Cell step with sedimentation
+
+`coupled_step_1m(constraint, mp, tps, ρ, T, w, q_tot, q, S_in, D_sed, Δt)` advances the species of
+one grid cell over a step with the microphysics and the sedimentation through the cell acting
+together. Sedimentation enters as two rates per species: the inflow $S_{\mathrm{in}}$ from above
+[kg/kg/s] and the decay $D_{\mathrm{sed}}$ by fall-out through the bottom face of the cell [1/s],
+the fall speed over the depth of the cell. The linearized tendency of the exponential substep
+becomes
+
+```math
+\frac{dq}{dt} = \left(M - \mathrm{diag}(D_{\mathrm{sed}})\right) q + \alpha\, e + S_{\mathrm{in}} ,
+```
+which the same solve integrates in time. The step returns the species $q^{n+1}$ at its end, the
+mass $q_{\mathrm{out}} = D_{\mathrm{sed}}\,\bar q\,\Delta t$ that leaves the cell, with $\bar q$ the mean of
+the species over the step, and the temperature change $\Delta T$ of the phase changes:
+
+```math
+q^{n+1} - q^n = S_{\mathrm{in}}\,\Delta t - q_{\mathrm{out}} + \Delta q_{\mathrm{mp}} ,
+```
+where $\Delta q_{\mathrm{mp}}$ is the change by the microphysics; the vapor changes by minus its
+sum. With $S_{\mathrm{in}} = D_{\mathrm{sed}} = 0$, the step is the exponential substep with the
+thermodynamics of `constraint`. The step is taken once per call.
+
+- **Rates.** The process rates are evaluated at the means of the species over the step under
+  sedimentation alone, $q^n \varphi_1(-D_{\mathrm{sed}}\Delta t) + S_{\mathrm{in}}\,\Delta t\,
+  \varphi_2(-D_{\mathrm{sed}}\Delta t)$, with the vapor of the start of the step. A species that
+  enters an empty cell takes part in the processes of the step: rain that falls into
+  subsaturated air evaporates in the step in which it arrives. A host with a subgrid
+  distribution of the cloud condensate or a precipitation fraction applies them to the
+  species and inflows that it passes.
+- **Vapor sinks.** The transfer of a species to the vapor is bounded by the pool
+  $q_{\mathrm{pool}} = q^n + S_{\mathrm{in}}\Delta t$, the mass that is in the cell at the start of
+  the step or enters it. The decay matched to a transfer $\Delta q < 0$ is
+  ```math
+  D\,\Delta t = \frac{q_{\mathrm{pool}}}{\bar q_{\mathrm{sed}}}
+      \log\left(1 + \frac{-\Delta q}{q_{\mathrm{pool}} + \Delta q}\right) ,
+  ```
+  with $\bar q_{\mathrm{sed}}$ the mean of the species under sedimentation alone, at which the
+  rates are evaluated. The logarithm is the decay that removes the transfer from the pool in a
+  box. The factor in front accounts for the sedimentation: on average over the step, the cell
+  holds $\bar q_{\mathrm{sed}}$ of the pool. For a transfer that is small against the pool, the
+  decay is $-\Delta q / (\bar q_{\mathrm{sed}}\,\Delta t)$, the rate of the transfer per unit of the
+  mean content, so a cell of a steady rain shaft evaporates at the rate of the scheme also
+  where the step is many times the fall time through the cell. When acting alone with the
+  sedimentation, the decay removes at most the transfer: at least 0.88 of it for transfers of
+  up to 0.3 of the pool, and at least 0.77 of it for all transfers. The bound of the last
+  section keeps the mass that a species loses to the vapor within its transfer where other
+  species feed the species; the mass that it returns stays in the species, and
+  $q_{\mathrm{out}}$ is the fall-out of the solve before the return. For a decay of a rate of
+  the scheme (rain and snow with `PerProcessVaporRelaxation`), the bound is the mass that the
+  decay removes from the pool in a box. The bounds of the decays of the joint relaxation (last
+  section) use the rates per unit of the mean content at which they are evaluated: the
+  matched decay of a cell of a steady rain shaft exceeds the rate per unit mass by up to 16%,
+  below its bound.
+- **Thermodynamics.** `constraint` is `FixedDensityEnergy()` for a grid cell of a model with
+  density and energy as prognostic variables (isochoric heat capacity, latent heats of the
+  internal energies, $dq_{\mathrm{sat}}/dT$ at fixed density) or `FixedPressureEnthalpy()` for a
+  subdomain at the pressure of its environment (isobaric heat capacity, latent heats of the
+  enthalpies, $dq_{\mathrm{sat}}/dT$ at fixed pressure). It sets the factors $\Gamma$ of the
+  evolution of the vapor excess and the temperature change
+  ```math
+  \Delta T = \frac{L_{vl}\,\Delta q_{\mathrm{liq}} + L_{vi}\,\Delta q_{\mathrm{ice}}}
+                   {c + \Delta c_l\,\Delta q_{\mathrm{liq}} + \Delta c_i\,\Delta q_{\mathrm{ice}}} ,
+  ```
+  with $\Delta q_{\mathrm{liq}}$ and $\Delta q_{\mathrm{ice}}$ the changes of liquid and ice by
+  the microphysics and $\Delta c$ the heat capacities of the condensed phases minus that of the
+  vapor. It is the temperature change at fixed internal energy and density, or at fixed
+  enthalpy and pressure. The rates of the scheme keep their own factor: a cloud phase change
+  has the rate $1/(\tau\,\Gamma)$ per unit excess with the $\Gamma$ of the non-equilibrium scheme.
+- **Limiters.** The vapor limiter, the bound on the heating and the bound on the gain of the
+  condensate act on $\Delta q_{\mathrm{mp}}$, with the blend of the last section.
+- **Melt.** The melting ends where it has cooled the cell to freezing. The excess
+  $\theta = T - T_{\mathrm{freeze}}$ is taken to follow $d\theta/dt = -\nu\theta - r$, with $\nu\theta$
+  the cooling rate of the melting, which falls with $\theta$ from its rate at the start of the
+  step, and $r$ the cooling rate of the exchanges with the vapor, which act at their initial
+  rate until they have cooled the cell by as much as their transfers over the step do. The
+  melting cools the cell by at most $\theta$, and the mass that it may melt bounds the decays of
+  the ice species in closed form. Exchanges that warm the cell enter with $r = 0$, so the
+  bound holds where the limiters scale their warming. Exchanges with the vapor that cool the
+  cell can take it below freezing. All rates have the gate of the start of the step,
+  $T \ge T_{\mathrm{freeze}}$.
+
+!!! details "Accuracy of the cell step"
+
+    Test cases (`test/bulk_cell_step_tests.jl`): 27 cells (the seven states of the box test and two
+    states of snow melting 0.5 K above freezing, each without sedimentation, with inflow and
+    fall-out of a deep cell, and with the fall-out of a shallow cell), steps of 10 s, 60 s and
+    300 s in $n$ steps, against 4000 steps. The error is the largest error of a species or of an
+    outflow relative to the largest species change or outflow; the table gives its median, mean
+    and maximum over the 81 cases.
+
+    | $n$ | `FixedDensityEnergy` | `FixedPressureEnthalpy` |
+    |:--- |:--- |:--- |
+    | 1 | 0.054, 0.101, 0.919 | 0.033, 0.089, 0.855 |
+    | 2 | 0.018, 0.033, 0.226 | 0.018, 0.029, 0.171 |
+    | 4 | 0.009, 0.016, 0.090 | 0.009, 0.014, 0.090 |
+
+    The largest errors are those of the snow that melts at 70% relative humidity 0.5 K above
+    freezing in a step of 60 s or more: the evaporation cools the cell below freezing within the
+    step, where the collected rain freezes, and one step holds the rates of its start.
+
+    The same statistics over 200 cells spread over densities of 0.3 to 1.3 kg/m³, temperatures of
+    235 K to 300 K, relative humidities of 50% to 110%, species of $10^{-7}$ to $10^{-3}$ kg/kg,
+    decays of $10^{-4}$ to $4 \times 10^{-2}$ 1/s of rain and snow (a hundredth of them for the
+    cloud species) and inflows of $10^{-8}$ to $10^{-6}$ kg/kg/s of rain and snow, each cell with
+    one step width of 10 s to 600 s:
+
+    | $n$ | `FixedDensityEnergy` | `FixedPressureEnthalpy` |
+    |:--- |:--- |:--- |
+    | 1 | 0.144, 0.244, 3.19 | 0.128, 0.244, 3.39 |
+    | 2 | 0.045, 0.112, 2.33 | 0.044, 0.112, 2.16 |
+    | 4 | 0.019, 0.058, 1.00 | 0.019, 0.055, 0.98 |
+
+    The errors above 1 are those of two kinds of cells. In subsaturated cells with precipitation
+    and a little cloud condensate, the joint relaxation lets the cloud condensate relax the
+    vapor beyond its pool, and one step of about 100 s or more evaporates a fraction of the
+    precipitation that the reference evaporates (in the cell with the largest error, a fifteenth
+    of the snow that sublimates in the reference). In cold supersaturated cells without cloud ice,
+    the deposition of one step goes to the cloud ice, most of which the reference converts to
+    snow within the step.
+
+    Melt: for 1 g/kg of snow and 0.1 g/kg of rain at 0.1 K, 0.5 K and 2 K above freezing, relative
+    humidities of 70%, 90% and 100%, steps of 60 s and 300 s, and four settings of the sedimentation
+    (none, the two of the table, and a snow inflow of $5 \times 10^{-6}$ kg/kg/s), one step melts
+    between 51% less and 11% more than the reference (median 10% less over the 144 cases):
+
+    - In saturated air 0.5 K or more above freezing, the melted mass is within -3% to +8% of the
+      reference, except with the snow inflow at 0.5 K and a step of 300 s, where it is up to 47%
+      less: the bound holds the rates of the start of the step, and the reference melts the snow
+      that arrives.
+    - In saturated air 0.1 K above freezing, the cooling of the melting drives condensation,
+      which warms the cell and is not part of the bound: a step of 60 s melts 3% to 17% less
+      than the reference, and a step of 300 s up to 51% less.
+    - In subsaturated air, the evaporation takes part of the cooling to freezing: one step
+      melts 2% to 35% less at 0.5 K (median 23% less), 8% to 38% less at 0.1 K, and between 14%
+      less and 11% more at 2 K.
+
+    Steady rain shaft: rain falls through a cell at $D_{\mathrm{sed}} = 1/15$ 1/s (10 m/s through
+    150 m) in air at 50% relative humidity and 283 K, with the inflow that keeps its content steady
+    under the fall-out and the evaporation rate $E$ of the scheme. The steps are 1 s to 600 s, up
+    to 40 times the fall time through the cell. With $x$ the ratio of $E\,\Delta t$ to the mass
+    that saturates the cell with its latent cooling:
+
+    - With 0.01 g/kg of rain ($x \le 0.08$), a cell evaporates $E\,\Delta t$ within 4% with
+      `JointVaporRelaxation` and within 8% with `PerProcessVaporRelaxation`.
+    - With 1 g/kg of rain, $x = 1.5$ at 600 s. The joint relaxation evaporates the rain at its
+      rate per unit of the vapor deficit, which the evaporation fills: the cell evaporates
+      $E\,\Delta t\,\varphi_1(-x)$ within 1%, which is $0.53\,E\,\Delta t$ at 600 s, and ends at a
+      relative humidity of 82%. With `PerProcessVaporRelaxation`, the rain evaporation has no
+      feedback of the vapor: the cell evaporates $0.98\,E\,\Delta t$ and ends 22% above saturation
+      at fixed density.
+
+---
+
 ## Sparse 4×4 structure
 
 The matrix $A = I/\Delta t - M$ of the implicit solve has a fixed sparse structure,
@@ -446,7 +684,7 @@ Within each timestep, we assume that **thermodynamic variables such as density a
 Here ``L_v`` and ``L_s`` are the constant reference latent heats
   (at the thermodynamic reference temperature) and ``c_p`` is the
   dry-air specific heat capacity.
-This is consistent with the microphysics-only update and avoids coupling to a full thermodynamic solve.
+This applies to the 1-moment `LinearizedAverage` substep; `coupled_step_1m` uses the constraint-dependent heat capacity and latent heats of `PhaseChangeHeating`.
 
 ---
 
@@ -454,12 +692,12 @@ This is consistent with the microphysics-only update and avoids coupling to a fu
 
 `_microphysics_source_terms` returns each 1-moment process as a term of its kind:
 
-| Kind                    | Constructor                           | Example |
-| ----------------------- | ------------------------------------- | ------- |
-| Transfer                | `Transfer(:Donor => :Receiver, S)`    | `Transfer(:q_lcl => :q_rai, S)`, autoconversion |
-| Exchange with the vapor | `VaporExchange(:Condensate, S)`       | `VaporExchange(:q_sno, S)`, deposition on snow  |
-| Relaxation              | `VaporRelaxation(:Condensate, S, τ)`  | `VaporRelaxation(:q_lcl, S, τ)`, condensation   |
-| Joint relaxation        | `JointVaporTransfer(:Condensate, Δq)` | the transfer solved by the joint relaxation     |
+| Kind                    | Constructor                              | Example |
+| ----------------------- | ---------------------------------------- | ------- |
+| Transfer                | `Transfer(:Donor => :Receiver, S)`       | `Transfer(:q_lcl => :q_rai, S)`, autoconversion |
+| Exchange with the vapor | `VaporExchange(:Condensate, S)`          | `VaporExchange(:q_sno, S)`, deposition on snow  |
+| Relaxation              | `VaporRelaxation(:Condensate, S, τ)`     | `VaporRelaxation(:q_lcl, S, τ)`, condensation   |
+| Joint relaxation        | `JointVaporTransfer(:Condensate, Δq, D)` | the transfer solved by the joint relaxation, and the decay of a sink at its rate |
 
 To add a process to the 1-moment scheme, compute its rate in `Microphysics1M` and add its term to `_microphysics_source_terms`.
 The instantaneous tendencies, the entries of $M$ and $e$, the rate of the process in the verbose modes and its treatment by the latent-heating limiter follow from the term: a transfer between a liquid and an ice species (`:q_lcl`, `:q_rai` versus `:q_icl`, `:q_sno`) and every exchange with the vapor change phase.
@@ -506,5 +744,5 @@ This demonstrates that the linearized implicit substepping method provides a con
 
 ## Current limitations
 
-- Average (implicit) bulk tendencies are currently implemented **only for the one-moment microphysics scheme**.
-- For other microphysics schemes, only **instantaneous bulk tendencies** are available at present.
+- `LinearizedAverage` tendencies, `LinearizedAverageVerbose`, and coupled cell steps are implemented for the 1-moment scheme.
+- For other microphysics schemes, only instantaneous bulk tendencies are available.

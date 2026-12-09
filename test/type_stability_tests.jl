@@ -200,6 +200,24 @@ function run_type_stability_tests()
                 @test getproperty(val2w, k) isa FT
             end
 
+            # --- Coupled cell step (microphysics with sedimentation) ---
+            Δt_cell = FT(60)
+            Q = BMT.Condensates1M{FT}
+            q_1M = Q(q_lcl[1], q_icl[1], q_rai[1], q_sno[1])
+            S_in_1M = Q(0, 0, 1e-6, 1e-6)
+            D_sed_1M = Q(1e-4, 1e-4, 4e-3, 1e-3)
+            for constraint in (BMT.FixedDensityEnergy(), BMT.FixedPressureEnthalpy())
+                step_1M = @inferred BMT.coupled_step_1m(
+                    constraint, mp1, tps, ρ[1], T[1], w[1], q_tot[1], q_1M, S_in_1M, D_sed_1M, Δt_cell,
+                )
+                @test step_1M.q_new isa Q
+            end
+            steps_1M = BMT.coupled_step_1m.(
+                BMT.FixedDensityEnergy(), Ref(mp1), Ref(tps), ρ, T, w, q_tot,
+                Ref(q_1M), Ref(S_in_1M), Ref(D_sed_1M), Δt_cell,
+            )
+            @test eltype(map(s -> s.q_new, steps_1M)) === Q
+
             # --- 2-Moment (Warm + Ice P3) ---
             mp2_p3 = CMP.Microphysics2MParams(FT; with_ice = true)
             q_ice = fill(FT(1e-4), N)
