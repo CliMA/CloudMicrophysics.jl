@@ -200,23 +200,53 @@ function run_type_stability_tests()
                 @test getproperty(val2w, k) isa FT
             end
 
-            # --- Coupled cell step (microphysics with sedimentation) ---
-            Δt_cell = FT(60)
+            # --- 2-Moment (Warm Rain, LinearizedAverage) ---
+            Δt_2M = FT(60)
+            for args in ((), (2,), (2, BMT.FixedDensityEnergy()), (2, BMT.FixedPressureEnthalpy()))
+                avg_2M = @inferred BMT.bulk_microphysics_tendencies(
+                    BMT.LinearizedAverage(), BMT.Microphysics2Moment(), mp2_warm, tps,
+                    ρ[1], T[1], q_tot[1], q_lcl[1], n_lcl[1], q_rai[1], n_rai[1], Δt_2M, args...,
+                )
+                @test all(v -> v isa FT, values(avg_2M))
+            end
+            avg_2M_broadcast = BMT.bulk_microphysics_tendencies.(
+                BMT.LinearizedAverage(), BMT.Microphysics2Moment(), Ref(mp2_warm), Ref(tps),
+                ρ, T, q_tot, q_lcl, n_lcl, q_rai, n_rai, Δt_2M,
+            )
+            @test all(v -> v isa FT, values(avg_2M_broadcast[1]))
+
+            # --- Coupled cell steps (microphysics with sedimentation) ---
             Q = BMT.Condensates1M{FT}
+            X = BMT.WarmRain2M{FT}
             q_1M = Q(q_lcl[1], q_icl[1], q_rai[1], q_sno[1])
             S_in_1M = Q(0, 0, 1e-6, 1e-6)
             D_sed_1M = Q(1e-4, 1e-4, 4e-3, 1e-3)
+            x_2M = X(q_lcl[1], n_lcl[1], q_rai[1], n_rai[1])
+            S_in_2M = X(0, 0, 1e-6, 15)
+            D_sed_2M = X(1e-4, 1e-4, 4e-3, 3e-3)
             for constraint in (BMT.FixedDensityEnergy(), BMT.FixedPressureEnthalpy())
                 step_1M = @inferred BMT.coupled_step_1m(
-                    constraint, mp1, tps, ρ[1], T[1], w[1], q_tot[1], q_1M, S_in_1M, D_sed_1M, Δt_cell,
+                    constraint, mp1, tps, ρ[1], T[1], w[1], q_tot[1], q_1M, S_in_1M, D_sed_1M, Δt_2M,
                 )
                 @test step_1M.q_new isa Q
+                for passes in (1, 2)
+                    step_2M = @inferred BMT.coupled_step_2m(
+                        constraint, mp2_warm, tps, ρ[1], T[1], q_tot[1], x_2M, S_in_2M, D_sed_2M, Δt_2M, passes,
+                    )
+                    @test step_2M.x_new isa X
+                    @test step_2M.ΔT isa FT
+                end
             end
             steps_1M = BMT.coupled_step_1m.(
                 BMT.FixedDensityEnergy(), Ref(mp1), Ref(tps), ρ, T, w, q_tot,
-                Ref(q_1M), Ref(S_in_1M), Ref(D_sed_1M), Δt_cell,
+                Ref(q_1M), Ref(S_in_1M), Ref(D_sed_1M), Δt_2M,
             )
             @test eltype(map(s -> s.q_new, steps_1M)) === Q
+            steps_2M = BMT.coupled_step_2m.(
+                BMT.FixedDensityEnergy(), Ref(mp2_warm), Ref(tps), ρ, T, q_tot,
+                Ref(x_2M), Ref(S_in_2M), Ref(D_sed_2M), Δt_2M, 2,
+            )
+            @test eltype(map(s -> s.x_new, steps_2M)) === X
 
             # --- 2-Moment (Warm + Ice P3) ---
             mp2_p3 = CMP.Microphysics2MParams(FT; with_ice = true)

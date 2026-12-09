@@ -632,6 +632,194 @@ thermodynamics of `constraint`. The step is taken once per call.
 
 ---
 
+## Average 2-moment warm rain tendencies
+
+!!! warning "Experimental"
+    The 2-moment average tendencies and the 2-moment cell step cover warm rain only. Their
+    interface and numerics will change, without deprecation, when they are extended to the
+    scheme with P3 ice.
+
+`bulk_microphysics_tendencies(LinearizedAverage(), Microphysics2Moment(), mp, tps, ρ, T, q_tot,
+q_lcl, n_lcl, q_rai, n_rai, Δt, nsub, constraint)` returns the average tendencies of the
+2-moment warm rain scheme over $\Delta t$, with the fields of the instantaneous method; `nsub`
+(1 by default) and `constraint` are optional. Each of the `nsub` substeps uses the solve of
+the exponential substep above for the masses of cloud liquid and rain:
+
+- The relaxation of cloud liquid toward saturation (timescale `condevap.τ_relax`, 10 s by
+  default) and rain evaporation relax the vapor excess over liquid together, with the averaged
+  excess of the joint relaxation. Cloud liquid approaches saturation monotonically for any
+  $\Delta t$, to the linearization of the saturation in the temperature change of the step
+  (below 1% of the excess for excesses up to 5% of the saturation content). The instantaneous
+  tendency holds the rate $(q_v - q_{\mathrm{sat}})/(\tau\Gamma)$ over the step, which passes
+  saturation for $\Delta t > \tau$ and oscillates with growing amplitude for
+  $\Delta t > 2\tau$: added over 30 s, an excess of $10^{-3}$ g/kg in a cloud of 0.5 g/kg
+  grows by more than a factor of 100 in twelve steps.
+- Autoconversion and accretion decay the cloud liquid and feed the rain.
+- The mass lost to the vapor is bounded as in the exponential substep, so rain that forms
+  within the substep does not evaporate past saturation.
+- Each number decays at the rate of its sinks and gains its sources; the rain drops from
+  autoconversion and the drops lost to evaporation are scaled by the realized fraction of the
+  mass of their process. The relaxation toward the limits of the mean particle mass is
+  integrated over the substep, so a number ends between its value and the nearest number
+  within the limits.
+
+The latent heat of the condensation changes the saturation while the excess decays, and the
+decay depends on what the host holds fixed while it adds the tendencies. `constraint` states it,
+as for the cell step: `FixedDensityEnergy()` for a grid cell of a model with density and energy
+as prognostic variables, `FixedPressureEnthalpy()` for a parcel or a subdomain at the pressure
+of its environment. The excess decays at the rate $\Gamma/(\tau\,\Gamma_{\mathrm{rate}})$, with
+the factor $\Gamma$ of the constraint and the factor $\Gamma_{\mathrm{rate}}$ of the rate of the
+scheme, and the temperature changes between the substeps by `phase_change_ΔT`; at fixed
+pressure, the density of a substep is that of the pressure at the start of the interval. A host
+at fixed density and energy that adds the tendencies of `FixedDensityEnergy()` approaches
+saturation monotonically for any $\Delta t$: a step of 30 s leaves 3% of an excess, and steps of
+120 s to 600 s leave the curvature of the saturation (0.002% of an excess of $10^{-3}$ g/kg,
+0.2% of an excess of 0.1 g/kg, at 285 K). At fixed pressure, the gas constant of the moist air
+changes with the vapor content, which $\Gamma$ leaves out: a host at fixed pressure and enthalpy
+that adds the tendencies of `FixedPressureEnthalpy()` keeps
+$R_v\,q_{\mathrm{sat}}/(R_m\,\Gamma)$ of the excess after a long step, 0.6% at 285 K.
+
+Without `constraint`, $\Gamma = \Gamma_{\mathrm{rate}}$: the latent heat $L_v(T)$, the moist
+isobaric heat capacity, and $dq_{\mathrm{sat}}/dT$ at fixed density, with the temperature
+changing by $L_v(T)/c_{pm}$ times the condensed mass between the substeps. A host at fixed
+density and energy that adds these tendencies passes saturation in a step of 30 s or more,
+by 14% of the excess at 30 s and by 20% at 120 s to 600 s (at 285 K and 1 kg/m³), because the
+isochoric heat capacity warms the air more than $\Gamma_{\mathrm{rate}}$ assumes. The tendencies
+of `FixedPressureEnthalpy()` differ from those without `constraint` by a median of 0.02% and at
+most 6.5% of the largest mass tendency of a state, and those of `FixedDensityEnergy()` by a
+median of 0.15% and at most 29% (3000 random warm states, `Δt` of 1 s to 1000 s, 1 to 3 substeps).
+
+The average tendencies are those of the warm rain processes; the scheme with P3 ice has the
+instantaneous method only.
+
+---
+
+## 2-moment cell step with sedimentation
+
+!!! warning "Experimental"
+    The 2-moment average tendencies and the 2-moment cell step cover warm rain only. Their
+    interface and numerics will change, without deprecation, when they are extended to the
+    scheme with P3 ice.
+
+`coupled_step_2m(constraint, mp, tps, ρ, T, q_tot, x, S_in, D_sed, Δt, passes = 1)` is the cell
+step for the 2-moment warm rain scheme. `x` is a `WarmRain2M` with the masses and numbers of cloud liquid
+and rain (`q_lcl`, `n_lcl`, `q_rai`, `n_rai`), and `S_in` and `D_sed` hold the sedimentation
+inflow rate and decay rate of each of the four; the decay of a number is its fall speed over
+the depth of the cell. `q_tot` is the vapor plus cloud liquid and rain: the step has no ice,
+and a host with ice species passes its total water less their mass. The step returns the end
+state `x_new`, the outflow `x_out`, the temperature change `ΔT` and the mean rates of the mass
+processes, with
+
+```math
+x^{n+1} - x^n = S_{\mathrm{in}}\,\Delta t - x_{\mathrm{out}} + \Delta x_{\mathrm{mp}} ,
+```
+and the vapor changes by minus the sum of $\Delta x_{\mathrm{mp}}$ over the two masses.
+
+- **Rates.** The process rates are evaluated at the means of the masses and numbers over the
+  step under sedimentation alone, as in the 1-moment cell step. Rain that enters the cell
+  during the step collects its cloud liquid and evaporates in the step in which it arrives.
+- **Passes.** With `passes = 2`, the step is taken a second time from the same start, with the
+  process rates evaluated at the means of the masses and numbers over the first pass. These
+  means include the processes: where evaporation lowers the number of rain drops within the
+  step, the second pass evaporates at the rate of the lower number. Each further pass uses the
+  means of the pass before it. Two passes take twice the time of one.
+- **Masses.** The masses follow the solve of the 1-moment cell step with the terms of the
+  average 2-moment tendencies: the relaxation of cloud liquid and rain evaporation relax the
+  vapor excess together with the factor $\Gamma$ of `constraint`, and autoconversion and
+  accretion decay the cloud liquid and feed the rain. A sink to the vapor removes at most the
+  pool $q^n + S_{\mathrm{in}}\,\Delta t$, and the condensate gains at most the vapor of the start of
+  the step.
+- **Numbers.** Each number follows $dn/dt = S - (D_{\mathrm{sed}} + \lambda)\,n$ with constant
+  coefficients, so it stays non-negative. The decay $\lambda$ is the sum of the sinks relative
+  to the number at which the rates are evaluated: autoconversion, self-collection and accretion
+  for cloud droplets, self-collection for rain drops. The mass transfers of autoconversion and
+  accretion are decays of the cloud liquid formed at the same state, so the droplet number and
+  the cloud liquid decay together. Evaporation decays the rain number at
+  $\lambda_{\mathrm{evap}} = \kappa\,D_{\mathrm{evap}}$, with $D_{\mathrm{evap}}$ the realized decay of
+  the rain mass by evaporation (its mean rate over the mean rain mass of the step) and $\kappa$
+  the ratio of the relative rates of number and mass of the scheme: the number follows the mass
+  where saturation bounds the evaporation and where the rain evaporates entirely. The source
+  $S$ is the inflow, and for rain drops also the breakup and the drops of the realized
+  autoconversion. The relaxation toward the limits of the mean particle mass is integrated
+  over the step with the masses at its end.
+- **Activation.** A host adds its activation rate of cloud droplets [1/kg/s] to the inflow of
+  `n_lcl`: an inflow of number is a constant source in the cell.
+
+Without sedimentation, the masses, the temperature change and the droplet number are those of
+the substep of the average tendencies with the same `constraint`. The rain number differs
+where rain evaporates: the substep scales the number sink of its start by the realized
+fraction of the evaporated mass, which leaves $e^{-\kappa}$ of the drops of rain that
+evaporates entirely.
+
+!!! details "Accuracy of the 2-moment cell step"
+
+    Test cases (`test/bulk_cell_step_2m_tests.jl`): 30 cells (a cloud that rain enters, a cloud with
+    rain, clear air at 70% relative humidity with and without rain, an empty saturated cell, a
+    cloud in air supersaturated by 2%, cloud and rain at 95%, a cloud and a cloud with rain at
+    50%, and a thin cloud with rain at 80%, each without sedimentation and
+    with the rain inflow and fall-out of a deep and of a shallow cell), intervals of 30 s, 60 s,
+    300 s and 600 s in $n$ steps. The reference integrates the instantaneous tendencies of the
+    scheme with the inflow and the decay of the sedimentation (classical Runge-Kutta method with
+    steps of 0.05 s), which 1000 cell steps over 60 s approach to $7 \times 10^{-4}$. The error of
+    the masses is the largest error of a mass or of its outflow relative to the largest mass
+    change or outflow; that of the numbers is the larger of the errors of the two numbers, each
+    relative to the change or outflow of its number. The table gives the median, mean and maximum
+    over the 120 cases.
+
+    | passes | $n$ |  | `FixedDensityEnergy` | `FixedPressureEnthalpy` |
+    |:--- |:--- |:--- |:--- |:--- |
+    | 1 | 1 | masses | 0.014, 0.090, 0.854 | 0.025, 0.093, 0.854 |
+    | 1 | 4 | masses | 0.004, 0.035, 0.628 | 0.005, 0.036, 0.628 |
+    | 2 | 1 | masses | 0.005, 0.032, 0.676 | 0.007, 0.036, 0.676 |
+    | 2 | 4 | masses | 0.0006, 0.005, 0.219 | 0.0009, 0.006, 0.219 |
+    | 1 | 1 | numbers | 0.058, 0.234, 1.91 | 0.056, 0.225, 1.79 |
+    | 1 | 4 | numbers | 0.016, 0.055, 0.597 | 0.016, 0.054, 0.597 |
+    | 2 | 1 | numbers | 0.015, 0.080, 1.57 | 0.015, 0.080, 1.58 |
+    | 2 | 4 | numbers | 0.0015, 0.014, 0.254 | 0.0018, 0.014, 0.258 |
+
+    The largest errors of the masses are those of a cloud without rain in steps of 600 s without
+    sedimentation, in which autoconversion forms rain of $2 \times 10^{-6}$ kg/kg in the
+    reference. With one pass, rain in clear air at 70% relative humidity without sedimentation
+    has errors of up to 0.81. The evaporation of the scheme removes drops faster than mass
+    ($\kappa > 1$): within 300 s, the number of drops falls by a factor of 20 and the evaporation
+    rate with it, and one step, which holds the relative rate of its start, evaporates 1.8 times
+    the mass that the reference evaporates. With the fall-out of a deep cell (a decay of
+    $4 \times 10^{-3}$ 1/s), the error of the same state is 0.17. The largest errors of the numbers
+    with one pass are relative to a change of 6% of the rain number in the reference, and with
+    two passes relative to a change of 16% of the droplet number of the thin cloud, which
+    evaporates within the step.
+
+    One step with two passes has about the errors of four steps with one pass, in half their
+    time, and four steps with two passes have a sixth of the mean errors of the masses of four
+    steps with one pass. With `FixedDensityEnergy`, a third pass lowers the mean errors of one
+    step to 0.019 for the masses and 0.060 for the numbers, and the largest error of the masses
+    to 0.38.
+
+    Steady rain shaft: rain in drops of $6.5 \times 10^{-8}$ kg falls through a cell at
+    $D_{\mathrm{sed}} = 1/15$ 1/s (its number at 3/4 of that) in air at 50% relative humidity and
+    283 K, with the inflows that keep mass and number steady under the fall-out and the evaporation
+    rates of the scheme, $E$ for the mass. As in the 1-moment cell step, the joint relaxation
+    evaporates $E\,\Delta t\,\varphi_1(-x)$ where the rates are those of the steady state, with $x$
+    the ratio of $E\,\Delta t$ to the mass that saturates the cell. In steps of 1 s to 600 s, a
+    cell with 0.03 g/kg of rain ($x \le 0.04$) evaporates 0.5% to 14% more, and a cell with 1 g/kg
+    of rain ($x = 2.2$ at 600 s) 1% to 20% more. The excess is that of the rates at the means of
+    the masses and numbers under sedimentation alone: the numbers evaporate 3 to 5 times as fast
+    as the mass, relative to their content, so their means under sedimentation alone exceed the
+    steady numbers by up to 36%, and the evaporation rate of the scheme grows with the number.
+    With two passes, the cell with 0.03 g/kg of rain evaporates up to 0.9% less, and the cell with
+    1 g/kg of rain up to 7.4% more.
+
+    In a column of subsaturated air that rain falls through (cells of 200 m, relative humidities
+    of 30% and 60%, the fall speeds of the scheme), the mean drop mass exceeds its upper limit in
+    the integration of the instantaneous tendencies as well: evaporation removes drops faster than
+    mass, the mass falls faster than the number, and the relaxation of the number toward the
+    limits has a timescale of 100 s, several times the fall time through a cell. With steps of 1 s,
+    the mean drop mass reaches 3.4 times the upper limit; with steps of 30 s, 2.5 times; with steps
+    of 120 s, 1.4 times; and with steps of 600 s, it stays within the limits, because the
+    relaxation is integrated over the step. The mean drop mass stays above its lower limit.
+
+---
+
 ## Sparse 4×4 structure
 
 The matrix $A = I/\Delta t - M$ of the implicit solve has a fixed sparse structure,
@@ -684,7 +872,7 @@ Within each timestep, we assume that **thermodynamic variables such as density a
 Here ``L_v`` and ``L_s`` are the constant reference latent heats
   (at the thermodynamic reference temperature) and ``c_p`` is the
   dry-air specific heat capacity.
-This applies to the 1-moment `LinearizedAverage` substep; `coupled_step_1m` uses the constraint-dependent heat capacity and latent heats of `PhaseChangeHeating`.
+This applies to the 1-moment `LinearizedAverage` substep; `coupled_step_1m`, `coupled_step_2m`, and 2-moment `LinearizedAverage` with a `ThermodynamicConstraint` use the constraint-dependent heat capacity and latent heats of `PhaseChangeHeating`.
 
 ---
 
@@ -744,5 +932,6 @@ This demonstrates that the linearized implicit substepping method provides a con
 
 ## Current limitations
 
-- `LinearizedAverage` tendencies, `LinearizedAverageVerbose`, and coupled cell steps are implemented for the 1-moment scheme.
-- For other microphysics schemes, only instantaneous bulk tendencies are available.
+- `LinearizedAverage` tendencies and coupled cell steps are implemented for the 1-moment scheme and for the 2-moment warm rain scheme. The 2-moment ones are experimental.
+- `LinearizedAverageVerbose` is implemented for the 1-moment scheme.
+- For the 0-moment scheme and for 2-moment warm rain + P3 ice, only instantaneous bulk tendencies are available.
