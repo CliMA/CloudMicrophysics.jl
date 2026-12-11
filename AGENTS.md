@@ -24,7 +24,8 @@ Before making changes that are externally visible or scientifically consequentia
 | `src/Microphysics1M.jl` | 1-moment bulk microphysics |
 | `src/Microphysics2M.jl` | 2-moment bulk microphysics |
 | `src/MicrophysicsNonEq.jl` | Non-equilibrium condensation/evaporation and cloud terminal velocities |
-| `src/BulkMicrophysicsTendencies.jl` | Unified tendency API for bulk schemes |
+| `src/BulkMicrophysicsTendencies.jl` | Module entrypoint and dispatch types for multi-process microphysics tendencies and coupled cell solvers |
+| `src/solvers/` | Multi-process tendency assembly, thermodynamic constraints, joint vapor relaxation, donor linearization, and coupled cell solvers (`0M`, `1M`, `2M`, and legacy substep-averaged tendencies) |
 | `src/P3.jl`, `src/P3_*.jl` | P3 ice microphysics scheme (properties, size distribution, processes, velocity) |
 | `src/P3/processes/` | P3 liquid-ice collisions and ice self-collection |
 | `src/P3/tables/` | P3 lookup tables of the size-distribution integrals and the slope solve |
@@ -35,6 +36,7 @@ Before making changes that are externally visible or scientifically consequentia
 | `src/Common.jl` | Shared helper functions (terminal velocity, ventilation, etc.) |
 | `src/CloudDiagnostics.jl` | Radar reflectivity and effective radius diagnostics |
 | `src/DistributionTools.jl` | Generalized gamma and exponential distribution tools |
+| `src/Quadrature.jl` | Gauss–Legendre and Chebyshev–Gauss quadrature rules |
 | `src/ThermodynamicsInterface.jl` | Thin wrapper around Thermodynamics.jl |
 | `src/Utilities.jl` | Numerical utilities (`clamp_to_nonneg`, `ϵ_numerics`) |
 | `src/ExponentialIntegrators.jl` | φ functions, their divided differences, and the 2 × 2 Metzler matrix exponential for linear decay systems |
