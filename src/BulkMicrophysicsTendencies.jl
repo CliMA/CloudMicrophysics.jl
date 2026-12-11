@@ -884,8 +884,11 @@ are: its temperature changes between the substeps.
     is_bounded = pooled > melt_max
     f_melt = ifelse(is_bounded, melt_max / ifelse(is_bounded, pooled, one(FT)), one(FT))
     has_melt = x_k .> zero(FT)
+    active_melt = is_bounded .& has_melt
+    # Mask untaken lanes before `log1p` so unarrested complete melt (`f_melt == 1`, `removed == 1`) does not evaluate `log1p(-1) == -Inf`.
+    bounded_removed = min.(ifelse.(active_melt, f_melt .* removed, zero(FT)), prevfloat(one(q_min)))
     scale = ifelse.(
-        is_bounded .& has_melt, -log1p.(-f_melt .* removed) ./ ifelse.(has_melt, x_k, one(FT)), one(FT),
+        active_melt, -log1p.(-bounded_removed) ./ ifelse.(active_melt, x_k, one(FT)), one(FT),
     )
     return (UU.unrolled_map(t -> _scale_melt(t, scale), terms), f_melt, melt_max)
 end

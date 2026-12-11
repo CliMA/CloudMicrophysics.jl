@@ -366,6 +366,50 @@ function benchmark_test(FT)
         18000,
     )
 
+    q_1m = BMT.Condensates1M(q_liq, q_ice, q_rai, q_sno)
+    S_in_1m = BMT.Condensates1M(FT(0), FT(0), FT(2e-6), FT(1e-6))
+    D_sed_1m = BMT.Condensates1M(FT(1e-4), FT(1e-4), FT(4e-3), FT(2e-3))
+    Δt_cell = FT(120)
+    Step1MType = NamedTuple{
+        (:q_new, :q_out, :ΔT, :rates, :α_cap, :f_lim, :f_melt),
+        <:Tuple{BMT.Condensates1M{FT}, BMT.Condensates1M{FT}, FT, NamedTuple, FT, FT, FT},
+    }
+    for constraint in (BMT.FixedDensityEnergy(), BMT.FixedPressureEnthalpy())
+        bench_press(
+            Step1MType,
+            BMT.coupled_step_1m,
+            (constraint, mp_1m, tps, ρ_air, T_air, FT(0), FT(8e-3), q_1m, S_in_1m, D_sed_1m, Δt_cell),
+            10_000,
+        )
+    end
+
+    mp_2m_warm = CMP.Microphysics2MParams(FT; with_ice = false)
+    x_2m = BMT.WarmRain2M(q_liq, FT(5e7), q_rai, FT(3e3))
+    S_in_2m = BMT.WarmRain2M(FT(0), FT(1e3), FT(2e-6), FT(30))
+    D_sed_2m = BMT.WarmRain2M(FT(1e-4), FT(1e-4), FT(4e-3), FT(3e-3))
+    Step2MType = @NamedTuple{
+        x_new::BMT.WarmRain2M{FT},
+        x_out::BMT.WarmRain2M{FT},
+        ΔT::FT,
+        rates::@NamedTuple{cond::FT, acnv::FT, accr::FT, evap::FT},
+        α_cap::FT,
+        f_lim::FT,
+    }
+    for constraint in (BMT.FixedDensityEnergy(), BMT.FixedPressureEnthalpy())
+        bench_press(
+            Step2MType,
+            BMT.coupled_step_2m,
+            (constraint, mp_2m_warm, tps, ρ_air, T_air, FT(8e-3), x_2m, S_in_2m, D_sed_2m, Δt_cell),
+            8_000,
+        )
+        bench_press(
+            Step2MType,
+            BMT.coupled_step_2m,
+            (constraint, mp_2m_warm, tps, ρ_air, T_air, FT(8e-3), x_2m, S_in_2m, D_sed_2m, Δt_cell, 2),
+            14_000,
+        )
+    end
+
 
 
     @info "2-Moment Scheme"

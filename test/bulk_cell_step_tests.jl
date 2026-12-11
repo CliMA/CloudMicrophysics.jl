@@ -478,6 +478,21 @@ function test_cell_step(FT)
                 end
                 @test all(isfinite, FD.jacobian(empty, zero(SA.SVector{8, FT})))
             end
+            # derivatives where trace ice and snow melt completely without reaching freezing (`f_melt == 1`, `removed == 1`)
+            T_warm = FT(285)
+            q_warm = Q(0, 1e-6, 1e-4, 1e-6)
+            q_tot_warm = FT(0.95) * q_sat_liq(tps, T_warm, ρ) + sum(q_warm)
+            warm_melt(x) = begin
+                step_w = BMT.coupled_step_1m(
+                    constraint, mp, tps, ρ, x[1], zero(FT), q_tot_warm,
+                    BMT.Condensates1M(x[2], x[3], x[4], x[5]), S_in, D_sed, FT(600),
+                )
+                vcat(step_w.q_new, step_w.q_out, SA.SVector(step_w.ΔT))
+            end
+            @test BMT.coupled_step_1m(
+                constraint, mp, tps, ρ, T_warm, zero(FT), q_tot_warm, q_warm, S_in, D_sed, FT(600),
+            ).f_melt == one(FT)
+            @test all(isfinite, FD.jacobian(warm_melt, SA.SVector(T_warm, q_warm...)))
         end
     end
 end
