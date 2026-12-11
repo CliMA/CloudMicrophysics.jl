@@ -480,7 +480,8 @@ The limiters use that the solution is linear in the sources and in the initial s
 
 ## Cell step with sedimentation
 
-`coupled_step_1m(constraint, mp, tps, ρ, T, w, q_tot, q, S_in, D_sed, Δt)` advances the species of
+`coupled_step(Microphysics1Moment(), constraint, mp, tps, ρ, T, w, q_tot, q, S_in, D_sed, Δt)`
+(or its alias `coupled_step_1m(constraint, ...)`) advances the species of
 one grid cell over a step with the microphysics and the sedimentation through the cell acting
 together. Sedimentation enters as two rates per species: the inflow $S_{\mathrm{in}}$ from above
 [kg/kg/s] and the decay $D_{\mathrm{sed}}$ by fall-out through the bottom face of the cell [1/s],
@@ -701,7 +702,8 @@ instantaneous method only.
     interface and numerics will change, without deprecation, when they are extended to the
     scheme with P3 ice.
 
-`coupled_step_2m(constraint, mp, tps, ρ, T, q_tot, x, S_in, D_sed, Δt, passes = 1)` is the cell
+`coupled_step(Microphysics2Moment(), constraint, mp, tps, ρ, T, q_tot, x, S_in, D_sed, Δt, passes = 1)`
+(or its alias `coupled_step_2m(constraint, ...)`) is the cell
 step for the 2-moment warm rain scheme. `x` is a `WarmRain2M` with the masses and numbers of cloud liquid
 and rain (`q_lcl`, `n_lcl`, `q_rai`, `n_rai`), and `S_in` and `D_sed` hold the sedimentation
 inflow rate and decay rate of each of the four; the decay of a number is its fall speed over
@@ -872,7 +874,7 @@ Within each timestep, we assume that **thermodynamic variables such as density a
 Here ``L_v`` and ``L_s`` are the constant reference latent heats
   (at the thermodynamic reference temperature) and ``c_p`` is the
   dry-air specific heat capacity.
-This applies to the 1-moment `LinearizedAverage` substep; `coupled_step_1m`, `coupled_step_2m`, and 2-moment `LinearizedAverage` with a `ThermodynamicConstraint` use the constraint-dependent heat capacity and latent heats of `PhaseChangeHeating`.
+This applies to the 1-moment `LinearizedAverage` substep; `coupled_step` (`coupled_step_1m`, `coupled_step_2m`), and 2-moment `LinearizedAverage` with a `ThermodynamicConstraint` use the constraint-dependent heat capacity and latent heats of `PhaseChangeHeating`.
 
 ---
 

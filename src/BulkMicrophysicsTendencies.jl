@@ -53,6 +53,7 @@ export MicrophysicsScheme,
     FixedDensityEnergy,
     FixedPressureEnthalpy,
     Condensates1M,
+    coupled_step,
     coupled_step_1m,
     WarmRain2M,
     coupled_step_2m

@@ -192,7 +192,7 @@ is computed. `vapor` holds the terms of the four vapor-driven phase changes, fro
 end
 
 """
-    coupled_step_1m(constraint, mp, tps, ρ, T, w, q_tot, q, S_in, D_sed, Δt)
+    coupled_step(::Microphysics1Moment, constraint, mp, tps, ρ, T, w, q_tot, q, S_in, D_sed, Δt)
 
 Advance the 1-moment species `q` of one grid cell over a step of width `Δt` with the
 microphysics and the sedimentation through the cell acting together, and return their end
@@ -261,9 +261,9 @@ promoted to one; a step width of another float type takes that of the state.
 - `α_cap`, `f_lim`, `f_melt`: factor of the vapor limiter, factor of the phase changes
   (`_exponential_cell_solve`), and the fraction of the melt that its bound leaves [-].
 """
-@inline function coupled_step_1m(
-    constraint::ThermodynamicConstraint, mp::CMP.Microphysics1MParams, tps, ρ, T, w, q_tot, q::Condensates1M,
-    S_in, D_sed, Δt,
+@inline function coupled_step(
+    ::Microphysics1Moment, constraint::ThermodynamicConstraint, mp::CMP.Microphysics1MParams, tps, ρ, T, w, q_tot,
+    q::Condensates1M, S_in, D_sed, Δt,
 )
     # one number type for the state and the step width: that of the state for a step width of another float type
     FT_state = UT.promote_typeof(ρ, T, w, q_tot, zero(eltype(q)), zero(eltype(S_in)), zero(eltype(D_sed)))
@@ -275,6 +275,16 @@ promoted to one; a step width of another float type takes that of the state.
         max.(Q(q...), zero(FT)), max.(Q(S_in...), zero(FT)), max.(Q(D_sed...), zero(FT)), FT(Δt_state),
     )
 end
+
+"""
+    coupled_step_1m(constraint, mp, tps, ρ, T, w, q_tot, q, S_in, D_sed, Δt)
+
+Convenience alias for [`coupled_step`](@ref) with [`Microphysics1Moment`](@ref).
+"""
+@inline coupled_step_1m(
+    constraint::ThermodynamicConstraint, mp::CMP.Microphysics1MParams, tps, ρ, T, w, q_tot, q::Condensates1M,
+    S_in, D_sed, Δt,
+) = coupled_step(Microphysics1Moment(), constraint, mp, tps, ρ, T, w, q_tot, q, S_in, D_sed, Δt)
 
 # `coupled_step_1m` for non-negative species, inflows and decays of one number type
 @inline function _coupled_step_1m(constraint, mp, tps, ρ, T, w, q_tot_start, q::Q, S_in::Q, D_sed::Q, Δt) where {Q}

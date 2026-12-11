@@ -221,13 +221,13 @@ end
 Cloud liquid and rain of the 2-moment warm rain scheme: the specific masses `q_lcl` and
 `q_rai` [kg/kg] and the specific numbers `n_lcl` and `n_rai` [1/kg], in the order `q_lcl`,
 `n_lcl`, `q_rai`, `n_rai`. The state is indexed by position or by field name, for example
-`x[:n_rai]`. [`coupled_step_2m`](@ref) takes the species, their sedimentation inflow rates and
-their sedimentation decay rates in this form.
+`x[:n_rai]`. [`coupled_step`](@ref) with [`Microphysics2Moment`](@ref) takes the species,
+their sedimentation inflow rates and their sedimentation decay rates in this form.
 
 !!! warning "Experimental"
-    The 2-moment average tendencies, `WarmRain2M` and `coupled_step_2m` cover warm rain only.
-    Their interface and numerics will change, without deprecation, when they are extended to
-    the scheme with P3 ice.
+    The 2-moment average tendencies, `WarmRain2M` and `coupled_step(::Microphysics2Moment, ...)`
+    cover warm rain only. Their interface and numerics will change, without deprecation, when
+    they are extended to the scheme with P3 ice.
 """
 struct WarmRain2M{FT} <: SA.FieldVector{4, FT}
     q_lcl::FT
@@ -242,17 +242,18 @@ SA.similar_type(::Type{<:WarmRain2M}, ::Type{FT}, ::SA.Size{(4,)}) where {FT} = 
 @inline _liquid_masses(x::WarmRain2M{FT}) where {FT} = Condensates1M{FT}(x.q_lcl, zero(FT), x.q_rai, zero(FT))
 
 """
-    coupled_step_2m(constraint, mp, tps, ρ, T, q_tot, x, S_in, D_sed, Δt, passes = 1)
+    coupled_step(::Microphysics2Moment, constraint, mp, tps, ρ, T, q_tot, x, S_in, D_sed, Δt, passes = 1)
 
 Advance cloud liquid and rain of the 2-moment warm rain scheme in one grid cell over a step of
 width `Δt` with the microphysics and the sedimentation through the cell acting together, and
 return their end state, the masses and numbers that leave the cell, and the temperature change
-of the phase changes. The step is the 2-moment form of [`coupled_step_1m`](@ref).
+of the phase changes. The step is the 2-moment form of [`coupled_step`](@ref) with
+[`Microphysics1Moment`](@ref).
 
 !!! warning "Experimental"
-    The 2-moment average tendencies, `WarmRain2M` and `coupled_step_2m` cover warm rain only.
-    Their interface and numerics will change, without deprecation, when they are extended to
-    the scheme with P3 ice.
+    The 2-moment average tendencies, `WarmRain2M` and `coupled_step(::Microphysics2Moment, ...)`
+    cover warm rain only. Their interface and numerics will change, without deprecation, when
+    they are extended to the scheme with P3 ice.
 
 Sedimentation enters as two rates for each mass and number: the inflow `S_in` from above and
 the decay `D_sed` by fall-out through the bottom face of the cell (the fall speed of the mass
@@ -327,9 +328,9 @@ promoted to one; a step width of another float type takes that of the state.
 - `α_cap`, `f_lim`: factor of the vapor limiter and factor of the phase changes
   (`_exponential_cell_solve`) [-].
 """
-@inline function coupled_step_2m(
-    constraint::ThermodynamicConstraint, mp::CMP.Microphysics2MParams, tps, ρ, T, q_tot, x::WarmRain2M, S_in, D_sed,
-    Δt, passes::Integer = 1,
+@inline function coupled_step(
+    ::Microphysics2Moment, constraint::ThermodynamicConstraint, mp::CMP.Microphysics2MParams, tps, ρ, T, q_tot,
+    x::WarmRain2M, S_in, D_sed, Δt, passes::Integer = 1,
 )
     # one number type for the state and the step width: that of the state for a step width of another float type
     FT_state = UT.promote_typeof(ρ, T, q_tot, zero(eltype(x)), zero(eltype(S_in)), zero(eltype(D_sed)))
@@ -341,6 +342,16 @@ promoted to one; a step width of another float type takes that of the state.
         max.(X(x...), zero(FT)), max.(X(S_in...), zero(FT)), max.(X(D_sed...), zero(FT)), FT(Δt_state), passes,
     )
 end
+
+"""
+    coupled_step_2m(constraint, mp, tps, ρ, T, q_tot, x, S_in, D_sed, Δt, passes = 1)
+
+Convenience alias for [`coupled_step`](@ref) with [`Microphysics2Moment`](@ref).
+"""
+@inline coupled_step_2m(
+    constraint::ThermodynamicConstraint, mp::CMP.Microphysics2MParams, tps, ρ, T, q_tot, x::WarmRain2M, S_in, D_sed,
+    Δt, passes::Integer = 1,
+) = coupled_step(Microphysics2Moment(), constraint, mp, tps, ρ, T, q_tot, x, S_in, D_sed, Δt, passes)
 
 # `coupled_step_2m` for non-negative masses, numbers, inflows and decays of one number type
 @inline function _coupled_step_2m(

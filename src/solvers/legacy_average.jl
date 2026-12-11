@@ -466,9 +466,9 @@ linearization in time (`_substep_2m_warm`), with the temperature updated by the 
 between the substeps.
 
 !!! warning "Experimental"
-    The 2-moment average tendencies, `WarmRain2M` and `coupled_step_2m` cover warm rain only.
-    Their interface and numerics will change, without deprecation, when they are extended to
-    the scheme with P3 ice.
+    The 2-moment average tendencies, `WarmRain2M` and `coupled_step(::Microphysics2Moment, ...)`
+    cover warm rain only. Their interface and numerics will change, without deprecation, when
+    they are extended to the scheme with P3 ice.
 
 The relaxation of cloud liquid toward saturation (timescale `condevap.τ_relax`, 10 s by
 default) is integrated as the decay of the vapor excess, so the tendencies can be added
