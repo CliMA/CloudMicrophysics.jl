@@ -52,7 +52,7 @@ end
 
 """
     VaporRelaxation{Condensate, FT}
-    VaporRelaxation(:Condensate, S, τ, sink_only = false)
+    VaporRelaxation(:Condensate, S, τ, sink_only = false, τ_reverse = τ)
 
 Exchange of mass between the vapor and the condensate species `Condensate` that relaxes toward
 equilibrium.
@@ -62,8 +62,10 @@ condensation and evaporation of cloud liquid. `Condensate` is a species name, su
 
 # Fields
 - `S`: exchange rate, positive from the vapor to `Condensate` [kg/kg/s].
-- `τ`: relaxation timescale [s].
+- `τ`: relaxation timescale in the direction of `S` [s].
 - `sink_only`: `Condensate` can lose mass to the vapor but not gain it.
+- `τ_reverse`: relaxation timescale in the other direction [s], for a process whose timescales
+  of gaining and of losing mass differ; `τ` by default.
 
 # Examples
 ```julia
@@ -75,13 +77,14 @@ struct VaporRelaxation{Condensate, FT}
     S::FT
     τ::FT
     sink_only::Bool
+    τ_reverse::FT
 end
-@inline VaporRelaxation(species::Symbol, S, τ, sink_only = false) =
-    VaporRelaxation{species, typeof(S)}(S, τ, sink_only)
+@inline VaporRelaxation(species::Symbol, S, τ, sink_only = false, τ_reverse = τ) =
+    VaporRelaxation{species, typeof(S)}(S, τ, sink_only, τ_reverse)
 
 """
     JointVaporTransfer{Condensate, FT}
-    JointVaporTransfer(:Condensate, Δq)
+    JointVaporTransfer(:Condensate, Δq, D = 0)
 
 Exchange of mass between the vapor and the condensate species `Condensate` given by its
 transfer over the substep, `Δq` [kg/kg], positive from the vapor to `Condensate`, as solved by
@@ -90,14 +93,22 @@ relaxes the shared vapor excess with all four processes together.
 
 In the linearization a positive transfer is a source `Δq/Δt`, a negative one the matched
 implicit decay that removes exactly `|Δq|` when acting alone ([`donor_coefficients`](@ref)).
+In the exponential step, the decay of a sink with `D > 0` is at most `D`.
 
 # Fields
 - `Δq`: transfer over the substep, positive from the vapor to `Condensate` [kg/kg].
+- `D`: largest decay of the sink in the exponential step [1/s], zero for no bound: the decay
+  `(δ̄/δ)/τ` of an evaporation that the scheme bounds by the pool, `S = -q/τ`, and 5/4 of the
+  rate per unit mass of rain evaporation and snow sublimation (`_joint_vapor_transfers`).
 """
 struct JointVaporTransfer{Condensate, FT}
     Δq::FT
+    D::FT
 end
-@inline JointVaporTransfer(species::Symbol, Δq) = JointVaporTransfer{species, typeof(Δq)}(Δq)
+@inline function JointVaporTransfer(species::Symbol, Δq, D = zero(Δq))
+    (Δq, D) = promote(Δq, D)
+    return JointVaporTransfer{species, typeof(Δq)}(Δq, D)
+end
 
 """
     species_tendency(terms, Q)
