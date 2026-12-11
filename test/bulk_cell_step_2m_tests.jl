@@ -63,13 +63,8 @@ function random_cell_2m(rng, FT, tps)
     return (; ρ, T, q_vap, q_tot = q_vap + x.q_lcl + x.q_rai, x, Δt = FT(10.0^(3 * rand(rng))))
 end
 
-function test_cell_step_2m(FT)
-    tps = TDI.TD.Parameters.ThermodynamicsParameters(FT)
-    mp = CMP.Microphysics2MParams(FT; with_ice = false)
+@noinline function test_2m_without_sedimentation(::Type{FT}, tps, mp) where {FT}
     sb = mp.warm_rain.seifert_beheng
-    X = BMT.WarmRain2M{FT}
-    FDE = BMT.FixedDensityEnergy()
-
     @testset "without sedimentation: the substep of the average tendencies ($FT)" begin
         rng = Random.MersenneTwister(21)
         n_evaporating = 0
@@ -96,7 +91,11 @@ function test_cell_step_2m(FT)
         end
         @test n_evaporating > 100
     end
+end
 
+@noinline function test_2m_random_budgets(::Type{FT}, tps, mp) where {FT}
+    sb = mp.warm_rain.seifert_beheng
+    X = BMT.WarmRain2M{FT}
     @testset "budgets and bounds over random cells ($FT)" begin
         rng = Random.MersenneTwister(22)
         n_evaporating, n_condensing = 0, 0
@@ -145,7 +144,10 @@ function test_cell_step_2m(FT)
         # measured: at most 0.15% of the deficit at the start of the step (Float32; none in Float64)
         @test maximum(overshoot) < 0.02
     end
+end
 
+@noinline function test_2m_dry_heavy_stress(::Type{FT}, tps, mp) where {FT}
+    X = BMT.WarmRain2M{FT}
     @testset "positivity and water conservation under dry/heavy-shaft stress ($FT)" begin
         rng = Random.MersenneTwister(29)
         for constraint in CELL_2M_CONSTRAINTS, passes in (1, 2), i in 1:400
@@ -198,7 +200,10 @@ function test_cell_step_2m(FT)
             )
         end
     end
+end
 
+@noinline function test_2m_entering_rain(::Type{FT}, tps, mp) where {FT}
+    X = BMT.WarmRain2M{FT}
     @testset "rain that enters a cell ($FT)" begin
         ρ, T, Δt = FT(1), FT(288), FT(120)
         q_sat = q_sat_liq_2m(tps, T, ρ)
@@ -229,7 +234,10 @@ function test_cell_step_2m(FT)
             @test abs(saturated.ΔT) <= 64 * eps(FT) * T && saturated.rates.evap == 0 && saturated.rates.accr == 0
         end
     end
+end
 
+@noinline function test_2m_steady_rain_shaft(::Type{FT}, tps, mp) where {FT}
+    X = BMT.WarmRain2M{FT}
     @testset "steady rain shaft ($FT)" begin
         # A cell of a steady rain shaft in air at 50% relative humidity: rain falls through the
         # cell at the rate `D` (10 m/s through 150 m; the numbers at 3/4 of it), and its mass and
@@ -276,7 +284,10 @@ function test_cell_step_2m(FT)
             end
         end
     end
+end
 
+@noinline function test_2m_second_pass(::Type{FT}, tps, mp) where {FT}
+    X = BMT.WarmRain2M{FT}
     @testset "second pass ($FT)" begin
         ρ, T = FT(1.1), FT(290)
         q_sat = q_sat_liq_2m(tps, T, ρ)
@@ -287,20 +298,25 @@ function test_cell_step_2m(FT)
             # evaluates the rate at the means of the first pass and evaporates less.
             rain = X(0, 0, 5e-4, 8e3)
             q_tot = FT(0.7) * q_sat + rain.q_rai
-            one = BMT.coupled_step_2m(constraint, mp, tps, ρ, T, q_tot, rain, zero(X), zero(X), Δt)
-            two = BMT.coupled_step_2m(constraint, mp, tps, ρ, T, q_tot, rain, zero(X), zero(X), Δt, 2)
-            @test one.rates.evap < two.rates.evap < 0
-            @test one.x_new.q_rai < two.x_new.q_rai < rain.q_rai
+            one_pass = BMT.coupled_step_2m(constraint, mp, tps, ρ, T, q_tot, rain, zero(X), zero(X), Δt)
+            two_pass = BMT.coupled_step_2m(constraint, mp, tps, ρ, T, q_tot, rain, zero(X), zero(X), Δt, 2)
+            @test one_pass.rates.evap < two_pass.rates.evap < 0
+            @test one_pass.x_new.q_rai < two_pass.x_new.q_rai < rain.q_rai
             # Rain that enters saturated clear air: no mass process acts, and the passes give the
             # same masses. The second pass evaluates the self-collection and the breakup at the
             # numbers that they leave (measured: the numbers differ by up to 0.015%).
-            one = BMT.coupled_step_2m(constraint, mp, tps, ρ, T, q_sat, zero(X), S_in, D_sed, Δt)
-            two = BMT.coupled_step_2m(constraint, mp, tps, ρ, T, q_sat, zero(X), S_in, D_sed, Δt, 2)
-            @test two.x_new.q_rai == one.x_new.q_rai && two.x_out.q_rai == one.x_out.q_rai
-            @test isapprox(two.x_new.n_rai, one.x_new.n_rai; rtol = FT(1e-3))
+            one_pass = BMT.coupled_step_2m(constraint, mp, tps, ρ, T, q_sat, zero(X), S_in, D_sed, Δt)
+            two_pass = BMT.coupled_step_2m(constraint, mp, tps, ρ, T, q_sat, zero(X), S_in, D_sed, Δt, 2)
+            @test two_pass.x_new.q_rai == one_pass.x_new.q_rai && two_pass.x_out.q_rai == one_pass.x_out.q_rai
+            @test isapprox(two_pass.x_new.n_rai, one_pass.x_new.n_rai; rtol = FT(1e-3))
         end
     end
+end
 
+@noinline function test_2m_numbers_follow_masses(::Type{FT}, tps, mp) where {FT}
+    sb = mp.warm_rain.seifert_beheng
+    X = BMT.WarmRain2M{FT}
+    FDE = BMT.FixedDensityEnergy()
     @testset "numbers follow the masses ($FT)" begin
         ρ, T = FT(1), FT(290)
         q_sat = q_sat_liq_2m(tps, T, ρ)
@@ -311,10 +327,10 @@ function test_cell_step_2m(FT)
         @test step.x_new.q_rai < FT(1e-3) * rain.q_rai
         @test step.x_new.n_rai < FT(1e-3) * rain.n_rai
         # Rain of which a step leaves more than 1e-8 kg/kg: the mean drop mass stays within its limits.
-        for rh in (0.5, 0.8, 0.95), Δt in FT[30, 120, 600], (S, D) in ((0, 0), (15, 4e-3))
+        for rh in (FT(0.5), FT(0.8), FT(0.95)), Δt in FT[30, 120, 600], (S, D) in ((FT(0), FT(0)), (FT(15), FT(4e-3)))
             rain = X(0, 0, 3e-4, 5e3)
             S_in, D_sed = X(0, 0, S * FT(6.5e-8), S), X(0, 0, D, 3 * D / 4)
-            step = BMT.coupled_step_2m(FDE, mp, tps, ρ, T, FT(rh) * q_sat + rain.q_rai, rain, S_in, D_sed, Δt)
+            step = BMT.coupled_step_2m(FDE, mp, tps, ρ, T, rh * q_sat + rain.q_rai, rain, S_in, D_sed, Δt)
             @test step.rates.evap < 0
             step.x_new.q_rai > FT(1e-8) && @test x_min <= step.x_new.q_rai / step.x_new.n_rai <= x_max
         end
@@ -328,7 +344,10 @@ function test_cell_step_2m(FT)
         @test without.x_new.n_lcl < step.x_new.n_lcl < without.x_new.n_lcl + activation.n_lcl * 300
         @test step.rates.acnv < without.rates.acnv
     end
+end
 
+@noinline function test_2m_subnormals(::Type{FT}, tps, mp) where {FT}
+    X = BMT.WarmRain2M{FT}
     @testset "subnormal condensates ($FT)" begin
         ρ, T, Δt = FT(1.0), FT(280), FT(60)
         q_lcl_sub = FT === Float32 ? 4.9f-44 : nextfloat(0.0) * 35
@@ -342,7 +361,10 @@ function test_cell_step_2m(FT)
             @test isfinite(step.ΔT) && all(isfinite, values(step.rates))
         end
     end
+end
 
+@noinline function test_2m_inference_allocs_ad(::Type{FT}, tps, mp) where {FT}
+    X = BMT.WarmRain2M{FT}
     @testset "inference, allocations, ForwardDiff ($FT)" begin
         ρ, T, Δt = FT(0.9), FT(285), FT(120)
         x = X(8e-4, 6e7, 3e-4, 4e3)
@@ -409,6 +431,20 @@ function test_cell_step_2m(FT)
             end
         end
     end
+end
+
+function test_cell_step_2m(::Type{FT}) where {FT}
+    tps = TDI.TD.Parameters.ThermodynamicsParameters(FT)
+    mp = CMP.Microphysics2MParams(FT; with_ice = false)
+    test_2m_without_sedimentation(FT, tps, mp)
+    test_2m_random_budgets(FT, tps, mp)
+    test_2m_dry_heavy_stress(FT, tps, mp)
+    test_2m_entering_rain(FT, tps, mp)
+    test_2m_steady_rain_shaft(FT, tps, mp)
+    test_2m_second_pass(FT, tps, mp)
+    test_2m_numbers_follow_masses(FT, tps, mp)
+    test_2m_subnormals(FT, tps, mp)
+    test_2m_inference_allocs_ad(FT, tps, mp)
 end
 
 #####
