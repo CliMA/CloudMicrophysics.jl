@@ -1,8 +1,8 @@
 """
     Microphysics0M
 
-Zero-moment bulk microphysics scheme that removes cloud condensate 
-above a threshold, equivalent to instantaneous conversion to precipitation 
+Zero-moment bulk microphysics scheme that removes cloud condensate
+above a threshold, equivalent to instantaneous conversion to precipitation
 with infinite terminal velocity. The resulting precipitation flux can
 evaporate in sub-saturated air below cloud.
 """
@@ -23,10 +23,10 @@ export evaporate_precipitation
 
 Returns the total water tendency due to precipitation removal (kg/kg/s).
 
-The tendency assumes relaxation with constant timescale to a state 
-with condensate above a threshold removed. The threshold is defined 
-by either fixed condensate specific humidity (`qc_0`) or fixed 
-supersaturation (`S_0`), along with the relaxation timescale, 
+The tendency assumes relaxation with constant timescale to a state
+with condensate above a threshold removed. The threshold is defined
+by either fixed condensate specific humidity (`qc_0`) or fixed
+supersaturation (`S_0`), along with the relaxation timescale,
 specified in the `Parameters0M` struct.
 
 # Arguments

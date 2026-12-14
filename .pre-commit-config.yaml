@@ -1,0 +1,30 @@
+# See docs/src/DevelopersGuide.md for instructions on how to set up and run.
+exclude: ^docs/dev-guides/
+repos:
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v5.0.0
+    hooks:
+      - id: check-added-large-files
+      - id: check-case-conflict
+      - id: check-merge-conflict
+      - id: check-symlinks
+      - id: check-toml
+      - id: check-yaml
+      - id: end-of-file-fixer
+      - id: mixed-line-ending
+      # JuliaFormatter only touches .jl files here (format_markdown is off in
+      # .JuliaFormatter.toml), so trim trailing whitespace everywhere else.
+      - id: trailing-whitespace
+
+  - repo: local
+    hooks:
+      - id: julia-formatter
+        name: JuliaFormatter
+        # Uses the pinned .dev/format environment so formatting does not depend
+        # on the JuliaFormatter version in your base environment. Requires
+        # `julia` on your PATH.
+        entry: julia --startup-file=no --project=.dev/format -e 'using Pkg; try Pkg.resolve(; io = devnull) catch; Pkg.update(; io = devnull) end; Pkg.instantiate(; io = devnull); using JuliaFormatter; format(ARGS)'
+        language: system
+        types: [julia]
+        pass_filenames: true
+        require_serial: true

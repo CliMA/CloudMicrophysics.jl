@@ -37,11 +37,20 @@ After creating a PR on GitHub, you will find that every following commit & push 
   so please handle the compilation errors first.
   If the documentation build was successful, the `documenter/deploy`
   will display the documentation page based on the PR (click on the details).
-- The `JuliaFormatter / format` ensures consistent formatting throughout the repository.
-  If this check fails, you can click on details to see which files are not following the formatting rules.
-  You can apply the formatter by adding `JuliaFormatter` to your base environment, and running
-  `julia -e 'import JuliaFormatter; JuliaFormatter.format(".")'`
-  from the root directory, in the terminal.
+- The `Prek checks / format` runs the hooks defined in
+  [`.pre-commit-config.yaml`](https://github.com/CliMA/CloudMicrophysics.jl/blob/main/.pre-commit-config.yaml)
+  on every file. They format Julia code with JuliaFormatter (pinned in the `.dev/format/` environment),
+  trim trailing whitespace, fix missing final newlines, and validate TOML and YAML.
+  To run the same checks locally on each commit, install [`prek`](https://prek.j178.dev) and the git hooks once:
+  ```sh
+  uv tool install prek  # or see https://prek.j178.dev for other install options
+  prek install
+  ```
+  Hooks then run on your staged files at every `git commit`.
+  If a hook modifies files, the commit is aborted; review the changes, `git add` them, and commit again.
+  To check the whole repository, run `prek run --all-files`.
+  `pre-commit` also works if you already use it; `prek` is a drop-in replacement.
+  The JuliaFormatter hook requires `julia` on your `PATH`.
   The formatter might break if the code does not compile, so make sure you handle the compilation errors first.
 - The `codecov` shows what percentage of source code lines are exercised inside the tests.
   We strive to keep the test coverage high, but this test is not strictly required to pass before merging a PR.

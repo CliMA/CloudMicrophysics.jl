@@ -1,0 +1,16 @@
+name: Prek checks
+
+on:
+  push:
+    branches: [main]
+    tags: '*'
+  pull_request:
+  merge_group:
+
+jobs:
+  format:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: julia-actions/setup-julia@v3
+      - uses: j178/prek-action@v2

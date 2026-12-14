@@ -1,10 +1,10 @@
 # P3 Scheme
 
-The `P3Scheme.jl` module implements the predicted particle properties (P3) scheme for ice-phase microphysics developed by 
-  [MorrisonMilbrandt2015](@cite). The P3 scheme is a 2-moment, bulk scheme involving a single ice-phase category with 4 
-  degrees of freedom: total ice content, rime content, rime volume, and number concentration. Traditionally, cloud ice 
-  microphysics schemes use various predefined categories (such as ice, graupel, or hail) to represent ice modes, but the 
-  P3 scheme sidesteps the problem of prescribing transitions between ice categories by adopting a single ice category and 
+The `P3Scheme.jl` module implements the predicted particle properties (P3) scheme for ice-phase microphysics developed by
+  [MorrisonMilbrandt2015](@cite). The P3 scheme is a 2-moment, bulk scheme involving a single ice-phase category with 4
+  degrees of freedom: total ice content, rime content, rime volume, and number concentration. Traditionally, cloud ice
+  microphysics schemes use various predefined categories (such as ice, graupel, or hail) to represent ice modes, but the
+  P3 scheme sidesteps the problem of prescribing transitions between ice categories by adopting a single ice category and
   evolving its properties. This simplification aids in attempts to constrain the scheme's free parameters.
 
 The prognostic variables are:
@@ -21,15 +21,15 @@ From these, we derive the following rime quantities:
  -  $ρ_{rim} = \frac{L_{rim}}{B_{rim}}$, the rime density.
 
 !!! note "Change of symbol convention"
-    The original paper [MorrisonMilbrandt2015](@cite) uses the symbol ``q`` to denote the mass of a tracer per volume of air 
-    (named mass mixing ratio). In our documentation of the 1-moment and 2-moment schemes we used ``q`` to denote the mass 
-    of a tracer per mass of air (specific content). To keep the notation consistent between the 1,2-moment schemes 
-    and P3, and to highlight the difference between normalizing by air mass or volume, we denote the mass of a tracer per 
+    The original paper [MorrisonMilbrandt2015](@cite) uses the symbol ``q`` to denote the mass of a tracer per volume of air
+    (named mass mixing ratio). In our documentation of the 1-moment and 2-moment schemes we used ``q`` to denote the mass
+    of a tracer per mass of air (specific content). To keep the notation consistent between the 1,2-moment schemes
+    and P3, and to highlight the difference between normalizing by air mass or volume, we denote the mass of a tracer per
     volume of air as ``L`` (named content).
 
 ## [Assumed particle size relationships](@id P3-assumed-particle-size-relationships)
 
-The mass ``m`` and projected area ``A`` of particles as a function of maximum particle dimension ``D`` are piecewise 
+The mass ``m`` and projected area ``A`` of particles as a function of maximum particle dimension ``D`` are piecewise
   functions with variable thresholds described by the following table,
 
 | Particle properties                  | Size condition        | Rime condition | m(D) relation                         |    A(D) relation                                 |
@@ -80,12 +80,12 @@ Unlike (REFS), which solve the system of equations with iterative methods, we he
     To derive the expression for $ρ_d$ we first observe that $D_{cr}$ is proportional to $D_{gr}$,
 
     ```math
-    D_{cr} 
+    D_{cr}
       = (1 - F_{rim})^{-1/(3 - β_{va})} \left( \frac{6 α_{va}}{π ρ_g} \right)^{1/(3 - β_{va})}
-      = (1 - F_{rim})^{-1/(3 - β_{va})} D_{gr} 
+      = (1 - F_{rim})^{-1/(3 - β_{va})} D_{gr}
       ≡ k D_{gr},
     ```
-    where we define $k ≡ (1 - F_{rim})^{-1/(3 - β_{va})}$. This implies $k^{β_{va} - 2} = (1 - F_{rim})k$. 
+    where we define $k ≡ (1 - F_{rim})^{-1/(3 - β_{va})}$. This implies $k^{β_{va} - 2} = (1 - F_{rim})k$.
     It can also be shown that
     ```math
     \frac{6α_{va}}{π}D_{gr}^{β_{va} - 2} = ρ_g D_{gr}.
@@ -95,7 +95,7 @@ Unlike (REFS), which solve the system of equations with iterative methods, we he
     ```math
     \begin{align*}
     D_{cr} - D_{gr} &= (k - 1) D_{gr} \\
-    % 
+    %
     \frac{6α_{va}}{π} \left[ D_{cr}^{β_{va} - 2} - D_{gr}^{β_{va} - 2} \right]
       &= \frac{6α_{va}}{π} \left[ (k^{β_{va} - 2} - 1) D_{gr}^{β_{va} - 2} \right]
        = ((1 - F_{rim})k - 1) ρ_g D_{gr}.
@@ -166,7 +166,7 @@ We obtain the following expression for $ρ_d$
     ```
     ![](P3RhoDStability.svg)
 
-Given $ρ_d$, we can obtain $ρ_g$, $D_{gr}$, and $D_{cr}$ using the expressions above. Depending on the value of $ρ_{rim}$ and $F_{rim}$, 
+Given $ρ_d$, we can obtain $ρ_g$, $D_{gr}$, and $D_{cr}$ using the expressions above. Depending on the value of $ρ_{rim}$ and $F_{rim}$,
   these thresholds and densities obtain a range of values, as shown in the plot below.
 
 ```@example
@@ -191,8 +191,8 @@ nothing # hide
 
 ## Assumed particle size distribution
 
-Following [MorrisonMilbrandt2015](@cite), the scheme assumes a gamma distribution for the concentration of ice particles 
- per unit volume based on particle size measurements obtained by [Heymsfield2003](@cite) in tropical and midlatitude 
+Following [MorrisonMilbrandt2015](@cite), the scheme assumes a gamma distribution for the concentration of ice particles
+ per unit volume based on particle size measurements obtained by [Heymsfield2003](@cite) in tropical and midlatitude
  ice clouds and implemented by [MorrisonGrabowski2008](@cite):
 
 ```math
@@ -223,12 +223,12 @@ Given the system
 \begin{cases}
     N_\mathrm{ice} &= N_0 ∫_{0}^{∞}      D^μ e^{-λD}\ \mathrm{d}D \\
     L_\mathrm{ice} &= N_0 ∫_{0}^{∞} m(D) D^μ e^{-λD}\ \mathrm{d}D \\
-    % μ &= 0.00191 λ^{0.8} - 2 \\    
+    % μ &= 0.00191 λ^{0.8} - 2 \\
 \end{cases}
 ```
 
-we seek to solve for $N_0$ and $λ$. This is most conveniently achieved by first solving for $λ$, then obtain $N_0$ by 
-  rewriting the first equation. For numerical stability, we compute $\log \left( L_\mathrm{ice} \big/ N_\mathrm{ice} \right)$ 
+we seek to solve for $N_0$ and $λ$. This is most conveniently achieved by first solving for $λ$, then obtain $N_0$ by
+  rewriting the first equation. For numerical stability, we compute $\log \left( L_\mathrm{ice} \big/ N_\mathrm{ice} \right)$
   and solve for $λ$ using a root-finding algorithm for the expression:
 
 ```math
@@ -237,10 +237,10 @@ we seek to solve for $N_0$ and $λ$. This is most conveniently achieved by first
 %     {∫_{0}^{∞} m(D) D^μ e^{-λD}\ \mathrm{d}D}
 %     {∫_{0}^{∞} D^μ e^{-λD}\ \mathrm{d}D}
 % \right)
-% - \log\left(\frac{L_\mathrm{ice}}{N_\mathrm{ice}}\right) 
+% - \log\left(\frac{L_\mathrm{ice}}{N_\mathrm{ice}}\right)
 = \log\left( ∫_{0}^{∞} m(D) D^μ e^{-λD}\ \mathrm{d}D \right)
 - \log\left( ∫_{0}^{∞} D^μ e^{-λD}\ \mathrm{d}D \right)
-- \log\left(\frac{L_\mathrm{ice}}{N_\mathrm{ice}}\right) 
+- \log\left(\frac{L_\mathrm{ice}}{N_\mathrm{ice}}\right)
 ```
 
 The slope is a derived quantity of the ice state.
@@ -252,7 +252,7 @@ The [`CloudMicrophysics.P3Scheme.P3State`](@ref) holds the prognostic moments, a
 The process rates read the distribution from the state to compute the integrals over the distribution.
 
 !!! details "Computing Distribution Integrals Using Gamma Functions"
-    The integrals presented above can be evaluated analytically using the Gamma function family. Here we present the key 
+    The integrals presented above can be evaluated analytically using the Gamma function family. Here we present the key
       formulas and their numerical implementation.
 
     ##### Core Definitions
@@ -276,7 +276,7 @@ The process rates read the distribution from the state to compute the integrals 
     ```
 
     ##### Numerical Implementation
-    For numerical stability, we compute these integrals in log space. The regularized Gamma functions 
+    For numerical stability, we compute these integrals in log space. The regularized Gamma functions
       $p(a,x)=\frac{1}{Γ(a)}\int_0^x t^{a-1} e^{-t}\ \mathrm{d}t$ and $q(a,x)=1-p(a,x)$ help us evaluate the incomplete Gamma functions:
     ```math
     \begin{align*}
@@ -289,7 +289,7 @@ The process rates read the distribution from the state to compute the integrals 
     ```math
     G(D_1,D_2,a,b,μ,λ) ≡ \log\left( ∫_{D_1}^{D_2} (aD^b) D^μ e^{-λD}\ \mathrm{d}D \right),
     ```
-    
+
     The integral of $m(D) N'(D)$ can be computed using the following function definitions, $G_i$:
 
     | Particle properties                  | Size condition        | Rime condition | m(D) relation                         | $G_i$ definition                                                    |
@@ -457,10 +457,10 @@ Liquid fraction, analogous to ``F_{rim}`` for rime, is defined ``F_{liq} = \frac
 Based on Fig. 1 from [Choletteetal2019](@cite), we can expect the accumulation of liquid on an ice core to increase
   velocities of small particles for all ``F_{rim}`` values. Below, we reproduce this figure with ``\rho_{r} = 900 kg m^{-3}``,
   and, notably, we continue to use the terminal velocity parameterizations from [Chen2022](@cite)
-  (described [here](https://clima.github.io/CloudMicrophysics.jl/dev/Microphysics2M/#Terminal-Velocity) for rain), 
-  whereas [Choletteetal2019](@cite) uses [MitchellHeymsfield2005](@cite) for snow and ice and [Simmeletal2002](@cite) 
-  for rain. Despite these different choices, we reproduce similar behavior with, and we include a dashed line for the 
-  velocity computed without aspect ratio. This dashed line mimics velocity with ``F_{rim} = 1``, since both ``\phi = 1`` 
+  (described [here](https://clima.github.io/CloudMicrophysics.jl/dev/Microphysics2M/#Terminal-Velocity) for rain),
+  whereas [Choletteetal2019](@cite) uses [MitchellHeymsfield2005](@cite) for snow and ice and [Simmeletal2002](@cite)
+  for rain. Despite these different choices, we reproduce similar behavior with, and we include a dashed line for the
+  velocity computed without aspect ratio. This dashed line mimics velocity with ``F_{rim} = 1``, since both ``\phi = 1``
   and ``F_{rim} = 1`` shift us into a spherical particle regime.
 
 ```@example
@@ -509,7 +509,7 @@ Visualizing mass-weighted terminal velocity as a function of ``F_{liq}``, ``F_{r
   confirms a more monotonic change in ``V_m`` for spherical ice. The ``L`` and ``N`` values used to generate small, medium, and large ``D_{m}``
   are the same as in the plot above.
 
-When modifying process rates, we now need to consider whether they are concerned with the ice core or the whole particle, 
+When modifying process rates, we now need to consider whether they are concerned with the ice core or the whole particle,
   in addition to whether they become sources and sinks of different prognostic variables with the inclusion of ``F_{liq}``.
   With the addition of liquid fraction, too, come new process rates.
 
@@ -531,7 +531,7 @@ At a high level, the processes enter as sources and sinks of the prognostic vari
 
 Liquid phase:
 ```math
-S_x = \textcolor{pink}{    \text{MLT}} 
+S_x = \textcolor{pink}{    \text{MLT}}
       \textcolor{brown}{ - \text{COL}},
       \qquad x ∈ \{q_c, q_r, N_c, N_r\}
 ```
@@ -542,11 +542,11 @@ Ice phase:
   S_{L_{rim}} &= % NUC + COL + F_rim (- SUB - MLT)
                               \textcolor{magenta}{\text{NUC}}
     &&                        \textcolor{brown}{ + \text{COL}}
-    &&         + F_{rim} (    
+    &&         + F_{rim} (
                               \textcolor{lime}{  - \text{SUB}}
     &&                        \textcolor{pink}{  - \text{MLT}}
                          )
-    && 
+    &&
     \\
   S_{L_{ice}} &= % NUC + COL - SUB - MLT + DEP
                               \textcolor{magenta}{\text{NUC}}
@@ -556,23 +556,23 @@ Ice phase:
     &&                        \textcolor{pink}{ - \text{MLT}}
                           %)
     &&                        \textcolor{lime}{+ \text{DEP}}
-    \\ 
+    \\
   S_{N_{ice}} &= % NUC - SUB - MLT - SLF
-                              \textcolor{magenta}{\text{NUC}} 
+                              \textcolor{magenta}{\text{NUC}}
     &&\phantom{               \textcolor{brown}{+ \text{COL}} }
-    &&\phantom{ + F_{rim} ( } 
+    &&\phantom{ + F_{rim} ( }
                               \textcolor{lime}{ - \text{SUB}}
     &&                        \textcolor{pink}{ - \text{MLT}}
                               \textcolor{orange}{ - \text{SLF}}
-    \\ 
+    \\
   S_{B_{rim}} &=
                               \textcolor{magenta}{\text{NUC}}
     &&                        \textcolor{brown}{ + \text{COL}}
-    &&         + F_{rim} (    
+    &&         + F_{rim} (
                               \textcolor{lime}{  - \text{SUB}}
     &&                        \textcolor{pink}{  - \text{MLT}}
                          )
-    && 
+    &&
     \\
               % NUC + COL + F_rim (- SUB - MLT)
 \end{alignat*}
@@ -598,9 +598,9 @@ Liquid phase:
           \\
   S_{q_r} &= \frac{\textcolor{brown}{ - \text{QRFRZ} + \text{QCSHD}}}{ρ_a}
           \\
-  S_{N_c} &= \textcolor{brown}{ - \text{NCCOL}} 
+  S_{N_c} &= \textcolor{brown}{ - \text{NCCOL}}
           \\
-  S_{N_r} &= \textcolor{brown}{ - \text{NRCOL} + \text{NRSHD}} 
+  S_{N_r} &= \textcolor{brown}{ - \text{NRCOL} + \text{NRSHD}}
           \\
 \end{align*}
 ```
@@ -613,22 +613,22 @@ Ice phase:
               \\
   S_{N_{ice}} &= 0
               \\
-  S_{B_{rim}} &= \textcolor{brown}{\text{BCCOL} + \text{BRCOL} + \text{BIWET}} 
+  S_{B_{rim}} &= \textcolor{brown}{\text{BCCOL} + \text{BRCOL} + \text{BIWET}}
               \\
 \end{align*}
 ```
 
 where $\textcolor{brown}{\text{COL}}$ is the collision rate between liquid droplets and ice particles, $\textcolor{brown}{\text{FRZ}}$ is the component of the collisions that freezes, and $\textcolor{brown}{\text{SHD}}$ is the component of the collisions that lead to droplet shedding (shedding + freezing = collisions). The first letter of the prefix ``Q``, ``N``, and ``B`` specifies that the process rates affect the mass, number, and bulk rime volume of the ice particle, respectively. The second letter, ``C``, ``R``, and ``I``, specify that the process rates affect the cloud, rain, and ice particles, respectively. For multispecies interactions, the reduced species determine the second letter.
 
-Collisions between liquid droplets (cloud or rain) and ice particles are parameterized 
- by integrating the volumetric collision rate $∂_t\mathcal{V}$ [$\text{m}^3/\text{s}$] 
+Collisions between liquid droplets (cloud or rain) and ice particles are parameterized
+ by integrating the volumetric collision rate $∂_t\mathcal{V}$ [$\text{m}^3/\text{s}$]
  over the particle size distributions. The volumetric collision rate is on the form
 ```math
 ∂_t\mathcal{V}_l(D_i, D_l) = E(D_i, D_l) K(D_i, D_l) |v_i(D_i) - v_l(D_l)|
 ```
-where $l ∈ \{c, r\}$ denotes cloud or rain, 
-- ``E(D_i, D_l)`` is the collision efficiency (which we assume to be 1), 
-- ``K(D_i, D_l) = π (r_i + D_l/2)^2`` is the collision cross section, 
+where $l ∈ \{c, r\}$ denotes cloud or rain,
+- ``E(D_i, D_l)`` is the collision efficiency (which we assume to be 1),
+- ``K(D_i, D_l) = π (r_i + D_l/2)^2`` is the collision cross section,
   - ``r_i`` is the effective radius of the ice particle, which is the radius of a circle with the same cross-sectional area as the (in general, non-spherical) ice particle,
 - ``v_i(D_i)`` and ``v_l(D_l)`` are the terminal velocities of the ice particle and the liquid droplet, respectively.
 
@@ -655,7 +655,7 @@ quantifies how many liquid droplets collide with an ice particle of size $D_i$ p
 
 The total mass of the collected liquid droplets $∂_t\mathcal{M}_{col,l}(D_i)$ [$\text{kg/s}$] can be expressed as
 ```math
-∂_t\mathcal{M}_{\text{col},l}(D_i) 
+∂_t\mathcal{M}_{\text{col},l}(D_i)
   = ∫_0^∞ ∂_t\mathcal{V}_l(D_i, D_l) N_l(D_l) m_l(D_l) \mathrm{d}D_l
 ```
 
@@ -669,7 +669,7 @@ The maximum freezing rate is based on Musil (1970) [Musil1970](@cite),
  which considers the heat transfer rate for a spherical wet hailstone.
  The maximum freezing rate [kg/s] is computed as
 ```math
-∂_t\mathcal{M}_\text{max}(D_i) 
+∂_t\mathcal{M}_\text{max}(D_i)
   = 2π D_i F_v(D_i) \frac{K_t ΔT + L_v D_v Δρ_{v,\text{sat}}}{L_f - C_p ΔT}
 ```
 where the first term in the numerator is the heat transfer rate to the air surrounding the hailstone,
@@ -691,29 +691,29 @@ The latent heats ``L_v`` and ``L_f`` are evaluated at the freezing temperature, 
 
 For collisions with ice particles of size $D_i$, the freezing (riming) rate $∂_t\mathcal{M}_\text{frz}$ [$\text{kg/s}$] is thus
 ```math
-∂_t\mathcal{M}_\text{frz} = \min \left( ∂_t\mathcal{M}_\text{col}, ∂_t\mathcal{M}_\text{max} \right), 
+∂_t\mathcal{M}_\text{frz} = \min \left( ∂_t\mathcal{M}_\text{col}, ∂_t\mathcal{M}_\text{max} \right),
 \quad \textsf{where} \quad
 ∂_t\mathcal{M}_\text{col} = ∂_t\mathcal{M}_\text{col,c} + ∂_t\mathcal{M}_\text{col,r},
 ```
 where $∂_t\mathcal{M}_{col}$ is the total mass of the collected liquid droplets. The fraction of the collected liquid that freezes is given by
 ```math
-f_\text{frz}(D_i) 
+f_\text{frz}(D_i)
   = \frac{∂_t \mathcal{M}_\text{frz}(D_i)}{∂_t \mathcal{M}_\text{col}(D_i)}
 ```
 
 !!! note "Bulk freezing rates"
     The bulk freezing rates are obtained by integrating the per-particle freezing rates over the ice particle size distribution,
     ```math
-    \textcolor{brown}{\text{QCFRZ}} 
+    \textcolor{brown}{\text{QCFRZ}}
       = ∫_0^∞ ∂_t\mathcal{M}_{\text{col},c}(D_i) f_\text{frz}(D_i) N'_i(D_i) \mathrm{d}D_i,
     \quad
-    \textcolor{brown}{\text{QRFRZ}} 
-      = ∫_0^∞ ∂_t\mathcal{M}_{\text{col},r}(D_i) f_\text{frz}(D_i) N'_i(D_i) \mathrm{d}D_i, 
+    \textcolor{brown}{\text{QRFRZ}}
+      = ∫_0^∞ ∂_t\mathcal{M}_{\text{col},r}(D_i) f_\text{frz}(D_i) N'_i(D_i) \mathrm{d}D_i,
     ```
     which can be combined to give the bulk liquid freezing rate
     ```math
-    \textcolor{brown}{\text{QCFRZ} + \text{QRFRZ}} 
-      = ∫_0^∞ ∂_t \mathcal{M}_\text{frz}(D_i)                   N'_i(D_i) \mathrm{d}D_i 
+    \textcolor{brown}{\text{QCFRZ} + \text{QRFRZ}}
+      = ∫_0^∞ ∂_t \mathcal{M}_\text{frz}(D_i)                   N'_i(D_i) \mathrm{d}D_i
       = ∫_0^∞ ∂_t \mathcal{M}_\text{col}(D_i) f_\text{frz}(D_i) N'_i(D_i) \mathrm{d}D_i
     ```
 
@@ -721,8 +721,8 @@ Any excess mass $∂_t\mathcal{M}_{shd}$ [$\text{kg/s}$] is shed as rain, where
 ```math
 ∂_t\mathcal{M}_\text{shd} = ∂_t\mathcal{M}_{col} - ∂_t\mathcal{M}_\text{frz}
 ```
-We assume that all shed droplets are shed at some fixed diameter $D_\text{shd}$. 
-  Following [MorrisonMilbrandt2015](@cite), we set $D_\text{shd} = 1 \text{ mm}$. 
+We assume that all shed droplets are shed at some fixed diameter $D_\text{shd}$.
+  Following [MorrisonMilbrandt2015](@cite), we set $D_\text{shd} = 1 \text{ mm}$.
   This implies that the number of shed droplets is
 ```math
 ∂_t\mathcal{N}_\text{shd} = \frac{∂_t\mathcal{M}_\text{shd}}{m(D_\text{shd})}
@@ -762,24 +762,24 @@ nothing # hide
 ```
 ![](P3WetSet.svg)
 
-Finally, how does this affect the rime volume? 
+Finally, how does this affect the rime volume?
 
 Collisions with rain, cloud, and shedded wet growth all contribute to the rime volume.
 
 The change in rime volume is given by the change in mass divided by some rime density.
 
 !!! note "Local rime density parameterization"
-    Following [MorrisonMilbrandt2015](@cite), we apply the Cober & List (1993) [CoberList1993](@cite) parameterization to calculate the local rime density for each collision pair. 
+    Following [MorrisonMilbrandt2015](@cite), we apply the Cober & List (1993) [CoberList1993](@cite) parameterization to calculate the local rime density for each collision pair.
     For an ice particle of size $D_i$ colliding with a liquid droplet of size $D_l$ (where $l ∈ \{c, r\}$ for cloud or rain), the rime density is given by
     ```math
     \begin{align}
-    V_\text{term}(D_i, D_l) &= |v_i(D_i) - v_l(D_l)|, 
+    V_\text{term}(D_i, D_l) &= |v_i(D_i) - v_l(D_l)|,
     \\
     R_i(D_i, D_l) &= \frac{D_l \, V_\text{term}(D_i, D_l)}{2 |T - T_\text{freeze}|},
     \\
-    ρ'_{rim}(R_i) &= 
+    ρ'_{rim}(R_i) &=
     \begin{cases}
-      a_\text{CL} + b_\text{CL} R_i + c_\text{CL} R_i^2         & \text{if }\, 1 ≤ R_i ≤ 8, 
+      a_\text{CL} + b_\text{CL} R_i + c_\text{CL} R_i^2         & \text{if }\, 1 ≤ R_i ≤ 8,
       \\
       (1 - \frac{R_i-8}{12-8}) ρ'_{rim}(8) + \frac{R_i-8}{12-8} ρ^* & \text{if }\, 8 < R_i ≤ 12,
     \end{cases}
@@ -791,14 +791,14 @@ The change in rime volume is given by the change in mass divided by some rime de
 
 The change in rime volume at some diameter $D_i$ is then given by
 ```math
-∂_t\mathcal{B}_{\text{rim},l}(D_i) 
+∂_t\mathcal{B}_{\text{rim},l}(D_i)
   = ∫_0^∞ \frac{∂_t\mathcal{V}_l(D_i, D_l) m_l(D_l)}{ρ'_{rim}(R_i(D_i, D_l))} N_l(D_l) \mathrm{d}D_l
 ```
 
 !!! note "Bulk rime volume change from collisions"
     The bulk rate of rime volume change is limited by the fraction of mass that freezes, and is then given by
     ```math
-    \textcolor{brown}{\text{BCCOL} + \text{BRCOL}} 
+    \textcolor{brown}{\text{BCCOL} + \text{BRCOL}}
       = \sum_{l ∈ \{c, r\}} ∫_0^∞ ∂_t\mathcal{B}_{\text{rim},l}(D_i) f_\text{frz}(D_i) N'_i(D_i) \mathrm{d}D_i
     ```
 

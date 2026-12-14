@@ -180,4 +180,3 @@ m = \frac{log(CG(d_x) / CG(d_1))}{(log(d_x / d_1)}
 include("plots/lehtinen_apparent_nucleation_rate.jl")
 ```
 ![](apparent_nucleation.svg)
-
