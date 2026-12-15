@@ -1,12 +1,12 @@
 # Artifact Calling
 
 ## Using Artifacts
-Calling the artifact needs to be done in the `CloudMicrophysics` source code so that the 
+Calling the artifact needs to be done in the `CloudMicrophysics` source code so that the
     `Artifacts.toml` file can be seen. The file containing the list of artifacts is
     `ArtifactCalling.jl`. To call an artifact in a certain file outside of the `src` folder,
     call the calling function as you would other functions in the source code.
     For example:
-    
+
 ```
 import CloudMicrophysics as CM
 

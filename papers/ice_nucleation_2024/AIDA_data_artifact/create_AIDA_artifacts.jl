@@ -24,7 +24,7 @@ create_artifact_guided(data_folder; artifact_name = data_set_name)
 # You will be guided in the terminal/REPL to upload the files on the Caltech box.
 # Make sure to copy the downloadable link, *not* the normal share link.
 
-# After getting an updated "OutputArtifacts.toml" file in this folder, 
+# After getting an updated "OutputArtifacts.toml" file in this folder,
 # Add it to the list of artifacts in CloudMicrophysics.jl's Artifact.toml file.
 # Add `lazy = true` under the `git-tree-sha1` line in Artifact.toml if you would like
 # the artifact to be downloaded lazily.

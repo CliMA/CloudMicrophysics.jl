@@ -6,8 +6,8 @@ import CairoMakie.Makie: ColorSchemes
 
 Create a spliced colormap from two source colormaps `left_cs` and `right_cs`, meeting at `mid`.
 
-This function constructs a `Makie.ColorGradient` that maps `left_cs` to the interval `[lo, mid]` 
-and `right_cs` to `[mid, hi]`. The colormaps are oriented such that they diverge from `mid` 
+This function constructs a `Makie.ColorGradient` that maps `left_cs` to the interval `[lo, mid]`
+and `right_cs` to `[mid, hi]`. The colormaps are oriented such that they diverge from `mid`
 (lightest color) towards `lo` and `hi` (darkest colors).
 
 # Arguments
@@ -18,7 +18,7 @@ and `right_cs` to `[mid, hi]`. The colormaps are oriented such that they diverge
 # Keyword Arguments
 - `mid`: The data value where the two colormaps meet (default: 0).
 - `symmetrize_color_ranges`: If `true`, ensures that color intensity is proportional to the distance from `mid`.
-  If the range `[lo, hi]` is asymmetric around `mid`, the side with the smaller range will only use 
+  If the range `[lo, hi]` is asymmetric around `mid`, the side with the smaller range will only use
   a fraction of its colormap (up to the equivalent intensity of the other side).
 - `categorical`: If `true`, returns a categorical color gradient (default: `true`).
 - `n`: Number of colors to sample per side (default: 5 if categorical, 100 otherwise).
@@ -78,7 +78,7 @@ function spliced_cmap(
     # 4. Fetch the colors
     # Note: `left_cs` logic depends on if you pass `:blues` or `reverse(:blues)`.
     # Based on your file, you might need `reverse(left_cs)` if passing standard maps,
-    # or just sample appropriately. 
+    # or just sample appropriately.
     left_colors = get(left_cs, left_sample_indices)
     right_colors = get(right_cs, right_sample_indices)
 

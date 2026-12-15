@@ -130,9 +130,9 @@ for (batch_index, batch_name) in enumerate(batch_names)
     ### Calibration.
     UKI_output = calibrate_J_parameters_UKI(FT, nuc_mode, params_list, IC_list, y_truth, Γ)
 
-    UKI_calibrated_parameters = UKI_output[1] # MEAN of parameters from ensembles in FINAL iteration 
+    UKI_calibrated_parameters = UKI_output[1] # MEAN of parameters from ensembles in FINAL iteration
     UKI_all_params = UKI_output[2]            # parameters from EACH ensemble in EACH iteration
-    UKI_mean_each_iter = UKI_output[3]        # MEAN of parameters from ensembles in EACH iteration 
+    UKI_mean_each_iter = UKI_output[3]        # MEAN of parameters from ensembles in EACH iteration
     UKI_final_iter_spread = UKI_output[4]     # parameters for EACH ensemble in FINAL iteration
     UKI_error = UKI_output[5]
 

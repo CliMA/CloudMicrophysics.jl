@@ -582,7 +582,7 @@ zero, and a `b > zero(b)` predicate would take the present branch. The test is a
 zero rather than a floor on `b`, whose derivative underflows at `b = 0` instead of
 reporting an absent quantity.
 
-`absent` defaults to zero; pass it where the absent-state answer differs, 
+`absent` defaults to zero; pass it where the absent-state answer differs,
 such as `Inf` for a bound with nothing to constrain it.
 """
 @inline function guarded_quotient(a, b, absent = zero(a / one(b)))
@@ -595,10 +595,10 @@ end
     nearest_admissible_b(q, b_trial, ρ_min, ρ_max)
     nearest_admissible_b(q, b_trial, (ρ_min, ρ_max))
 
-The value nearest `b_trial` whose ratio `q / b` lies in `[ρ_min, ρ_max]`, for a nonnegative `q`. 
+The value nearest `b_trial` whose ratio `q / b` lies in `[ρ_min, ρ_max]`, for a nonnegative `q`.
 
-Where the ratio is already in range that is `b_trial` itself; 
-where it is not, the nearer endpoint of `[q / ρ_max, q / ρ_min]`; 
+Where the ratio is already in range that is `b_trial` itself;
+where it is not, the nearer endpoint of `[q / ρ_max, q / ρ_min]`;
 and where `q` is not positive, zero.
 
 # Extended help

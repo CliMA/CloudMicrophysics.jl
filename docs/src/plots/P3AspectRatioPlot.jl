@@ -29,7 +29,7 @@ function p3_relations_plot()
 
 	FT = Float64
 	params = CMP.ParametersP3(FT)
-	
+
 	D_range = 10.0 .^ (-2:0.01:1.0) * 1e-3
 	fig = Figure(size=(1200, 400), figure_padding = 20)
 
@@ -71,7 +71,7 @@ function p3_relations_plot()
 
 	# Add legend
 	leg_elems = [
-		map(color -> LineElement(;color), cl), 
+		map(color -> LineElement(;color), cl),
 		map(linestyle -> LineElement(;linestyle, linewidth = 1.5, color = :gray), [(:dot, :loose), (:dash, :dense), (:dashdot, :dense)])
 	]
 	thresh_labels = [L"$D_{th}$", L"$D_{gr}$", L"$D_{cr}$"]

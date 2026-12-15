@@ -59,7 +59,7 @@ for IN_mode in IN_mode_list
     fig = MK.Figure(size = (800, 600), fontsize = 24)
     ax1 = MK.Axis(fig[1, 1], ylabel = "m coefficient [-]", xlabel = "iteration number", title = IN_mode)
     ax2 = MK.Axis(fig[2, 1], ylabel = "c coefficient [-]", xlabel = "iteration number")
-    
+
     MK.lines!(ax1, iterations, m_mean,                                 label = "ensemble mean", color = :orange)
     MK.lines!(ax1, iterations, zeros(length(m_mean)) .+ coeff_true[1], label = "default value")
     MK.lines!(ax2, iterations, c_mean,                                 label = "ensemble mean", color = :orange)
@@ -82,7 +82,7 @@ for IN_mode in IN_mode_list
     # Plotting calibrated parcel's ICNC
     fig2 = MK.Figure(size = (800, 600), fontsize = 24)
     ax3 = MK.Axis(fig2[1, 1], ylabel = "Frozen Fraction [-]", xlabel = "time [s]", title = IN_mode)
-    
+
     soln_EKI = run_model(params, IN_mode, calibrated_parameters_EKI, FT, IC, end_sim)
     soln_UKI = run_model(params, IN_mode, calibrated_parameters_UKI, FT, IC, end_sim)
     soln_dflt = run_model(params, IN_mode, coeff_true, FT, IC, end_sim)
@@ -93,7 +93,7 @@ for IN_mode in IN_mode_list
 
     error = soln_dflt[9,:] ./ (IC[1][7] + IC[1][8] + IC[1][9]) * 0.1
     MK.errorbars!(ax3, soln_dflt.t, soln_dflt[9,:] ./ (IC[1][7] + IC[1][8] + IC[1][9]), error, color = (:blue, 0.3))
-    MK.axislegend(ax3, framevisible = false, labelsize = 16, position = :rb)            
+    MK.axislegend(ax3, framevisible = false, labelsize = 16, position = :rb)
 
     plot_name = "perfect_calibration_ICNC_$mode_label.svg"
     MK.save(plot_name, fig2)

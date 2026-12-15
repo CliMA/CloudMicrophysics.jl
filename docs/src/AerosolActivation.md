@@ -390,4 +390,3 @@ The figure below shows the ratio of the maximum supersaturation reached in the p
 include("plots/ARGmodified_plots.jl")
 ```
 ![](parcel_vs_modifiedARG_aerosol_activation.svg)
-

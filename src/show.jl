@@ -31,11 +31,11 @@ The second method, [`show_type_and_fields`](@ref), automatically selects between
 based on the number of fields in the struct (current cutoff is 7 fields).
 This minimizes the need to define custom show methods for new parameter structs.
 
-For wrapper-structs (structs that contain other structs, 
+For wrapper-structs (structs that contain other structs,
 e.g. [`Microphysics2MParams`](@ref CloudMicrophysics.Parameters.Microphysics2MParams)),
 it may be desireable to define
 ```julia
-Base.show(io::IO, mime::MIME"text/plain", x::WrapperStruct) = 
+Base.show(io::IO, mime::MIME"text/plain", x::WrapperStruct) =
     ShowMethods.verbose_show_type_and_fields(io, mime, x; with_module_prefix = false)
 ```
 even if the number of fields is small, as the contents of the containing fields
@@ -53,7 +53,7 @@ If the contents of a struct are numbers, it may be useful to define
     constant_value::FT
 end
 
-Base.show(io::IO, mime::MIME"text/plain", x::MyStruct) = 
+Base.show(io::IO, mime::MIME"text/plain", x::MyStruct) =
     ShowMethods.compact_show_type_and_fields(io, mime, x)
 
 ShowMethods.field_units(x::MyStruct) = (; velocity = "m/s", mass = "kg")
@@ -66,7 +66,7 @@ julia> MyStruct(; velocity = 1.0, mass = 2.0, constant_value = 3.0)
 MyStruct(velocity = 1.0 [m/s], mass = 2.0 [kg], constant_value = 3.0 [-])
 ```
 As a reminder, as long as the parameter struct is a subtype of
-[`ParametersType`](@ref CloudMicrophysics.Parameters.ParametersType), 
+[`ParametersType`](@ref CloudMicrophysics.Parameters.ParametersType),
 you should not need to define `Base.show` for it.
 
 
@@ -252,7 +252,7 @@ define a method that associates field names with units, such as
     constant_value::FT
 end
 
-Base.show(io::IO, mime::MIME"text/plain", x::MyStruct) = 
+Base.show(io::IO, mime::MIME"text/plain", x::MyStruct) =
     ShowMethods.compact_show_type_and_fields(io, mime, x)
 
 ShowMethods.field_units(x::MyStruct) = (; velocity = "m/s", mass = "kg")
@@ -268,7 +268,7 @@ MyStruct(velocity = 1.0 [m/s], mass = 2.0 [kg], constant_value = 3.0 [-])
 ```
 
 As a reminder, as long as the parameter struct is a subtype of
-[`ParametersType`](@ref CloudMicrophysics.Parameters.ParametersType), 
+[`ParametersType`](@ref CloudMicrophysics.Parameters.ParametersType),
 you should not need to define `Base.show` for it.
 """
 field_units(_) = nothing

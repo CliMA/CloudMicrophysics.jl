@@ -62,7 +62,7 @@ Before making changes that are externally visible or scientifically consequentia
 
 - All functions must be type-stable and GPU-safe. Use the `FT` (float type) pattern consistently.
 - Parameters are accessed through `ClimaParams`; never hard-code physical constants.
-- Run `julia -e 'using JuliaFormatter; format(".")'` before committing code.
+- Run `prek run --all-files` before committing code. It runs the hooks in `.pre-commit-config.yaml`, including JuliaFormatter pinned in `.dev/format/`.
 - Match existing style: explicit names, narrow imports, comments that explain *why*.
 - Follow the ecosystem conventions in [docs/dev-guides/architecture/ecosystem_conventions.md](docs/dev-guides/architecture/ecosystem_conventions.md) for new code and refactor toward them when touching existing code.
 

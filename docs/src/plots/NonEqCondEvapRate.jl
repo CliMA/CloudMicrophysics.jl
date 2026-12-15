@@ -36,7 +36,7 @@ function generate_cond_evap_rate(::HydrostaticBalance_qₗ_z)
     T₀ = 295; title *= "T₀=$(T₀)K, "  # K, at z=0
     p₀ = 100_000; title *= "p₀=$(Int(p₀/100))hPa)\n"  # Pa, at z=0
     ρ₀ = p₀ / (R * T₀) # kg/m³, at z=0
-    
+
     T_fn(z) = T₀ - Γ * z
     ρ_fn(z) = ρ₀ * (T_fn(z) / T₀)^(g/R/Γ - 1)
 
@@ -142,4 +142,3 @@ end
 
 make_figure(HydrostaticBalance_qₗ_z())
 make_figure(Range_qₗ_T())
-

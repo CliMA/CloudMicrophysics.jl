@@ -28,7 +28,7 @@ function p3_relations_plot()
 
 	FT = Float64
 	params = CMP.ParametersP3(FT)
-	
+
 	D_range = 10.0 .^ (-2:0.01:2.0) * 1e-3
 	fig = Makie.Figure(size=(1200, 900), figure_padding = 20)
 
@@ -83,7 +83,7 @@ function p3_relations_plot()
 
 	# Add legend
 	leg_elems = [
-		map(color -> Makie.LineElement(;color), cl), 
+		map(color -> Makie.LineElement(;color), cl),
 		map(linestyle -> Makie.LineElement(;linestyle, linewidth = 1.5, color = :gray), [(:dot, :loose), (:dash, :dense), (:dashdot, :dense)])
 	]
 	thresh_labels = [Makie.L"$D_{th}$", Makie.L"$D_{gr}$", Makie.L"$D_{cr}$"]
