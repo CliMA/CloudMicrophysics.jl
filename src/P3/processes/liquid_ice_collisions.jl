@@ -535,14 +535,20 @@ Computes the bulk rates for ice and liquid particle collisions.
 - `T`: temperature [K]
 
 # Returns
-A `NamedTuple` of `(; ∂ₜq_c, ∂ₜq_r, ∂ₜN_c, ∂ₜN_r, ∂ₜL_rim, ∂ₜL_ice, ∂ₜB_rim)`, where:
+A `NamedTuple` of `(; ∂ₜq_c, ∂ₜq_r, ∂ₜN_c, ∂ₜN_r, ∂ₜN_r_shd, ∂ₜL_rim, ∂ₜL_ice, ∂ₜB_rim, ∂ₜL_frz_c, ∂ₜB_rim_c,
+∂ₜB_rim_r, ∂ₜL_rim_wet, ∂ₜB_rim_wet)`, where:
 1. `∂ₜq_c`: cloud liquid water content tendency [kg/kg/s]
 2. `∂ₜq_r`: rain water content tendency [kg/kg/s]
 3. `∂ₜN_c`: cloud number concentration tendency [1/m³/s]
-4. `∂ₜN_r`: rain number concentration tendency [1/m³/s]
-5. `∂ₜL_rim`: riming mass tendency [kg/m³/s]
-6. `∂ₜL_ice`: ice water content tendency [kg/m³/s]
-7. `∂ₜB_rim`: rime volume tendency [m³/m³/s]
+4. `∂ₜN_r`: rain number concentration tendency [1/m³/s], the collected drops and the shed drops
+5. `∂ₜN_r_shd`: the part of `∂ₜN_r` from the shed drops [1/m³/s]
+6. `∂ₜL_rim`: riming mass tendency [kg/m³/s]
+7. `∂ₜL_ice`: ice water content tendency [kg/m³/s]
+8. `∂ₜB_rim`: rime volume tendency [m³/m³/s]
+9. `∂ₜL_frz_c`: the part of `∂ₜL_ice` from the cloud liquid [kg/m³/s]; the rest is from the rain
+10. `∂ₜB_rim_c`, `∂ₜB_rim_r`: the parts of `∂ₜB_rim` from the frozen cloud liquid and rain [m³/m³/s]
+11. `∂ₜL_rim_wet`, `∂ₜB_rim_wet`: the parts of `∂ₜL_rim` and `∂ₜB_rim` from the densification of the ice in wet
+    growth [kg/m³/s and m³/m³/s]
 """
 @inline function bulk_liquid_ice_collision_sources(
     psd_c, psd_r, aps, tps, vel, state,
@@ -587,7 +593,10 @@ A `NamedTuple` of `(; ∂ₜq_c, ∂ₜq_r, ∂ₜN_c, ∂ₜN_r, ∂ₜL_rim, �
     # ∂ₜN_ice = 0
     ∂ₜB_rim = BCCOL + BRCOL + BIWET
 
-    return @NamedTuple{∂ₜq_c::FT, ∂ₜq_r::FT, ∂ₜN_c::FT, ∂ₜN_r::FT, ∂ₜL_rim::FT, ∂ₜL_ice::FT, ∂ₜB_rim::FT}(
-        (∂ₜq_c, ∂ₜq_r, ∂ₜN_c, ∂ₜN_r, ∂ₜL_rim, ∂ₜL_ice, ∂ₜB_rim)
+    return @NamedTuple{
+        ∂ₜq_c::FT, ∂ₜq_r::FT, ∂ₜN_c::FT, ∂ₜN_r::FT, ∂ₜN_r_shd::FT, ∂ₜL_rim::FT, ∂ₜL_ice::FT, ∂ₜB_rim::FT,
+        ∂ₜL_frz_c::FT, ∂ₜB_rim_c::FT, ∂ₜB_rim_r::FT, ∂ₜL_rim_wet::FT, ∂ₜB_rim_wet::FT,
+    }(
+        (∂ₜq_c, ∂ₜq_r, ∂ₜN_c, ∂ₜN_r, NRSHD, ∂ₜL_rim, ∂ₜL_ice, ∂ₜB_rim, QCFRZ, BCCOL, BRCOL, QIWET, BIWET)
     )
 end

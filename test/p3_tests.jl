@@ -1056,10 +1056,19 @@ function test_p3_bulk_liquid_ice_collisions(FT)
         @test BRCOL ≈ 7.198450133117282e-8 rtol = 5e-4
 
         ### Test the bulk source function
-        rates = P3.bulk_liquid_ice_collision_sources(
+        sources = P3.bulk_liquid_ice_collision_sources(
             psd_c, psd_r, aps, tps, vel_params, state, L_c, N_c, L_r, N_r, ρₐ, T,
         )
-        @test eltype(rates) == FT  # check type stability
+        @test eltype(sources) == FT  # check type stability
+        # The parts by donor sum to the bulk rates
+        @test sources.∂ₜL_frz_c == QCFRZ
+        @test sources.∂ₜL_ice - sources.∂ₜL_frz_c ≈ QRFRZ
+        @test sources.∂ₜB_rim_c == BCCOL && sources.∂ₜB_rim_r == BRCOL
+        @test sources.∂ₜL_rim ≈ sources.∂ₜL_ice + sources.∂ₜL_rim_wet
+        @test sources.∂ₜB_rim ≈ BCCOL + BRCOL + sources.∂ₜB_rim_wet
+        @test sources.∂ₜN_r ≈ sources.∂ₜN_r_shd - NRCOL
+        # Wet growth sheds the rain it does not freeze as drops of 1 mm
+        @test sources.∂ₜN_r_shd ≈ QRSHD / m_l(FT(1e-3)) rtol = 5e-4
     end
 
     # The reference integrates the outer integral adaptively over the same subintervals

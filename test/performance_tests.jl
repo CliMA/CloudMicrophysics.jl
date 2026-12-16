@@ -399,7 +399,11 @@ function benchmark_test(FT)
         if VERSION >= v"1.12"
             quad = P3.GaussLegendre(FT, 6)
             state_coll = P3.P3State(params_P3, quad, L_ice, N_ice, F_rim * L_ice, F_rim * L_ice / ρ_rim)
-            bench_press(@NamedTuple{∂ₜq_c::FT, ∂ₜq_r::FT, ∂ₜN_c::FT, ∂ₜN_r::FT, ∂ₜL_rim::FT, ∂ₜL_ice::FT, ∂ₜB_rim::FT},
+            bench_press(
+                @NamedTuple{
+                    ∂ₜq_c::FT, ∂ₜq_r::FT, ∂ₜN_c::FT, ∂ₜN_r::FT, ∂ₜN_r_shd::FT, ∂ₜL_rim::FT, ∂ₜL_ice::FT,
+                    ∂ₜB_rim::FT, ∂ₜL_frz_c::FT, ∂ₜB_rim_c::FT, ∂ₜB_rim_r::FT, ∂ₜL_rim_wet::FT, ∂ₜB_rim_wet::FT,
+                },
                 P3.bulk_liquid_ice_collision_sources,
                 (
                     sb.pdf_c, sb.pdf_r, aps, tps, ch2022, state_coll,
