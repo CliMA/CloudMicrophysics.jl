@@ -373,15 +373,20 @@ end
         for constraint in CELL_2M_CONSTRAINTS
             args = (constraint, mp, tps, ρ, T, q_tot, x, S_in, D_sed, Δt)
             step = @inferred BMT.coupled_step_2m(args...)
+            @test (@inferred BMT.coupled_step(BMT.Microphysics2Moment(), args...)) === step
             @test step.x_new isa X && step.x_out isa X && step.ΔT isa FT
             @test cell_2m_allocated_after_warmup(BMT.coupled_step_2m, args) == 0
+            @test cell_2m_allocated_after_warmup(BMT.coupled_step, (BMT.Microphysics2Moment(), args...)) == 0
             # passes: one by default, and a count of any integer type
             @test BMT.coupled_step_2m(args..., 1) == step
+            @test BMT.coupled_step(BMT.Microphysics2Moment(), args..., 1) == step
             two = @inferred BMT.coupled_step_2m(args..., 2)
+            @test (@inferred BMT.coupled_step(BMT.Microphysics2Moment(), args..., 2)) === two
             @test two.x_new isa X && two.x_out isa X && two.ΔT isa FT
             @test two.x_new != step.x_new
             @test BMT.coupled_step_2m(args..., Int32(2)) == two
             @test cell_2m_allocated_after_warmup(BMT.coupled_step_2m, (args..., 2)) == 0
+            @test cell_2m_allocated_after_warmup(BMT.coupled_step, (BMT.Microphysics2Moment(), args..., 2)) == 0
             # negative inputs are treated as zero
             clamped = BMT.coupled_step_2m(constraint, mp, tps, ρ, T, q_tot, x, -S_in, -D_sed, Δt)
             @test clamped == BMT.coupled_step_2m(constraint, mp, tps, ρ, T, q_tot, x, zero(x), zero(x), Δt)

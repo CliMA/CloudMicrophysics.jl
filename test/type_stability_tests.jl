@@ -225,28 +225,48 @@ function run_type_stability_tests()
             S_in_2M = X(0, 0, 1e-6, 15)
             D_sed_2M = X(1e-4, 1e-4, 4e-3, 3e-3)
             for constraint in (BMT.FixedDensityEnergy(), BMT.FixedPressureEnthalpy())
-                step_1M = @inferred BMT.coupled_step_1m(
-                    constraint, mp1, tps, ρ[1], T[1], w[1], q_tot[1], q_1M, S_in_1M, D_sed_1M, Δt_2M,
+                step_1M = @inferred BMT.coupled_step(
+                    BMT.Microphysics1Moment(), constraint, mp1, tps, ρ[1], T[1], w[1], q_tot[1], q_1M, S_in_1M,
+                    D_sed_1M, Δt_2M,
                 )
                 @test step_1M.q_new isa Q
+                @test (
+                    @inferred BMT.coupled_step_1m(
+                    constraint, mp1, tps, ρ[1], T[1], w[1], q_tot[1], q_1M, S_in_1M, D_sed_1M, Δt_2M,
+                )
+                ) === step_1M
                 for passes in (1, 2)
-                    step_2M = @inferred BMT.coupled_step_2m(
-                        constraint, mp2_warm, tps, ρ[1], T[1], q_tot[1], x_2M, S_in_2M, D_sed_2M, Δt_2M, passes,
+                    step_2M = @inferred BMT.coupled_step(
+                        BMT.Microphysics2Moment(), constraint, mp2_warm, tps, ρ[1], T[1], q_tot[1], x_2M, S_in_2M,
+                        D_sed_2M, Δt_2M, passes,
                     )
                     @test step_2M.x_new isa X
                     @test step_2M.ΔT isa FT
+                    @test (
+                        @inferred BMT.coupled_step_2m(
+                        constraint, mp2_warm, tps, ρ[1], T[1], q_tot[1], x_2M, S_in_2M, D_sed_2M, Δt_2M, passes,
+                    )
+                    ) === step_2M
                 end
             end
-            steps_1M = BMT.coupled_step_1m.(
-                BMT.FixedDensityEnergy(), Ref(mp1), Ref(tps), ρ, T, w, q_tot,
+            steps_1M = BMT.coupled_step.(
+                BMT.Microphysics1Moment(), BMT.FixedDensityEnergy(), Ref(mp1), Ref(tps), ρ, T, w, q_tot,
                 Ref(q_1M), Ref(S_in_1M), Ref(D_sed_1M), Δt_2M,
             )
             @test eltype(map(s -> s.q_new, steps_1M)) === Q
-            steps_2M = BMT.coupled_step_2m.(
-                BMT.FixedDensityEnergy(), Ref(mp2_warm), Ref(tps), ρ, T, q_tot,
+            @test BMT.coupled_step_1m.(
+                BMT.FixedDensityEnergy(), Ref(mp1), Ref(tps), ρ, T, w, q_tot,
+                Ref(q_1M), Ref(S_in_1M), Ref(D_sed_1M), Δt_2M,
+            ) == steps_1M
+            steps_2M = BMT.coupled_step.(
+                BMT.Microphysics2Moment(), BMT.FixedDensityEnergy(), Ref(mp2_warm), Ref(tps), ρ, T, q_tot,
                 Ref(x_2M), Ref(S_in_2M), Ref(D_sed_2M), Δt_2M, 2,
             )
             @test eltype(map(s -> s.x_new, steps_2M)) === X
+            @test BMT.coupled_step_2m.(
+                BMT.FixedDensityEnergy(), Ref(mp2_warm), Ref(tps), ρ, T, q_tot,
+                Ref(x_2M), Ref(S_in_2M), Ref(D_sed_2M), Δt_2M, 2,
+            ) == steps_2M
 
             # --- 2-Moment (Warm + Ice P3) ---
             mp2_p3 = CMP.Microphysics2MParams(FT; with_ice = true)

@@ -377,12 +377,22 @@ function benchmark_test(FT)
     for constraint in (BMT.FixedDensityEnergy(), BMT.FixedPressureEnthalpy())
         bench_press(
             Step1MType,
-            BMT.coupled_step_1m,
-            (constraint, mp_1m, tps, ρ_air, T_air, FT(0), FT(8e-3), q_1m, S_in_1m, D_sed_1m, Δt_cell),
+            BMT.coupled_step,
+            (CM1M, constraint, mp_1m, tps, ρ_air, T_air, FT(0), FT(8e-3), q_1m, S_in_1m, D_sed_1m, Δt_cell),
             10_000,
         )
     end
+    bench_press(
+        Step1MType,
+        BMT.coupled_step_1m,
+        (
+            BMT.FixedDensityEnergy(), mp_1m, tps, ρ_air, T_air, FT(0), FT(8e-3), q_1m, S_in_1m, D_sed_1m,
+            Δt_cell,
+        ),
+        10_000,
+    )
 
+    CM2M = BMT.Microphysics2Moment()
     mp_2m_warm = CMP.Microphysics2MParams(FT; with_ice = false)
     x_2m = BMT.WarmRain2M(q_liq, FT(5e7), q_rai, FT(3e3))
     S_in_2m = BMT.WarmRain2M(FT(0), FT(1e3), FT(2e-6), FT(30))
@@ -398,17 +408,23 @@ function benchmark_test(FT)
     for constraint in (BMT.FixedDensityEnergy(), BMT.FixedPressureEnthalpy())
         bench_press(
             Step2MType,
-            BMT.coupled_step_2m,
-            (constraint, mp_2m_warm, tps, ρ_air, T_air, FT(8e-3), x_2m, S_in_2m, D_sed_2m, Δt_cell),
+            BMT.coupled_step,
+            (CM2M, constraint, mp_2m_warm, tps, ρ_air, T_air, FT(8e-3), x_2m, S_in_2m, D_sed_2m, Δt_cell),
             8_000,
         )
         bench_press(
             Step2MType,
-            BMT.coupled_step_2m,
-            (constraint, mp_2m_warm, tps, ρ_air, T_air, FT(8e-3), x_2m, S_in_2m, D_sed_2m, Δt_cell, 2),
+            BMT.coupled_step,
+            (CM2M, constraint, mp_2m_warm, tps, ρ_air, T_air, FT(8e-3), x_2m, S_in_2m, D_sed_2m, Δt_cell, 2),
             14_000,
         )
     end
+    bench_press(
+        Step2MType,
+        BMT.coupled_step_2m,
+        (BMT.FixedDensityEnergy(), mp_2m_warm, tps, ρ_air, T_air, FT(8e-3), x_2m, S_in_2m, D_sed_2m, Δt_cell),
+        8_000,
+    )
 
 
 

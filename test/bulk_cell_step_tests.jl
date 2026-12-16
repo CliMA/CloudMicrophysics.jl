@@ -406,8 +406,10 @@ function test_cell_step(FT)
         for constraint in CELL_CONSTRAINTS
             args = (constraint, mp, tps, ρ, T, zero(FT), q_tot, q, S_in, D_sed, Δt)
             step = @inferred BMT.coupled_step_1m(args...)
+            @test (@inferred BMT.coupled_step(BMT.Microphysics1Moment(), args...)) === step
             @test step.q_new isa Q && step.q_out isa Q && step.ΔT isa FT
             @test cell_allocated_after_warmup(BMT.coupled_step_1m, args) == 0
+            @test cell_allocated_after_warmup(BMT.coupled_step, (BMT.Microphysics1Moment(), args...)) == 0
             # negative inputs are treated as zero
             clamped = BMT.coupled_step_1m(constraint, mp, tps, ρ, T, zero(FT), q_tot, q, -S_in, -D_sed, Δt)
             @test clamped == BMT.coupled_step_1m(constraint, mp, tps, ρ, T, zero(FT), q_tot, q, zero(q), zero(q), Δt)
