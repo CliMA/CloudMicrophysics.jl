@@ -63,6 +63,8 @@ export terminal_velocity,
     accretion_snow_rain,
     conv_q_rai_to_q_vap,
     conv_q_sno_to_q_vap,
+    exchange_q_sno_to_q_vap,
+    snow_deposition_blocked,
     conv_q_icl_to_q_lcl,
     conv_q_sno_to_q_rai,
     conv_q_lcl_to_q_icl,
@@ -1163,9 +1165,31 @@ Ventilation factor parameterization follows Seifert and Beheng (2006).
 - `micro`: microphysics state `(; q_tot, q_lcl, q_icl, q_rai, q_sno)`
 - `thermo`: thermodynamic state `(; ρ, T)`
 """
-@inline conv_q_sno_to_q_vap(::Nothing, mp, tps, micro, thermo, sd = nothing) = zero(thermo.T)
+@inline conv_q_sno_to_q_vap(::Nothing, mp, tps, micro, thermo, sd = nothing) =
+    exchange_q_sno_to_q_vap(nothing, mp, tps, micro, thermo, sd).S
 
-@inline function conv_q_sno_to_q_vap(
+@inline conv_q_sno_to_q_vap(
+    opt::CMP.SnowDepositionSublimation,
+    mp,
+    tps,
+    micro,
+    thermo,
+    sd = size_distr_parameters(mp, micro, thermo),
+) = exchange_q_sno_to_q_vap(opt, mp, tps, micro, thermo, sd).S
+
+"""
+    exchange_q_sno_to_q_vap(opt, mp, tps, micro, thermo[, sd])
+
+Return `(; S, deposition_blocked)` for snow vapor deposition and sublimation in one pass:
+- `S`: tendency [kg/kg/s] of [`conv_q_sno_to_q_vap`](@ref) (positive from vapor to snow).
+- `deposition_blocked`: `Bool` of [`snow_deposition_blocked`](@ref), `true` where vapor
+  deposition onto snow is suppressed.
+"""
+@inline function exchange_q_sno_to_q_vap(::Nothing, mp, tps, micro, thermo, sd = nothing)
+    FT = UT.promote_typeof(thermo.ρ, thermo.T, micro.q_tot, micro.q_lcl, micro.q_icl, micro.q_rai, micro.q_sno)
+    return (; S = zero(FT), deposition_blocked = true)
+end
+@inline function exchange_q_sno_to_q_vap(
     opt::CMP.SnowDepositionSublimation,
     mp,
     tps,
@@ -1174,21 +1198,25 @@ Ventilation factor parameterization follows Seifert and Beheng (2006).
     sd = size_distr_parameters(mp, micro, thermo),
 )
     rate = _snow_subl_dep_rate(mp, tps, micro, thermo, sd)
-    return ifelse(_snow_deposition_blocked(opt, tps, micro, thermo), min(0, rate), rate)
+    deposition_blocked = snow_deposition_blocked(opt, tps, micro, thermo)
+    S = ifelse(deposition_blocked, min(zero(rate), rate), rate)
+    return (; S, deposition_blocked)
 end
 
 """
-    _snow_deposition_blocked(opt, tps, micro, thermo)
+    snow_deposition_blocked(opt, tps, micro, thermo)
 
-`true` where the snow option `opt` allows sublimation only: everywhere for `SublimationOnly`, above
-freezing for `DepositionAndSublimation` (ice does not grow by vapor deposition in the melting regime,
-even if the air is supersaturated over ice), and for `DepositionWithoutCloudCondensate` also where
-cloud liquid or cloud ice (`q_lcl`, `q_icl` [kg/kg]) exceeds the specific humidity minimum of `tps`.
+Return `true` where the snow option `opt` suppresses vapor deposition onto snow: always
+`true` for `nothing` (process disabled) and `SublimationOnly`, above freezing for
+`DepositionAndSublimation` (ice does not grow by vapor deposition in the melting regime,
+even if the air is supersaturated over ice), and for `DepositionWithoutCloudCondensate`
+also where cloud liquid or cloud ice (`q_lcl`, `q_icl` [kg/kg]) exceeds the specific
+humidity minimum of `tps`.
 """
-@inline _snow_deposition_blocked(::Nothing, tps, micro, thermo) = false
-@inline _snow_deposition_blocked(::CMP.SublimationOnly, tps, micro, thermo) = true
-@inline _snow_deposition_blocked(::CMP.DepositionAndSublimation, tps, micro, thermo) = thermo.T > TDI.T_freeze(tps)
-@inline _snow_deposition_blocked(::CMP.DepositionWithoutCloudCondensate, tps, micro, thermo) =
+@inline snow_deposition_blocked(::Nothing, tps, micro, thermo) = true
+@inline snow_deposition_blocked(::CMP.SublimationOnly, tps, micro, thermo) = true
+@inline snow_deposition_blocked(::CMP.DepositionAndSublimation, tps, micro, thermo) = thermo.T > TDI.T_freeze(tps)
+@inline snow_deposition_blocked(::CMP.DepositionWithoutCloudCondensate, tps, micro, thermo) =
     (thermo.T > TDI.T_freeze(tps)) | (max(micro.q_lcl, micro.q_icl) > TDI.TD.Parameters.q_min(tps))
 
 """Internal helper: snow sublimation/deposition physics kernel."""
