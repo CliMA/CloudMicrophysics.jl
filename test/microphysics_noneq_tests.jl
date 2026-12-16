@@ -122,7 +122,7 @@ function test_microphysics_noneq(FT)
         τ = CMNe.τ_vap_to_q_icl(opt, mp_fit, tps, micro, (; ρ, T))
         TT.@test τ == CMNe.τ_relax(ice, aps, fit, micro.q_icl, T, ρ)
         TT.@test _conv(micro.q_tot, micro.q_icl, ρ, T) ==
-                 CMNe._conv_q_vap_to_q_icl_const(τ, tps, micro, (; ρ, T))
+                 CMNe.conv_q_vap_to_q_icl(τ, tps, micro, (; ρ, T))
 
         # deposition per unit supersaturation is faster at colder temperatures (more crystals)
         T2 = FT(273 - 20)
@@ -177,7 +177,7 @@ function test_microphysics_noneq(FT)
         #! format: off
         # Test helpers (call the timescale kernels directly with an explicit τ)
         T_hom = FT(233)
-        _conv_lcl(q_tot, q_lcl, q_icl, ρ, T) = CMNe._conv_q_vap_to_q_lcl_const(
+        _conv_lcl(q_tot, q_lcl, q_icl, ρ, T) = CMNe.conv_q_vap_to_q_lcl(
             FT(10),
             tps,
             (; q_tot, q_lcl, q_icl, q_rai = FT(0), q_sno = FT(0)),
@@ -185,7 +185,7 @@ function test_microphysics_noneq(FT)
             T_hom,
         )
 
-        _conv_icl(q_tot, q_lcl, q_icl, ρ, T) = CMNe._conv_q_vap_to_q_icl_const(
+        _conv_icl(q_tot, q_lcl, q_icl, ρ, T) = CMNe.conv_q_vap_to_q_icl(
             FT(10),
             tps,
             (; q_tot, q_lcl, q_icl, q_rai = FT(0), q_sno = FT(0)),
@@ -248,7 +248,7 @@ function test_microphysics_noneq(FT)
         # Faster sublimation (smaller τ_relax) should give a larger magnitude sublimation rate
         # We test by calling the constant-timescale kernel with different τ values
         function _conv_icl_custom(τ, q_tot, q_lcl, q_icl, ρ, T)
-            CMNe._conv_q_vap_to_q_icl_const(
+            CMNe.conv_q_vap_to_q_icl(
                 τ,
                 tps,
                 (; q_tot, q_lcl, q_icl, q_rai = FT(0), q_sno = FT(0)),
@@ -439,6 +439,62 @@ function test_microphysics_noneq(FT)
         TT.@test vt_low < vel_low.v_max
         TT.@test vt_low ≈ vel_low.v_max rtol = 1e-4
         TT.@test CMNe.terminal_velocity(ice, vel_low, ρ, FT(0)) == FT(0)
+    end
+
+    TT.@testset "Solver relaxation descriptors, 2M overloads, and deposition limits" begin
+        ρ = FT(0.9)
+        mp_2m = CMP.Microphysics2MParams(FT; with_ice = false)
+        micro = (; q_tot = FT(8e-3), q_lcl = FT(2e-4), q_icl = FT(1e-4), q_rai = FT(0), q_sno = FT(0))
+        thermo = (; ρ, T = FT(258))
+        TT.@test (TT.@inferred CMNe.conv_q_vap_to_q_lcl(mp_2m.warm_rain.condevap, tps, micro, thermo)) ===
+                 CMNe.conv_q_vap_to_q_lcl(mp_2m.warm_rain.condevap.τ_relax, tps, micro, thermo)
+        TT.@test (TT.@inferred CMNe.conv_q_vap_to_q_icl(mp_2m.warm_rain.subdep, tps, micro, thermo)) ===
+                 CMNe.conv_q_vap_to_q_icl(mp_2m.warm_rain.subdep.τ_relax, tps, micro, thermo)
+
+        # Cloud liquid relaxation descriptor: active vs homogeneous-freezing vs disabled
+        mp_lcl = CMP.Microphysics1MParams(FT)
+        mp_no_lcl = CMP.Microphysics1MParams(FT; cloud_liquid_formation = nothing)
+        T_hom = CMP.process_params(mp_lcl, CMP.CloudLiquidFormation()).T_hom
+        for (T_test, expect_blocked) in ((FT(260), false), (T_hom - FT(5), true))
+            th = (; ρ, T = T_test)
+            rel = TT.@inferred CMNe.relaxation_q_vap_to_q_lcl(CMP.CloudLiquidFormation(), mp_lcl, tps, micro, th)
+            TT.@test rel.S === CMNe.conv_q_vap_to_q_lcl(CMP.CloudLiquidFormation(), mp_lcl, tps, micro, th)
+            TT.@test rel.τ === CMNe.τ_vap_to_q_lcl(CMP.CloudLiquidFormation(), mp_lcl, tps, micro, th)
+            TT.@test rel.condensation_blocked === expect_blocked
+        end
+        rel_off = TT.@inferred CMNe.relaxation_q_vap_to_q_lcl(nothing, mp_no_lcl, tps, micro, thermo)
+        TT.@test rel_off === (; S = zero(FT), τ = FT(Inf), condensation_blocked = true)
+
+        # Cloud ice relaxation descriptor and deposition limits across all options
+        T_freeze = TDI.T_freeze(tps)
+        for opt in (
+            nothing,
+            CMP.ConstantTimescale(),
+            CMP.PrescribedIceNumber(),
+            CMP.TemperatureDependent(),
+            CMP.TemperatureDependentIceNumber(),
+        )
+            mp_i = CMP.Microphysics1MParams(FT; cloud_ice_formation = opt)
+            lims = TT.@inferred CMNe.ice_deposition_limits(opt, mp_i, tps)
+            if opt isa CMP.TemperatureDependentIceNumber
+                fit_i = CMP.process_params(mp_i, opt)
+                TT.@test lims === (; T_dep_max = fit_i.T_dep_max, T_vap_nuc = fit_i.T_vap_nuc)
+            else
+                TT.@test lims === (; T_dep_max = T_freeze, T_vap_nuc = T_freeze)
+            end
+            for T_test in (FT(245), FT(265), T_freeze + FT(3))
+                th = (; ρ, T = T_test)
+                rel = TT.@inferred CMNe.relaxation_q_vap_to_q_icl(opt, mp_i, tps, micro, th)
+                TT.@test rel.S === CMNe.conv_q_vap_to_q_icl(opt, mp_i, tps, micro, th)
+                TT.@test rel.τ === CMNe.τ_vap_to_q_icl(opt, mp_i, tps, micro, th)
+                TT.@test rel.τ_reverse === CMNe.τ_reverse_vap_to_q_icl(opt, mp_i, tps, micro, th)
+                TT.@test rel.deposition_blocked ===
+                         (TT.@inferred CMNe.ice_deposition_blocked(opt, mp_i, tps, T_test, micro.q_lcl))
+                if isnothing(opt) || T_test > T_freeze
+                    TT.@test rel.deposition_blocked
+                end
+            end
+        end
     end
 end
 

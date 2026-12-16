@@ -13,8 +13,14 @@ MicrophysicsNonEq.conv_q_vap_to_q_lcl
 MicrophysicsNonEq.conv_q_vap_to_q_icl
 MicrophysicsNonEq.τ_vap_to_q_lcl
 MicrophysicsNonEq.τ_vap_to_q_icl
+MicrophysicsNonEq.τ_reverse_vap_to_q_icl
+MicrophysicsNonEq.relaxation_q_vap_to_q_lcl
+MicrophysicsNonEq.relaxation_q_vap_to_q_icl
+MicrophysicsNonEq.conv_and_τ_vap_to_q_icl
 MicrophysicsNonEq.ice_number_concentration
 MicrophysicsNonEq.INP_limiter
+MicrophysicsNonEq.ice_deposition_limits
+MicrophysicsNonEq.ice_deposition_blocked
 MicrophysicsNonEq.terminal_velocity
 MicrophysicsNonEq.dqcld_dT
 MicrophysicsNonEq.gamma_helper
@@ -59,6 +65,8 @@ Microphysics1M.accretion
 Microphysics1M.accretion_snow_rain
 Microphysics1M.conv_q_rai_to_q_vap
 Microphysics1M.conv_q_sno_to_q_vap
+Microphysics1M.exchange_q_sno_to_q_vap
+Microphysics1M.snow_deposition_blocked
 Microphysics1M.conv_q_icl_to_q_lcl
 Microphysics1M.conv_q_sno_to_q_rai
 Microphysics1M.conv_q_lcl_to_q_icl

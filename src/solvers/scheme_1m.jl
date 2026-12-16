@@ -74,28 +74,15 @@ two exchanges of the precipitation with the vapor.
 """
 @inline function _vapor_source_terms(mp::CMP.Microphysics1MParams, tps, (; micro, thermo, sd))
     procs = mp.processes
-    (; ρ, T) = thermo
-    FT = UT.promote_typeof(ρ, T, values(micro)...)
-    (S_icl, τ_icl, τ_icl_rev) =
-        CMNonEq._conv_τ_τ_reverse_vap_to_q_icl(procs.cloud_ice_formation, mp, tps, micro, thermo)
+    lcl = CMNonEq.relaxation_q_vap_to_q_lcl(procs.cloud_liquid_formation, mp, tps, micro, thermo)
+    icl = CMNonEq.relaxation_q_vap_to_q_icl(procs.cloud_ice_formation, mp, tps, micro, thermo)
+    rai_S = CM1.conv_q_rai_to_q_vap(procs.rain_condensation_evaporation, mp, tps, micro, thermo, sd)
+    sno = CM1.exchange_q_sno_to_q_vap(procs.snow_deposition_sublimation, mp, tps, micro, thermo, sd)
     return (;
-        S_phase_change_vap_lcl = VaporRelaxation(:q_lcl,
-            CMNonEq.conv_q_vap_to_q_lcl(procs.cloud_liquid_formation, mp, tps, micro, thermo),
-            CMNonEq.τ_vap_to_q_lcl(procs.cloud_liquid_formation, mp, tps, micro, thermo),
-        ),
-        S_phase_change_vap_icl = VaporRelaxation(:q_icl, S_icl, τ_icl,
-            CMNonEq.INP_limiter(
-                one(FT), tps, T; micro.q_lcl, CMNonEq._ice_deposition_limits(procs.cloud_ice_formation, mp)...,
-            ),
-            τ_icl_rev,
-        ),
-        S_phase_change_vap_rai = VaporExchange(:q_rai,
-            CM1.conv_q_rai_to_q_vap(procs.rain_condensation_evaporation, mp, tps, micro, thermo, sd),
-        ),
-        S_phase_change_vap_sno = VaporExchange(:q_sno,
-            CM1.conv_q_sno_to_q_vap(procs.snow_deposition_sublimation, mp, tps, micro, thermo, sd),
-            CM1._snow_deposition_blocked(procs.snow_deposition_sublimation, tps, micro, thermo),
-        ),
+        S_phase_change_vap_lcl = VaporRelaxation(:q_lcl, lcl.S, lcl.τ),
+        S_phase_change_vap_icl = VaporRelaxation(:q_icl, icl.S, icl.τ, icl.deposition_blocked, icl.τ_reverse),
+        S_phase_change_vap_rai = VaporExchange(:q_rai, rai_S),
+        S_phase_change_vap_sno = VaporExchange(:q_sno, sno.S, sno.deposition_blocked),
     )
 end
 
@@ -612,13 +599,7 @@ end
     liq_inactive || return false
 
     cif = procs.cloud_ice_formation
-    isnothing(cif) && return true
-    ice_blocked = CMNonEq.INP_limiter(
-        one(T), tps, T;
-        q_lcl = zero(T),
-        CMNonEq._ice_deposition_limits(cif, mp)...,
-    )
-    return ice_blocked ||
+    return CMNonEq.ice_deposition_blocked(cif, mp, tps, T) ||
            (qᵥ <= TDI.saturation_vapor_specific_content_over_ice(tps, T, ρ))
 end
 

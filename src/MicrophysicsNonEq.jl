@@ -22,7 +22,12 @@ export conv_q_vap_to_q_lcl
 export conv_q_vap_to_q_icl
 export τ_vap_to_q_lcl
 export τ_vap_to_q_icl
+export τ_reverse_vap_to_q_icl
+export relaxation_q_vap_to_q_lcl
+export relaxation_q_vap_to_q_icl
 export INP_limiter
+export ice_deposition_limits
+export ice_deposition_blocked
 export dqcld_dT
 export gamma_helper
 
@@ -126,12 +131,36 @@ the specific humidity minimum of `tps`).
     return ((T > T_dep_max) | ((T > T_vap_nuc) & no_liquid)) & (tendency > zero(tendency))
 end
 
-# Deposition temperature limits of the cloud ice formation `opt`, as keyword arguments
-@inline function _ice_deposition_limits(opt::CMP.TemperatureDependentIceNumber, mp)
+"""
+    ice_deposition_limits(opt, mp, tps)
+
+Return `(; T_dep_max, T_vap_nuc)` [K] for the cloud ice formation option `opt`
+(used by [`INP_limiter`](@ref) and [`ice_deposition_blocked`](@ref)): above `T_dep_max`,
+cloud ice does not form by vapor deposition, and above `T_vap_nuc` it forms by deposition
+only in the presence of cloud liquid. For `TemperatureDependentIceNumber` these come from
+its `IceNumberTemperatureFit` parameters; for all other options both equal the freezing
+temperature of `tps`.
+"""
+@inline function ice_deposition_limits(opt::CMP.TemperatureDependentIceNumber, mp, tps)
     fit = CMP.process_params(mp, opt)
     return (; fit.T_dep_max, fit.T_vap_nuc)
 end
-@inline _ice_deposition_limits(opt, mp) = (;)
+@inline function ice_deposition_limits(opt, mp, tps)
+    T_freeze = TDI.T_freeze(tps)
+    return (; T_dep_max = T_freeze, T_vap_nuc = T_freeze)
+end
+
+"""
+    ice_deposition_blocked(opt, mp, tps, T, q_lcl = zero(T))
+
+Return `true` when vapor deposition onto cloud ice is suppressed at temperature `T` [K]
+and cloud liquid specific content `q_lcl` [kg/kg]: always `true` when `opt === nothing`
+(cloud ice formation disabled), and otherwise given by [`INP_limiter`](@ref) with the
+temperature thresholds of [`ice_deposition_limits`](@ref).
+"""
+@inline ice_deposition_blocked(::Nothing, mp, tps, T, q_lcl = zero(T)) = true
+@inline ice_deposition_blocked(opt, mp, tps, T, q_lcl = zero(T)) =
+    INP_limiter(one(T), tps, T; q_lcl, ice_deposition_limits(opt, mp, tps)...)
 
 """
     homogeneous_limiter(tendency, T, T_hom)
@@ -174,17 +203,28 @@ Computes the thermodynamic adjustment factor Γ.
     return 1 + (L / cₚ_air) * dqcld_dT
 end
 
+@inline _state_type(micro, thermo) =
+    UT.promote_typeof(thermo.ρ, thermo.T, micro.q_tot, micro.q_lcl, micro.q_icl, micro.q_rai, micro.q_sno)
+
 """
     conv_q_vap_to_q_lcl(opt::CloudLiquidFormation, mp, tps, micro, thermo)
     conv_q_vap_to_q_lcl(::Nothing, mp, tps, micro, thermo)
+    conv_q_vap_to_q_lcl(condevap::CondEvap2M, tps, micro, thermo)
+    conv_q_vap_to_q_lcl(τ::Real, tps, micro, thermo; T_hom = -Inf)
 
 Computes cloud liquid tendency from condensation and evaporation using the formulation from
 Morrison & Grabowski (2008), https://doi.org/10.1175/2007JAS2374.1, and
 Morrison & Milbrandt (2015), https://doi.org/10.1175/JAS-D-14-0065.1.
 
+The 5-argument methods dispatch on the 1-moment `CloudLiquidFormation` option (or `nothing`
+when disabled); the 4-argument methods evaluate the relaxation directly for 2-moment
+`CondEvap2M` parameters or an explicit relaxation timescale `τ` [s] (excluding `Γ`) with
+optional homogeneous-freezing temperature cutoff `T_hom` [K].
+
 # Arguments
 - `opt`: `CloudLiquidFormation()` or `nothing` (disabled)
 - `mp`: 1-moment microphysics parameters
+- `condevap` / `τ`: 2-moment `CondEvap2M` parameters or constant relaxation timescale [s]
 - `tps`: thermodynamics parameters
 - `micro`: microphysics state `(; q_tot, q_lcl, q_icl, q_rai, q_sno)`
 - `thermo`: thermodynamic state `(; ρ, T)`
@@ -192,15 +232,15 @@ Morrison & Milbrandt (2015), https://doi.org/10.1175/JAS-D-14-0065.1.
 # Returns
 - Cloud condensate tendency [kg/kg/s]
 """
-@inline conv_q_vap_to_q_lcl(::Nothing, mp, tps, micro, thermo) = zero(thermo.T)
+@inline conv_q_vap_to_q_lcl(::Nothing, mp, tps, micro, thermo) = zero(_state_type(micro, thermo))
 @inline function conv_q_vap_to_q_lcl(
     opt::CMP.CloudLiquidFormation, mp, tps::TDI.PS, micro, thermo)
     (; τ_relax, T_hom) = CMP.process_params(mp, opt)
-    return _conv_q_vap_to_q_lcl_const(τ_relax, tps, micro, thermo; T_hom)
+    return conv_q_vap_to_q_lcl(τ_relax, tps, micro, thermo; T_hom)
 end
-
-# Kernel for `conv_q_vap_to_q_lcl` with a constant relaxation timescale `τ`.
-@inline function _conv_q_vap_to_q_lcl_const(τ, tps::TDI.PS, micro, thermo; T_hom = typeof(τ)(-Inf))
+@inline conv_q_vap_to_q_lcl((; τ_relax)::CMP.CondEvap2M, tps::TDI.PS, micro, thermo) =
+    conv_q_vap_to_q_lcl(τ_relax, tps, micro, thermo)
+@inline function conv_q_vap_to_q_lcl(τ::Real, tps::TDI.PS, micro, thermo; T_hom = typeof(τ)(-Inf))
     (; q_tot, q_lcl, q_icl, q_rai, q_sno) = micro
     (; ρ, T) = thermo
 
@@ -230,20 +270,50 @@ end
 end
 
 """
+    relaxation_q_vap_to_q_lcl(opt, mp, tps, micro, thermo)
+
+Return `(; S, τ, condensation_blocked)` for 1-moment cloud liquid condensation and
+evaporation in one pass:
+- `S`: tendency [kg/kg/s] of [`conv_q_vap_to_q_lcl`](@ref) (positive from vapor to liquid).
+- `τ`: relaxation timescale without `Γ` [s] of [`τ_vap_to_q_lcl`](@ref), `Inf` when disabled.
+- `condensation_blocked`: `true` when `opt === nothing` or `thermo.T < T_hom` (homogeneous
+  freezing suppresses condensation).
+"""
+@inline function relaxation_q_vap_to_q_lcl(::Nothing, mp, tps, micro, thermo)
+    FT = _state_type(micro, thermo)
+    return (; S = zero(FT), τ = FT(Inf), condensation_blocked = true)
+end
+@inline function relaxation_q_vap_to_q_lcl(
+    opt::CMP.CloudLiquidFormation, mp, tps::TDI.PS, micro, thermo,
+)
+    (; τ_relax, T_hom) = CMP.process_params(mp, opt)
+    S = conv_q_vap_to_q_lcl(τ_relax, tps, micro, thermo; T_hom)
+    return (; S, τ = oftype(S, τ_relax), condensation_blocked = thermo.T < T_hom)
+end
+
+"""
     conv_q_vap_to_q_icl(opt::ConstantTimescale, mp, tps, micro, thermo)
     conv_q_vap_to_q_icl(opt::PrescribedIceNumber, mp, tps, micro, thermo)
     conv_q_vap_to_q_icl(opt::TemperatureDependent, mp, tps, micro, thermo)
     conv_q_vap_to_q_icl(opt::TemperatureDependentIceNumber, mp, tps, micro, thermo)
     conv_q_vap_to_q_icl(::Nothing, mp, tps, micro, thermo)
+    conv_q_vap_to_q_icl(subdep::SubDep2M, tps, micro, thermo)
+    conv_q_vap_to_q_icl(τ::Real, tps, micro, thermo; limits...)
 
 Computes cloud ice tendency from deposition and sublimation using the formulation from
 Morrison & Grabowski (2008), https://doi.org/10.1175/2007JAS2374.1, and
 Morrison & Milbrandt (2015), https://doi.org/10.1175/JAS-D-14-0065.1.
 
+The 5-argument methods dispatch on the 1-moment `CloudIceFormation` option (or `nothing`
+when disabled); the 4-argument methods evaluate the relaxation directly for 2-moment
+`SubDep2M` parameters or an explicit relaxation timescale `τ` [s] (excluding `Γ`), with
+optional keyword thresholds `T_dep_max` and `T_vap_nuc` forwarded to [`INP_limiter`](@ref).
+
 # Arguments
 - `opt`: `ConstantTimescale()`, `PrescribedIceNumber()`, `TemperatureDependent()`,
   `TemperatureDependentIceNumber()`, or `nothing` (disabled)
 - `mp`: 1-moment microphysics parameters
+- `subdep` / `τ`: 2-moment `SubDep2M` parameters or constant relaxation timescale [s]
 - `tps`: thermodynamics parameters
 - `micro`: microphysics state `(; q_tot, q_lcl, q_icl, q_rai, q_sno)`
 - `thermo`: thermodynamic state `(; ρ, T)`
@@ -251,42 +321,19 @@ Morrison & Milbrandt (2015), https://doi.org/10.1175/JAS-D-14-0065.1.
 # Returns
 - Cloud condensate tendency [kg/kg/s]
 """
-@inline conv_q_vap_to_q_icl(::Nothing, mp, tps, micro, thermo) = zero(thermo.T)
+@inline conv_q_vap_to_q_icl(::Nothing, mp, tps, micro, thermo) = zero(_state_type(micro, thermo))
 @inline function conv_q_vap_to_q_icl(
     opt::CMP.ConstantTimescale, mp, tps::TDI.PS, micro, thermo)
     (; τ_relax) = CMP.process_params(mp, opt)
-    return _conv_q_vap_to_q_icl_const(τ_relax, tps, micro, thermo)
+    return conv_q_vap_to_q_icl(τ_relax, tps, micro, thermo)
 end
 @inline conv_q_vap_to_q_icl(
-    opt::CMP.PrescribedIceNumber, mp, tps::TDI.PS, micro, thermo,
-) = first(_conv_τ_τ_reverse_vap_to_q_icl(opt, mp, tps, micro, thermo))
-@inline conv_q_vap_to_q_icl(opt::CMP.TemperatureDependentIceNumber, mp, tps::TDI.PS, micro, thermo) =
-    first(conv_and_τ_vap_to_q_icl(opt, mp, tps, micro, thermo))
-
-"""
-    conv_and_τ_vap_to_q_icl(opt, mp, tps, micro, thermo)
-
-The rate of `conv_q_vap_to_q_icl` and the timescale of `τ_vap_to_q_icl` at one
-state, `(S, τ)` [kg/kg/s, s]. With `TemperatureDependentIceNumber` the ice
-number concentration and the relaxation timescale that both use are evaluated
-once.
-"""
-@inline conv_and_τ_vap_to_q_icl(opt, mp, tps::TDI.PS, micro, thermo) =
-    (conv_q_vap_to_q_icl(opt, mp, tps, micro, thermo), τ_vap_to_q_icl(opt, mp, tps, micro, thermo))
-@inline function conv_and_τ_vap_to_q_icl(opt::CMP.TemperatureDependentIceNumber, mp, tps::TDI.PS, micro, thermo)
-    (; q_tot, q_lcl, q_icl, q_rai, q_sno) = micro
-    (; ρ, T) = thermo
-    limits = _ice_deposition_limits(opt, mp)
-    τ = τ_relax(mp.cloud.ice, mp.air_properties, CMP.process_params(mp, opt), q_icl, T, ρ)
-    S = _conv_q_vap_to_q_icl_const(τ, tps, micro, thermo; limits...)
-    sat_excess =
-        TDI.q_vap(q_tot, q_lcl + q_rai, q_icl + q_sno) - TDI.saturation_vapor_specific_content_over_ice(tps, thermo)
-    blocked = INP_limiter(sat_excess, tps, T; q_lcl, limits...)
-    return (S, ifelse(blocked, oftype(τ, Inf), τ))
-end
-
-# Kernel for `conv_q_vap_to_q_icl` with a constant relaxation timescale `τ`
-@inline function _conv_q_vap_to_q_icl_const(τ, tps::TDI.PS, micro, thermo; limits...)
+    opt::Union{CMP.PrescribedIceNumber, CMP.TemperatureDependent, CMP.TemperatureDependentIceNumber},
+    mp, tps::TDI.PS, micro, thermo,
+) = relaxation_q_vap_to_q_icl(opt, mp, tps, micro, thermo).S
+@inline conv_q_vap_to_q_icl((; τ_relax)::CMP.SubDep2M, tps::TDI.PS, micro, thermo) =
+    conv_q_vap_to_q_icl(τ_relax, tps, micro, thermo)
+@inline function conv_q_vap_to_q_icl(τ::Real, tps::TDI.PS, micro, thermo; limits...)
     (; q_tot, q_lcl, q_icl, q_rai, q_sno) = micro
     (; ρ, T) = thermo
 
@@ -314,22 +361,61 @@ end
     limiter = INP_limiter(tendency, tps, T; q_lcl, limits...)
     return ifelse(limiter, zero(tendency), tendency)
 end
-@inline conv_q_vap_to_q_icl(
-    opt::CMP.TemperatureDependent, mp, tps::TDI.PS, micro, thermo,
-) = first(_conv_τ_τ_reverse_vap_to_q_icl(opt, mp, tps, micro, thermo))
 
-# Return `(S, τ, τ_reverse)` [kg/kg/s, s, s] in a single pass so `_vapor_source_terms` evaluates
-# `τ_relax` and saturation once per state for every cloud-ice formation option.
-@inline function _conv_τ_τ_reverse_vap_to_q_icl(opt, mp, tps::TDI.PS, micro, thermo)
-    (S, τ) = conv_and_τ_vap_to_q_icl(opt, mp, tps, micro, thermo)
-    return (S, τ, τ)
+"""
+    relaxation_q_vap_to_q_icl(opt, mp, tps, micro, thermo)
+
+Return `(; S, τ, τ_reverse, deposition_blocked)` for 1-moment cloud ice deposition and
+sublimation in one pass, evaluating `τ_relax` and saturation once per state:
+- `S`: tendency [kg/kg/s] of [`conv_q_vap_to_q_icl`](@ref) (positive from vapor to ice).
+- `τ`: relaxation timescale in the direction of `S` without `Γ` [s] ([`τ_vap_to_q_icl`](@ref)),
+  `Inf` when disabled or when deposition is suppressed in supersaturated air under
+  `TemperatureDependentIceNumber`.
+- `τ_reverse`: relaxation timescale in the opposite direction without `Γ` [s]
+  ([`τ_reverse_vap_to_q_icl`](@ref)), differing from `τ` for `TemperatureDependent`.
+- `deposition_blocked`: `Bool` of [`ice_deposition_blocked`](@ref), `true` where vapor
+  deposition onto cloud ice is suppressed.
+"""
+@inline function relaxation_q_vap_to_q_icl(::Nothing, mp, tps, micro, thermo)
+    FT = _state_type(micro, thermo)
+    return (; S = zero(FT), τ = FT(Inf), τ_reverse = FT(Inf), deposition_blocked = true)
 end
-@inline function _conv_τ_τ_reverse_vap_to_q_icl(::CMP.PrescribedIceNumber, mp, tps::TDI.PS, micro, thermo)
-    τ = τ_relax(mp.cloud.ice, mp.air_properties, micro.q_icl, thermo.ρ)
-    S = _conv_q_vap_to_q_icl_const(τ, tps, micro, thermo)
-    return (S, τ, τ)
+@inline function relaxation_q_vap_to_q_icl(
+    opt::CMP.ConstantTimescale, mp, tps::TDI.PS, micro, thermo,
+)
+    (; τ_relax) = CMP.process_params(mp, opt)
+    S = conv_q_vap_to_q_icl(τ_relax, tps, micro, thermo)
+    τ = oftype(S, τ_relax)
+    deposition_blocked = ice_deposition_blocked(opt, mp, tps, thermo.T, micro.q_lcl)
+    return (; S, τ, τ_reverse = τ, deposition_blocked)
 end
-@inline function _conv_τ_τ_reverse_vap_to_q_icl(opt::CMP.TemperatureDependent, mp, tps::TDI.PS, micro, thermo)
+@inline function relaxation_q_vap_to_q_icl(
+    opt::CMP.PrescribedIceNumber, mp, tps::TDI.PS, micro, thermo,
+)
+    τ_raw = τ_relax(mp.cloud.ice, mp.air_properties, micro.q_icl, thermo.ρ)
+    S = conv_q_vap_to_q_icl(τ_raw, tps, micro, thermo)
+    τ = oftype(S, τ_raw)
+    deposition_blocked = ice_deposition_blocked(opt, mp, tps, thermo.T, micro.q_lcl)
+    return (; S, τ, τ_reverse = τ, deposition_blocked)
+end
+@inline function relaxation_q_vap_to_q_icl(
+    opt::CMP.TemperatureDependentIceNumber, mp, tps::TDI.PS, micro, thermo,
+)
+    (; q_tot, q_lcl, q_icl, q_rai, q_sno) = micro
+    (; ρ, T) = thermo
+    limits = ice_deposition_limits(opt, mp, tps)
+    τ_raw = τ_relax(mp.cloud.ice, mp.air_properties, CMP.process_params(mp, opt), q_icl, T, ρ)
+    S = conv_q_vap_to_q_icl(τ_raw, tps, micro, thermo; limits...)
+    sat_excess =
+        TDI.q_vap(q_tot, q_lcl + q_rai, q_icl + q_sno) - TDI.saturation_vapor_specific_content_over_ice(tps, thermo)
+    deposition_blocked = ice_deposition_blocked(opt, mp, tps, T, q_lcl)
+    blocked = deposition_blocked & (sat_excess > zero(sat_excess))
+    τ = oftype(S, ifelse(blocked, oftype(τ_raw, Inf), τ_raw))
+    return (; S, τ, τ_reverse = τ, deposition_blocked)
+end
+@inline function relaxation_q_vap_to_q_icl(
+    opt::CMP.TemperatureDependent, mp, tps::TDI.PS, micro, thermo,
+)
     (; q_tot, q_lcl, q_icl, q_rai, q_sno) = micro
     (; ρ, T) = thermo
     pp = CMP.process_params(mp, opt)
@@ -347,15 +433,29 @@ end
 
     sat_excess = qᵥ - qᵥ_sat_ice
     is_subsat = sat_excess < 0
-    # Sublimation is bounded as in `_conv_q_vap_to_q_icl_const`.
+    # Sublimation is bounded as in `conv_q_vap_to_q_icl(τ, ...)`.
     tendency = ifelse(
         is_subsat,
         -min(-sat_excess, Γᵢ * max(0, q_icl)) / (τ_sub * Γᵢ),
         sat_excess / (τ_dep * Γᵢ),
     )
-    limiter = INP_limiter(tendency, tps, T)
-    S = ifelse(limiter, zero(tendency), tendency)
-    return (S, ifelse(is_subsat, τ_sub, τ_dep), ifelse(is_subsat, τ_dep, τ_sub))
+    deposition_blocked = ice_deposition_blocked(opt, mp, tps, T, q_lcl)
+    S = ifelse(deposition_blocked & (tendency > zero(tendency)), zero(tendency), tendency)
+    τ = oftype(S, ifelse(is_subsat, τ_sub, τ_dep))
+    τ_reverse = oftype(S, ifelse(is_subsat, τ_dep, τ_sub))
+    return (; S, τ, τ_reverse, deposition_blocked)
+end
+
+"""
+    conv_and_τ_vap_to_q_icl(opt, mp, tps, micro, thermo)
+
+The rate of `conv_q_vap_to_q_icl` and the timescale of `τ_vap_to_q_icl` at one
+state, `(S, τ)` [kg/kg/s, s]; see [`relaxation_q_vap_to_q_icl`](@ref) for the full
+relaxation descriptor including `τ_reverse` and `deposition_blocked`.
+"""
+@inline function conv_and_τ_vap_to_q_icl(opt, mp, tps::TDI.PS, micro, thermo)
+    (; S, τ) = relaxation_q_vap_to_q_icl(opt, mp, tps, micro, thermo)
+    return (S, τ)
 end
 
 """
@@ -381,7 +481,7 @@ concentration (τ of a few seconds).
 - `micro`: microphysics state `(; q_tot, q_lcl, q_icl, q_rai, q_sno)`
 - `thermo`: thermodynamic state `(; ρ, T)`
 """
-@inline τ_vap_to_q_lcl(::Nothing, mp, tps::TDI.PS, micro, thermo) = typeof(thermo.T)(Inf)
+@inline τ_vap_to_q_lcl(::Nothing, mp, tps::TDI.PS, micro, thermo) = _state_type(micro, thermo)(Inf)
 @inline τ_vap_to_q_lcl(opt::CMP.CloudLiquidFormation, mp, tps::TDI.PS, micro, thermo) =
     CMP.process_params(mp, opt).τ_relax
 
@@ -403,7 +503,7 @@ for how the timescale is used.
 - `micro`: microphysics state `(; q_tot, q_lcl, q_icl, q_rai, q_sno)`
 - `thermo`: thermodynamic state `(; ρ, T)`
 """
-@inline τ_vap_to_q_icl(::Nothing, mp, tps::TDI.PS, micro, thermo) = typeof(thermo.T)(Inf)
+@inline τ_vap_to_q_icl(::Nothing, mp, tps::TDI.PS, micro, thermo) = _state_type(micro, thermo)(Inf)
 @inline τ_vap_to_q_icl(opt::CMP.ConstantTimescale, mp, tps::TDI.PS, micro, thermo) =
     CMP.process_params(mp, opt).τ_relax
 @inline τ_vap_to_q_icl(::CMP.PrescribedIceNumber, mp, tps::TDI.PS, micro, thermo) =

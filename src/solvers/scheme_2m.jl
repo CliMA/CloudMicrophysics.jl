@@ -81,7 +81,7 @@ The rates of the 2-moment warm rain processes at a state, with the arguments of
 
     micro_mock = (; q_tot, q_lcl, q_icl = q_ice, q_rai, q_sno = zero(q_ice))
     thermo_mock = (; ρ, T)
-    ∂ₜq_lcl_cond = CMNonEq._conv_q_vap_to_q_lcl_const(τ_cond, tps, micro_mock, thermo_mock)
+    ∂ₜq_lcl_cond = CMNonEq.conv_q_vap_to_q_lcl(warm_rain.condevap, tps, micro_mock, thermo_mock)
     evap = CM2.rain_evaporation(sb, aps, tps, q_tot, q_lcl, q_ice, q_rai, zero(q_ice), ρ, N_rai, T)
     acnv = CM2.autoconversion(sb.acnv, sb.pdf_c, q_lcl, q_rai, ρ, N_lcl)
     ∂ₜN_lcl_sc = CM2.cloud_liquid_self_collection(sb.acnv, sb.pdf_c, q_lcl, ρ, acnv.dN_lcl_dt)
@@ -630,9 +630,7 @@ to be non-Nothing, eliminating runtime type checks and dynamic dispatch.
     # Deposition/sublimation of cloud ice
     micro_mock = (; q_tot, q_lcl, q_icl = q_ice, q_rai, q_sno = zero(q_ice))
     thermo_mock = (; ρ, T)
-    ∂ₜq_ice_dep = CMNonEq._conv_q_vap_to_q_icl_const(
-        subdep.τ_relax, tps, micro_mock, thermo_mock,
-    )
+    ∂ₜq_ice_dep = CMNonEq.conv_q_vap_to_q_icl(subdep, tps, micro_mock, thermo_mock)
     # No ice deposition above freezing (lack of INPs)
     ∂ₜq_ice_dep = ifelse(T > tps.T_freeze, min(∂ₜq_ice_dep, zero(T)), ∂ₜq_ice_dep)
     # During sublimation, the number of ice particles decreases in proportion to the mean ice mass

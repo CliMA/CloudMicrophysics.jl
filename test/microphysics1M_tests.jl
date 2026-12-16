@@ -1176,6 +1176,39 @@ function test_microphysics1M(FT)
 
     end
 
+    TT.@testset "Snow vapor exchange and deposition blocking" begin
+        T_freeze = TDI.T_freeze(tps)
+        ρ = FT(1.0)
+        micro_cld = (; q_tot = FT(5e-3), q_lcl = FT(1e-4), q_icl = FT(0), q_rai = FT(0), q_sno = FT(5e-4))
+        micro_clr = (; q_tot = FT(5e-3), q_lcl = FT(0), q_icl = FT(0), q_rai = FT(0), q_sno = FT(5e-4))
+        thermo_cold = (; ρ, T = T_freeze - FT(10))
+        thermo_warm = (; ρ, T = T_freeze + FT(3))
+
+        TT.@test CM1.snow_deposition_blocked(nothing, tps, micro_clr, thermo_cold)
+        TT.@test CM1.snow_deposition_blocked(CMP.SublimationOnly(), tps, micro_clr, thermo_cold)
+        TT.@test !CM1.snow_deposition_blocked(CMP.DepositionAndSublimation(), tps, micro_cld, thermo_cold)
+        TT.@test CM1.snow_deposition_blocked(CMP.DepositionAndSublimation(), tps, micro_cld, thermo_warm)
+        TT.@test !CM1.snow_deposition_blocked(CMP.DepositionWithoutCloudCondensate(), tps, micro_clr, thermo_cold)
+        TT.@test CM1.snow_deposition_blocked(CMP.DepositionWithoutCloudCondensate(), tps, micro_cld, thermo_cold)
+        TT.@test CM1.snow_deposition_blocked(CMP.DepositionWithoutCloudCondensate(), tps, micro_clr, thermo_warm)
+
+        for opt in (
+                nothing,
+                CMP.SublimationOnly(),
+                CMP.DepositionAndSublimation(),
+                CMP.DepositionWithoutCloudCondensate(),
+            ),
+            mic in (micro_cld, micro_clr),
+            th in (thermo_cold, thermo_warm)
+
+            mp_sno = CMP.Microphysics1MParams(FT; snow_deposition_sublimation = opt)
+            exch = TT.@inferred CM1.exchange_q_sno_to_q_vap(opt, mp_sno, tps, mic, th)
+            TT.@test exch.S === CM1.conv_q_sno_to_q_vap(opt, mp_sno, tps, mic, th)
+            TT.@test exch.deposition_blocked === (TT.@inferred CM1.snow_deposition_blocked(opt, tps, mic, th))
+            exch.deposition_blocked && TT.@test exch.S <= zero(FT)
+        end
+    end
+
 end
 
 TT.@testset "Microphysics 1M Tests ($FT)" for FT in (Float64, Float32)
