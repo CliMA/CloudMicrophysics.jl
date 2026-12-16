@@ -541,7 +541,7 @@ A `NamedTuple` of `(; ∂ₜq_c, ∂ₜq_r, ∂ₜN_c, ∂ₜN_r, ∂ₜN_r_shd,
 2. `∂ₜq_r`: rain water content tendency [kg/kg/s]
 3. `∂ₜN_c`: cloud number concentration tendency [1/m³/s]
 4. `∂ₜN_r`: rain number concentration tendency [1/m³/s], the collected drops and the shed drops
-5. `∂ₜN_r_shd`: the part of `∂ₜN_r` from the shed drops [1/m³/s]
+5. `∂ₜN_r_shd`: the part of `∂ₜN_r` from the drops that wet growth sheds, zero above freezing [1/m³/s]
 6. `∂ₜL_rim`: riming mass tendency [kg/m³/s]
 7. `∂ₜL_ice`: ice water content tendency [kg/m³/s]
 8. `∂ₜB_rim`: rime volume tendency [m³/m³/s]
@@ -570,9 +570,9 @@ A `NamedTuple` of `(; ∂ₜq_c, ∂ₜq_r, ∂ₜN_c, ∂ₜN_r, ∂ₜN_r_shd,
     # The shed fraction drives the rime densification, which needs freezing
     f_shd = ifelse(T < TDI.T_freeze(tps), UT.guarded_quotient(QCSHD + QRSHD, ∫∂ₜM_col), zero(∫∂ₜM_col))
 
-    # Shedding of rain
-    # QRSHD = ∫∂ₜM_col - (QCFRZ + QRFRZ)
-    NRSHD = QRSHD / m_liq(D_shd)
+    # Wet growth sheds the rain it does not freeze as drops of 1 mm. Above freezing the collected rain mass returns to
+    # rain without new drops, as in the P3 reference scheme.
+    NRSHD = ifelse(T < TDI.T_freeze(tps), QRSHD / m_liq(D_shd), zero(QRSHD))
     # NCSHD = QCSHD / m_liq(D_shd)
 
     # Densification of rime: relax the prognostic `(L_rim, ρb_rim)` toward `(ρq_ice, ρq_ice / ρ_i)`

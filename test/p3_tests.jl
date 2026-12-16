@@ -1069,6 +1069,18 @@ function test_p3_bulk_liquid_ice_collisions(FT)
         @test sources.∂ₜN_r ≈ sources.∂ₜN_r_shd - NRCOL
         # Wet growth sheds the rain it does not freeze as drops of 1 mm
         @test sources.∂ₜN_r_shd ≈ QRSHD / m_l(FT(1e-3)) rtol = 5e-4
+
+        # Above freezing the ice collects drops and sheds their mass, but no drops, as in the P3 reference scheme
+        T_warm = T_freeze + FT(5)
+        warm = P3.∫liquid_ice_collisions(
+            psd_c, psd_r, aps, tps, vel_params, m_l, state, L_c, N_c, L_r, N_r, ρₐ, T_warm,
+        )
+        warm_sources = P3.bulk_liquid_ice_collision_sources(
+            psd_c, psd_r, aps, tps, vel_params, state, L_c, N_c, L_r, N_r, ρₐ, T_warm,
+        )
+        @test warm[5] > 0  # QRSHD, all the collected rain
+        @test warm_sources.∂ₜN_r_shd == 0
+        @test warm_sources.∂ₜN_r == -warm[6]
     end
 
     # The reference integrates the outer integral adaptively over the same subintervals
