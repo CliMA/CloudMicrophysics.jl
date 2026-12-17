@@ -2,8 +2,22 @@ import ClimaParams as CP
 import CloudMicrophysics
 import CloudMicrophysics.Parameters as CMP
 import CloudMicrophysics.ThermodynamicsInterface as TDI
-import CloudMicrophysics.BulkMicrophysicsTendencies as BMT
+import CloudMicrophysics.MicrophysicsSolvers as MS
 using CairoMakie
+
+function _term_species_tendency(t::MS.Transfer{Donor, Receiver}, ::Type{Q}) where {Donor, Receiver, Q}
+    dq = Base.setindex(zero(Q), -t.S, Donor)
+    return Base.setindex(dq, dq[Receiver] + t.S, Receiver)
+end
+_term_species_tendency(t::Union{MS.VaporExchange{C}, MS.VaporRelaxation{C}}, ::Type{Q}) where {C, Q} =
+    Base.setindex(zero(Q), t.S, C)
+
+function _explicit_1m_rates(::MS.Microphysics1Moment, mp, tps, ρ, T, w, q_tot, q_lcl, q_icl, q_rai, q_sno)
+    FT = typeof(q_tot)
+    state = MS._source_state(mp, tps, ρ, T, w, q_tot, q_lcl, q_icl, q_rai, q_sno)
+    terms = MS._foldl_source_terms(merge, (;), mp, tps, state, MS._vapor_source_terms(mp, tps, state))
+    return sum(t -> _term_species_tendency(t, MS.Condensates1M{FT}), values(terms))
+end
 
 """
 Integrate the original nonlinear microphysics system with explicit Euler substepping.
@@ -11,7 +25,7 @@ Integrate the original nonlinear microphysics system with explicit Euler substep
 This is used as a reference trajectory for the nonlinear system.
 """
 function integrate_bulk_microphysics_reference(
-    cm::BMT.Microphysics1Moment,
+    cm::MS.Microphysics1Moment,
     mp::CMP.Microphysics1MParams,
     tps,
     ρ,
@@ -45,8 +59,7 @@ function integrate_bulk_microphysics_reference(
     Ls_over_cp = TDI.TD.Parameters.LH_s0(tps) / TDI.TD.Parameters.cp_d(tps)
 
     for i in 1:nsteps
-        rates = BMT.bulk_microphysics_tendencies(
-            BMT.Instantaneous(),
+        dq_dt = _explicit_1m_rates(
             cm,
             mp,
             tps,
@@ -60,16 +73,20 @@ function integrate_bulk_microphysics_reference(
             q_sno[i],
         )
 
-        q_lcl[i + 1] = q_lcl[i] + FT(dt) * rates.dq_lcl_dt
-        q_icl[i + 1] = q_icl[i] + FT(dt) * rates.dq_icl_dt
-        q_rai[i + 1] = q_rai[i] + FT(dt) * rates.dq_rai_dt
-        q_sno[i + 1] = q_sno[i] + FT(dt) * rates.dq_sno_dt
+        q_lcl[i + 1] = q_lcl[i] + FT(dt) * dq_dt.q_lcl
+        q_icl[i + 1] = q_icl[i] + FT(dt) * dq_dt.q_icl
+        q_rai[i + 1] = q_rai[i] + FT(dt) * dq_dt.q_rai
+        q_sno[i + 1] = q_sno[i] + FT(dt) * dq_dt.q_sno
 
-        dT_dt =
-            Lv_over_cp * (rates.dq_lcl_dt + rates.dq_rai_dt) +
-            Ls_over_cp * (rates.dq_icl_dt + rates.dq_sno_dt)
-
-        T[i + 1] = T[i] + FT(dt) * dT_dt
+        heating = MS.PhaseChangeHeating(
+            MS.FixedDensityEnergy(),
+            tps,
+            T[i],
+            q_tot,
+            q_lcl[i] + q_rai[i],
+            q_icl[i] + q_sno[i],
+        )
+        T[i + 1] = T[i] + MS.phase_change_ΔT(heating, FT(dt) * dq_dt)
     end
 
     return (; times, q_lcl, q_icl, q_rai, q_sno, T)
@@ -83,7 +100,7 @@ Returns the intermediate state after each internal substep, so for `nsub = 1`
 the returned trajectory contains exactly two points.
 """
 function integrate_bulk_microphysics_linearized_one_step(
-    cm::BMT.Microphysics1Moment,
+    cm::MS.Microphysics1Moment,
     mp::CMP.Microphysics1MParams,
     tps,
     ρ,
@@ -119,31 +136,27 @@ function integrate_bulk_microphysics_linearized_one_step(
     Ls_over_cp = TDI.TD.Parameters.LH_s0(tps) / TDI.TD.Parameters.cp_d(tps)
 
     for i in 1:nsub
-        rates = BMT._linearized_implicit_step(
+        q_in = MS.Condensates1M(q_lcl[i], q_icl[i], q_rai[i], q_sno[i])
+        step = MS.coupled_step(
             cm,
+            MS.FixedDensityEnergy(),
             mp,
             tps,
             ρ,
             T[i],
             w,
             q_tot,
-            q_lcl[i],
-            q_icl[i],
-            q_rai[i],
-            q_sno[i],
+            q_in,
+            zero(q_in),
+            zero(q_in),
             Δt_sub,
         )
 
-        q_lcl[i + 1] = q_lcl[i] + Δt_sub * rates.dq_lcl_dt
-        q_icl[i + 1] = q_icl[i] + Δt_sub * rates.dq_icl_dt
-        q_rai[i + 1] = q_rai[i] + Δt_sub * rates.dq_rai_dt
-        q_sno[i + 1] = q_sno[i] + Δt_sub * rates.dq_sno_dt
-
-        dT_dt =
-            Lv_over_cp * (rates.dq_lcl_dt + rates.dq_rai_dt) +
-            Ls_over_cp * (rates.dq_icl_dt + rates.dq_sno_dt)
-
-        T[i + 1] = T[i] + Δt_sub * dT_dt
+        q_lcl[i + 1] = step.q_new.q_lcl
+        q_icl[i + 1] = step.q_new.q_icl
+        q_rai[i + 1] = step.q_new.q_rai
+        q_sno[i + 1] = step.q_new.q_sno
+        T[i + 1] = T[i] + step.ΔT
     end
 
     return (; times, q_lcl, q_icl, q_rai, q_sno, T)
@@ -156,7 +169,7 @@ tendency evaluated only at the initial state.
 This is just one explicit Euler step, included for comparison.
 """
 function integrate_bulk_microphysics_instantaneous_one_step(
-    cm::BMT.Microphysics1Moment,
+    cm::MS.Microphysics1Moment,
     mp::CMP.Microphysics1MParams,
     tps,
     ρ,
@@ -186,8 +199,7 @@ function integrate_bulk_microphysics_instantaneous_one_step(
     q_sno[1] = q_sno0
     T[1] = T0
 
-    rates = BMT.bulk_microphysics_tendencies(
-        BMT.Instantaneous(),
+    dq_dt = _explicit_1m_rates(
         cm,
         mp,
         tps,
@@ -201,19 +213,20 @@ function integrate_bulk_microphysics_instantaneous_one_step(
         q_sno0,
     )
 
-    Lv_over_cp = TDI.TD.Parameters.LH_v0(tps) / TDI.TD.Parameters.cp_d(tps)
-    Ls_over_cp = TDI.TD.Parameters.LH_s0(tps) / TDI.TD.Parameters.cp_d(tps)
+    q_lcl[2] = q_lcl0 + FT(t_end) * dq_dt.q_lcl
+    q_icl[2] = q_icl0 + FT(t_end) * dq_dt.q_icl
+    q_rai[2] = q_rai0 + FT(t_end) * dq_dt.q_rai
+    q_sno[2] = q_sno0 + FT(t_end) * dq_dt.q_sno
 
-    q_lcl[2] = q_lcl0 + FT(t_end) * rates.dq_lcl_dt
-    q_icl[2] = q_icl0 + FT(t_end) * rates.dq_icl_dt
-    q_rai[2] = q_rai0 + FT(t_end) * rates.dq_rai_dt
-    q_sno[2] = q_sno0 + FT(t_end) * rates.dq_sno_dt
-
-    dT_dt =
-        Lv_over_cp * (rates.dq_lcl_dt + rates.dq_rai_dt) +
-        Ls_over_cp * (rates.dq_icl_dt + rates.dq_sno_dt)
-
-    T[2] = T0 + FT(t_end) * dT_dt
+    heating = MS.PhaseChangeHeating(
+        MS.FixedDensityEnergy(),
+        tps,
+        T0,
+        q_tot,
+        q_lcl0 + q_rai0,
+        q_icl0 + q_sno0,
+    )
+    T[2] = T0 + MS.phase_change_ΔT(heating, FT(t_end) * dq_dt)
 
     return (; times, q_lcl, q_icl, q_rai, q_sno, T)
 end
@@ -243,7 +256,7 @@ function plot_bulk_microphysics_linearized_convergence(;
             override_file = Dict("microphysics_max_latent_heating_rate" => Dict("value" => Inf, "type" => "float")),
         ),
     )
-    cm = BMT.Microphysics1Moment()
+    cm = MS.Microphysics1Moment()
 
     # Example initial condition
     ρ = FT(1.0)

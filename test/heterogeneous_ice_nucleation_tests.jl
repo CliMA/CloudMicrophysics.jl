@@ -389,7 +389,7 @@ function test_heterogeneous_ice_nucleation(FT)
         TT.@test r_relaxed.∂ₜn_frz > FT(0)
         TT.@test r_relaxed.∂ₜq_frz > FT(0)
 
-        # Permissive thresholds (used by BMT) ⇒ always passes the gate
+        # Permissive thresholds ⇒ always passes the gate
         r_permissive = CMI_het.deposition_rate(
             ip_frostenberg, tps, T_warm, ρ, q_vap_super_warm, FT(0), FT(0), n_ice;
             m_nuc, T_thresh = FT(2000), S_i_thresh = FT(-2), τ_act,

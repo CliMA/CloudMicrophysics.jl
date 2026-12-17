@@ -546,10 +546,10 @@ end
 # several processes for the same hydrometeor species, so computing them once per cell
 # avoids redundant transcendentals that the compiler cannot eliminate across the
 # (inlined) per-process calls. This is the "compute once and pass" pattern:
-# `BulkMicrophysicsTendencies` builds this once per cell and threads it to the process
+# `MicrophysicsSolvers` builds this once per cell and threads it to the process
 # functions below via their optional `sd` argument. The `sd = size_distr_parameters(...)`
 # default is evaluated only for standalone callers that omit it, so there is no repeated
-# computation on the BMT hot path; for such callers the compiler drops the unused fields.
+# computation on the solver hot path; for such callers the compiler drops the unused fields.
 @inline function size_distr_parameters(mp, micro, thermo)
     (; q_rai, q_sno, q_icl) = micro
     ρ = thermo.ρ
@@ -909,9 +909,9 @@ option paired with the parameters of the other variant raises an `ArgumentError`
 """
 # Nothing dispatch: scalar zero for simple accretion, NamedTuple for processes
 # that return NamedTuple shapes. Since `nothing` is a singleton, we can't dispatch
-# differently on it by process. BMT calls accretion() for scalar-result processes
+# differently on it by process. `MicrophysicsSolvers` calls accretion() for scalar-result processes
 # and directly destructures for NamedTuple processes. We provide the scalar zero
-# here; NamedTuple-returning processes are handled in BMT by checking `nothing` directly.
+# here; NamedTuple-returning processes are handled in `MicrophysicsSolvers` by checking `nothing` directly.
 @inline accretion(::Nothing, mp, tps, micro, thermo, sd = nothing) = zero(thermo.T)
 
 @inline function accretion(

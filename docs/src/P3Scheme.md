@@ -908,7 +908,6 @@ A [`CloudMicrophysics.P3Scheme.P3State`](@ref) built from the returned parameter
 ### Speed and memory
 
 The speedups below were measured in November 2026 in `Float32` on one thread of an Apple M4 Max, and they vary with the machine and the states.
-With the tables, a call of [`CloudMicrophysics.BulkMicrophysicsTendencies.bulk_microphysics_tendencies`](@ref) for the two-moment scheme with P3 ice is about 80 times faster than with quadrature.
 Each tabulated process is faster by the following factor:
 
 | Process | Speedup |

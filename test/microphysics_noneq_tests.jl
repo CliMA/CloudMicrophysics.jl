@@ -448,8 +448,9 @@ function test_microphysics_noneq(FT)
         thermo = (; ρ, T = FT(258))
         TT.@test (TT.@inferred CMNe.conv_q_vap_to_q_lcl(mp_2m.warm_rain.condevap, tps, micro, thermo)) ===
                  CMNe.conv_q_vap_to_q_lcl(mp_2m.warm_rain.condevap.τ_relax, tps, micro, thermo)
-        TT.@test (TT.@inferred CMNe.conv_q_vap_to_q_icl(mp_2m.warm_rain.subdep, tps, micro, thermo)) ===
-                 CMNe.conv_q_vap_to_q_icl(mp_2m.warm_rain.subdep.τ_relax, tps, micro, thermo)
+        subdep = CMP.SubDep2M(FT)
+        TT.@test (TT.@inferred CMNe.conv_q_vap_to_q_icl(subdep, tps, micro, thermo)) ===
+                 CMNe.conv_q_vap_to_q_icl(subdep.τ_relax, tps, micro, thermo)
 
         # Cloud liquid relaxation descriptor: active vs homogeneous-freezing vs disabled
         mp_lcl = CMP.Microphysics1MParams(FT)

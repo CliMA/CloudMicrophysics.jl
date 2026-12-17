@@ -8,7 +8,7 @@
 Coefficient `c` of a vapor ↔ cloud-condensate phase change written as `rate = c δ`, with `δ`
 the vapor excess over the saturation of that phase: `c = 1/(τ Γ)`, the non-equilibrium
 scheme's rate per unit excess when its pool is not limiting (`_joint_vapor_transfers` lowers it
-to the scheme's pool-bounded rate for a phase that stays a sink over the substep), or `0` when
+to the scheme's pool-bounded rate for a phase that stays a sink over the step), or `0` when
 the process is disabled (`τ = Inf`) or its rate was zeroed by a switch or limiter
 (`S = 0` at `|δ| > tol`).
 """
@@ -24,7 +24,7 @@ end
     _ratio_coefficient(S, δ, tol)
 
 Coefficient `c = S/δ` of a precipitation vapor exchange (rain evaporation, snow deposition
-or sublimation) whose 1-moment rate is linear in the vapor excess `δ`; `0` when the excess
+or sublimation) whose rate is linear in the vapor excess `δ`; `0` when the excess
 vanishes (`|δ| ≤ tol`) or the rate was zeroed by a switch. The 1-moment rain rate is a sink
 only (`conv_q_rai_to_q_vap` returns `min(0, ⋅)`).
 """
@@ -39,8 +39,7 @@ end
 
 Time average over `Δt` of the exact solution of `dδ/dt = A - δ/τ` (Morrison &
 Milbrandt 2015, eq. C5): `δ̄ = A τ + (δ₀ - A τ) φ(Δt/τ)` with the factor `φ` of
-[`_relaxation_average_factor`](@ref), the same average as the single-process transfer of
-[`_relaxation_transfer`](@ref) (which is this with `A = 0`). Reduces to `δ₀` when
+[`_relaxation_average_factor`](@ref). Reduces to `δ₀` when
 `invτ = 1/τ = 0` (no active process).
 """
 @inline function _averaged_excess(δ₀, A, invτ, Δt)
@@ -54,7 +53,7 @@ end
 """
     _joint_averaged_excesses(c_l, c_r, c_i, c_s, Γₗ, Γᵢ, κ_il, κ_li, δₗ, δᵢ, Δs, Δt)
 
-Substep-averaged vapor excesses over liquid and over ice saturation of the joint
+Step-averaged vapor excesses over liquid and over ice saturation of the joint
 relaxation (see `_joint_vapor_transfers`), written in the excess of the primary phase.
 """
 @inline function _joint_averaged_excesses(c_l, c_r, c_i, c_s, Γₗ, Γᵢ, κ_il, κ_li, δₗ, δᵢ, Δs, Δt)
@@ -75,34 +74,13 @@ relaxation (see `_joint_vapor_transfers`), written in the excess of the primary 
     return (ifelse(liquid_primary, δ̄p, δ̄s), ifelse(liquid_primary, δ̄s, δ̄p))
 end
 
-# Latent heats and heat capacity governing excess evolution under `constraint`.
-@inline _excess_heating_params(::SubstepThermodynamics, tps, T, q_tot, q_liq, q_ice, Lᵥ, Lₛ, cₚ) = (Lᵥ, Lₛ, cₚ)
-@inline function _excess_heating_params(
-    constraint::ThermodynamicConstraint, tps, T, q_tot, q_liq, q_ice, Lᵥ, Lₛ, cₚ,
-)
-    (; L_vl, L_vi, c) = PhaseChangeHeating(constraint, tps, T, q_tot, q_liq, q_ice)
-    return (L_vl, L_vi, c)
-end
-
-# Vapor-limiter Γ factors for the two phases: reference latent heats and dry-air `c_p` for
-# `SubstepThermodynamics` (matching `_latent_heating`), and the constraint's own Γ factors otherwise.
-@inline function _vapor_limiter_gammas(::SubstepThermodynamics, tps, dqsl_dT, dqsi_dT, Γₗ, Γᵢ)
-    cp_d = TDI.TD.Parameters.cp_d(tps)
-    return (
-        CMNonEq.gamma_helper(TDI.TD.Parameters.LH_v0(tps), cp_d, dqsl_dT),
-        CMNonEq.gamma_helper(TDI.TD.Parameters.LH_s0(tps), cp_d, dqsi_dT),
-    )
-end
-@inline _vapor_limiter_gammas(::ThermodynamicConstraint, tps, dqsl_dT, dqsi_dT, Γₗ, Γᵢ) = (Γₗ, Γᵢ)
-
 """
-    _saturation_state(tps, ρ, T, q_tot, q_lcl, q_icl, q_rai, q_sno, thermo)
     _saturation_state(constraint, tps, ρ, T, q_tot, q_lcl, q_icl, q_rai, q_sno, thermo)
 
 Vapor content (with the same expression as the rate functions, so that a rate of exactly zero
 corresponds to a zero excess), saturations over liquid and ice, the latent-heat factors `Γ`
 (own phase) and `κ` (other phase acting on this saturation), and the quantities of the vapor
-check of `_linearized_implicit_step`: the lower saturation `q_smin`, its temperature derivative
+limiter (`_vapor_limiter_α`): the lower saturation `q_smin`, its temperature derivative
 `λ_min`, the corresponding `Γ_min`, and the round-off tolerance `q_tol` (one ulp of the larger
 saturation content) for a vanishing excess. The saturation vapor pressures are those of the
 thermodynamic state `thermo`, if it holds them (`p_sat_liq` and `p_sat_ice`).
@@ -112,15 +90,9 @@ the moist isobaric heat capacity and `dq_sat/dT` at fixed density: the rate of a
 change per unit excess is `1 / (τ Γ_rate)`.
 
 The [`ThermodynamicConstraint`](@ref) `constraint` sets the factors of the evolution of the
-excess. With [`SubstepThermodynamics`](@ref) (the form without `constraint`), `Γ` and `κ` are
-those of the rates, and `Γ_min` uses the reference latent heat and the dry-air heat capacity of
-the substep temperature update (`_latent_heating`), as the vapor limiter needs. With
-[`FixedDensityEnergy`](@ref) and [`FixedPressureEnthalpy`](@ref), `Γ`, `κ` and `Γ_min` use the
-latent heats and the heat capacity of the [`PhaseChangeHeating`](@ref) of the constraint and
-its `dq_sat/dT`.
+excess: `Γ`, `κ` and `Γ_min` use the latent heats and the heat capacity of the
+[`PhaseChangeHeating`](@ref) of the constraint and its `dq_sat/dT`.
 """
-@inline _saturation_state(tps::TDI.PS, ρ, T, q_tot, q_lcl, q_icl, q_rai, q_sno, thermo) =
-    _saturation_state(SubstepThermodynamics(), tps, ρ, T, q_tot, q_lcl, q_icl, q_rai, q_sno, thermo)
 @inline function _saturation_state(
     constraint::ThermodynamicConstraint, tps::TDI.PS, ρ, T, q_tot, q_lcl, q_icl, q_rai, q_sno, thermo,
 )
@@ -138,15 +110,14 @@ its `dq_sat/dT`.
     dqsi_dT_rate = CMNonEq.dqcld_dT(q_si, Lₛ, Rᵥ, T)
     Γₗ_rate = CMNonEq.gamma_helper(Lᵥ, cₚ, dqsl_dT_rate)
     Γᵢ_rate = CMNonEq.gamma_helper(Lₛ, cₚ, dqsi_dT_rate)
-    (L_vl, L_vi, c) = _excess_heating_params(constraint, tps, T, q_tot, q_liq, q_ice, Lᵥ, Lₛ, cₚ)
+    (; L_vl, L_vi, c) = PhaseChangeHeating(constraint, tps, T, q_tot, q_liq, q_ice)
     dqsl_dT = _dq_sat_dT(constraint, q_sl, Lᵥ, Rᵥ, T)
     dqsi_dT = _dq_sat_dT(constraint, q_si, Lₛ, Rᵥ, T)
     Γₗ = CMNonEq.gamma_helper(L_vl, c, dqsl_dT)
     Γᵢ = CMNonEq.gamma_helper(L_vi, c, dqsi_dT)
     κ_il = CMNonEq.gamma_helper(L_vi, c, dqsl_dT)   # ice-phase latent heat acting on the liquid saturation
     κ_li = CMNonEq.gamma_helper(L_vl, c, dqsi_dT)   # liquid-phase latent heat acting on the ice saturation
-    (Γₗ_min, Γᵢ_min) = _vapor_limiter_gammas(constraint, tps, dqsl_dT, dqsi_dT, Γₗ, Γᵢ)
-    (q_smin, λ_min, Γ_min) = ifelse(q_si <= q_sl, (q_si, dqsi_dT, Γᵢ_min), (q_sl, dqsl_dT, Γₗ_min))
+    (q_smin, λ_min, Γ_min) = ifelse(q_si <= q_sl, (q_si, dqsi_dT, Γᵢ), (q_sl, dqsl_dT, Γₗ))
     # One ulp of the larger saturation content: excesses and source sums below it are indistinguishable from zero.
     q_tol = eps(FT) * max(q_sl, q_si)
     return (; qᵥ, q_sl, q_si, Γₗ, Γᵢ, κ_il, κ_li, Γₗ_rate, Γᵢ_rate, q_smin, λ_min, Γ_min, q_tol)
@@ -154,11 +125,10 @@ end
 
 """
     _joint_vapor_transfers(
-        src, tps, ρ, T, q_tot, q_lcl, q_icl, q_rai, q_sno, Δt, thermo = (; ρ, T),
-        constraint = SubstepThermodynamics(), pool = (; q_lcl, q_icl, q_rai, q_sno),
+        src, constraint, tps, ρ, T, q_tot, q_lcl, q_icl, q_rai, q_sno, Δt, thermo, pool,
     )
 
-Transfers over the substep of the four vapor-driven phase changes (cloud liquid
+Transfers over the step of the four vapor-driven phase changes (cloud liquid
 condensation/evaporation, rain evaporation, cloud ice deposition/sublimation, snow
 deposition/sublimation), treated as one relaxation of the shared vapor excess with the
 latent-heat feedback of all of them (Morrison & Milbrandt 2015, Appendix C, eqs. C1-C7,
@@ -175,10 +145,10 @@ larger excess-decay rate, so that the single-process limits are exact), with
 where `C_p`, `C_s` sum the coefficients of the processes of each phase,
 `Γ_p = 1 + (L_p/c_p) dq*_p/dT`, and `κ_sp = 1 + (L_s/c_p) dq*_p/dT` is the effect of the
 secondary phase's latent heat on the primary saturation. `A` is the Wegener-Bergeron-Findeisen
-drive (liquid evaporating while ice deposits). `δ_p` is time-averaged exactly over the substep
+drive (liquid evaporating while ice deposits). `δ_p` is time-averaged exactly over the step
 (`_averaged_excess`) and the transfers are `Δq_k = c_k δ̄_k Δt`, with sinks clamped to their
 pools `pool`: the species, or for a cell with a sedimentation inflow the mass of each species
-that the step can remove. For a phase that is a sink at the start of the substep and on
+that the step can remove. For a phase that is a sink at the start of the step and on
 average, the coefficient is lowered to the scheme's pool-bounded rate per unit excess,
 `min(c_k, S_k/δ_k)`, and the averages are evaluated again, so a thin cloud in dry air
 evaporates at the scheme's rate `S_k` for `Δt ≪ τ` instead of at `|δ_k|/(τ Γ)`. Where the
@@ -187,21 +157,19 @@ over ice is positive, so it only sublimates. Where the timescales of deposition 
 sublimation of cloud ice differ (`τ_reverse` of its [`VaporRelaxation`](@ref)) and the averaged
 excess over ice has the other sign than the initial one, the coefficient is that of the
 direction of the averaged excess. The saturation difference and the `Γ`, `κ` factors are held
-at their start-of-substep values (as in MM15); as in P3, pools are not tracked within the
-substep: the implicit solve shares each pool among its sinks and a Γ-consistent vapor check on
-the solved state (`_linearized_implicit_step`) removes any deposition that an exhausted pool
+at their start-of-step values (as in MM15); as in P3, pools are not tracked within the
+step: the exponential solve shares each pool among its sinks and a Γ-consistent vapor check on
+the solved state (`_vapor_limiter_α`) removes any deposition that an exhausted pool
 could not feed.
 
-Returns the transfers `(; Δq_lcl, Δq_rai, Δq_icl, Δq_sno)` [kg/kg over the substep,
+Returns the transfers `(; Δq_lcl, Δq_rai, Δq_icl, Δq_sno)` [kg/kg over the step,
 positive = vapor → condensate], the largest decays `(; D_lcl, D_rai, D_icl, D_sno)` [1/s] of
 the sinks in the exponential step ([`JointVaporTransfer`](@ref)), and, for the vapor check, the
-lower saturation
-`q_smin = min(q*_liq, q*_ice)`, its temperature derivative `λ_min`, the corresponding
-`Γ_min`, and the round-off tolerance `q_tol` used for the excesses.
+lower saturation `q_smin = min(q*_liq, q*_ice)`, its temperature derivative `λ_min`, the
+corresponding `Γ_min`, and the round-off tolerance `q_tol` used for the excesses.
 """
 @inline function _joint_vapor_transfers(
-    src, tps::TDI.PS, ρ, T, q_tot, q_lcl, q_icl, q_rai, q_sno, Δt, thermo = (; ρ, T),
-    constraint = SubstepThermodynamics(), pool = (; q_lcl, q_icl, q_rai, q_sno),
+    src, constraint::ThermodynamicConstraint, tps::TDI.PS, ρ, T, q_tot, q_lcl, q_icl, q_rai, q_sno, Δt, thermo, pool,
 )
     (; qᵥ, q_sl, q_si, Γₗ, Γᵢ, κ_il, κ_li, Γₗ_rate, Γᵢ_rate, q_smin, λ_min, Γ_min, q_tol) =
         _saturation_state(constraint, tps, ρ, T, q_tot, q_lcl, q_icl, q_rai, q_sno, thermo)
@@ -218,7 +186,7 @@ lower saturation
     c_s = _ratio_coefficient(S_s, δᵢ, q_tol)
     (δ̄ₗ, δ̄ᵢ) = _joint_averaged_excesses(c_l, c_r, c_i, c_s, Γₗ, Γᵢ, κ_il, κ_li, δₗ, δᵢ, Δs, Δt)
     # pool-bounded evaporation and sublimation: when the scheme bounds the rate by the pool (S = -q/τ
-    # instead of δ/(τΓ)), a phase that is a sink at the start of the substep and on average keeps the
+    # instead of δ/(τΓ)), a phase that is a sink at the start of the step and on average keeps the
     # scheme's rate per unit excess, min(c, S/δ), and the averages are evaluated again; a phase whose
     # averaged excess turns positive (pool exhausted, deposition starting) is not bounded
     FT = typeof(δₗ)

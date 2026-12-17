@@ -3,7 +3,6 @@ using Test
 import ClimaParams as CP
 import CloudMicrophysics as CM
 import CloudMicrophysics.Parameters as CMP
-import CloudMicrophysics.BulkMicrophysicsTendencies as BMT
 import CloudMicrophysics.P3Scheme as P3
 import CloudMicrophysics.Common as CO
 import CloudMicrophysics.DistributionTools as DT
@@ -12,10 +11,9 @@ import CloudMicrophysics.Microphysics1M as CM1
 import CloudMicrophysics.ThermodynamicsInterface as TDI
 import ForwardDiff as FD
 
-# ForwardDiff compatibility of the pointwise 2M+P3 path: `bulk_microphysics_tendencies`
-# must be differentiable w.r.t. the 8 prognostic species. The P3 distribution holds `logλ` constant
-# under differentiation; differentiating through the shape solve additionally requires a
-# `∂/∂a` rule for the forward `gamma_inc`.
+# ForwardDiff compatibility of P3State, Microphysics2M, and Microphysics1M kernels.
+# The P3 distribution holds `logλ` constant under differentiation; differentiating
+# through the shape solve additionally requires a `∂/∂a` rule for the forward `gamma_inc`.
 
 function test_ad_compatibility(FT)
     tps = TDI.TD.Parameters.ThermodynamicsParameters(FT)
@@ -105,91 +103,6 @@ function test_ad_compatibility(FT)
             vt = v_term(FT(1e-3))
             @test vt isa FD.Dual
             @test isfinite(FD.value(vt))
-        end
-    end
-
-    @testset "BMT 2M+P3 Jacobian w.r.t. the 8 species ($FT)" begin
-        function rhs(x, ρ, T, q_tot)
-            t = BMT.bulk_microphysics_tendencies(
-                BMT.Microphysics2Moment(), mp, tps, ρ, T, q_tot,
-                x[1], x[2], x[3], x[4], x[5], x[6], x[7], x[8])
-            return [t.dq_lcl_dt, t.dn_lcl_dt, t.dq_rai_dt, t.dn_rai_dt,
-                t.dq_ice_dt, t.dn_ice_dt, t.dq_rim_dt, t.db_rim_dt]
-        end
-        # x = [q_lcl, n_lcl, q_rai, n_rai, q_ice, n_ice, q_rim, b_rim]; interior
-        # states (all species nonzero where the regime is active)
-        regimes = (
-            # warm rain
-            (; ρ = FT(1.05), T = FT(288), q_tot = FT(0.015),
-                x = FT[4e-4, 8e7, 2.1e-3, 5e4, 0, 0, 0, 0]),
-            # mixed phase
-            (; ρ = FT(0.78), T = FT(273.5), q_tot = FT(0.009),
-                x = FT[2e-4, 5e7, 1e-4, 4e4, 1e-4, 2e5, 4e-5, 6e-8]),
-            # ice heavy
-            (; ρ = FT(0.45), T = FT(233), q_tot = FT(0.003),
-                x = FT[1e-6, 1e6, 1e-12, 1e-2, 8e-4, 5e5, 5e-4, 9e-7]),
-            # cloud edge: sub-threshold ice with b_rim inside the band where the
-            # regularized ratios switch on their presence test
-            (; ρ = FT(0.7), T = FT(263), q_tot = FT(0.005),
-                x = FT[1e-5, 1e7, 1e-6, 1e3, 3e-8, 30, 1e-8, 2.5e-11]),
-        )
-        for r in regimes
-            f = x -> rhs(x, r.ρ, r.T, r.q_tot)
-            v₀ = f(r.x)
-            J = FD.jacobian(f, r.x)
-            @test all(isfinite, J)
-            @test f(r.x) == v₀  # differentiation does not perturb the primal
-        end
-
-        # Jacobian against central finite differences (Float64 only — FD
-        # truncation in Float32 is not meaningful at these magnitudes), in the
-        # liquid species, on which `logλ` does not depend
-        if FT == Float64
-            r = regimes[2]
-            f = x -> rhs(x, r.ρ, r.T, r.q_tot)
-            J = FD.jacobian(f, r.x)[:, 1:4]
-            J_fd = similar(J)
-            for j in 1:4
-                h = 1e-6 * r.x[j]
-                xp = copy(r.x)
-                xp[j] += h
-                xm = copy(r.x)
-                xm[j] -= h
-                J_fd[:, j] = (f(xp) - f(xm)) / 2h
-            end
-            # per-row scales: number rows dwarf mass rows by ~10 orders of
-            # magnitude, so a single global scale would leave the mass rows
-            # unconstrained
-            for i in 1:8
-                scale = max(maximum(abs, J[i, :]), maximum(abs, J_fd[i, :]))
-                iszero(scale) && continue
-                @test maximum(abs, J[i, :] - J_fd[i, :]) / scale < 1e-5
-            end
-        end
-
-        # Boundary: SB2006 autoconversion Φ_au(τ) ∝ τ^0.7 has a vertical
-        # tangent at exactly zero rain with cloud present; the ϵ-gate in
-        # `autoconversion` keeps the Jacobian finite there
-        x_boundary = FT[1e-6, 1e6, 0, 0, 8e-4, 5e5, 5e-4, 9e-7]
-        f_b = x -> rhs(x, FT(0.45), FT(233), FT(0.003))
-        @test all(isfinite, f_b(x_boundary))
-        @test all(isfinite, FD.jacobian(f_b, x_boundary))
-
-        # `wet_growth_onset_diameters` refines by an inverse-quadratic step whose residual
-        # differences reach Float32 rounding error over this band of `q_ice`, and the
-        # partials of the onset diameter propagate into the collision quadrature bounds.
-        # The `F_rim = 0` case is the control: with no rime there is no wet-growth balance
-        # to locate, so the refinement never runs.
-        @testset "rimed ice has finite Jacobians across the wet-growth band" begin
-            ρ_b, T_b, qt_b = FT(0.7), FT(263), FT(0.005)
-            for q_ice in FT[3e-5, 1e-5, 3e-6, 1e-6, 1e-7, 3e-8], F_rim in FT[1 // 3, 0]
-                q_rim = F_rim * q_ice
-                b_rim = q_rim / FT(400)   # a 400 kg/m³ rime density
-                x_b = FT[1e-5, 1e7, 1e-6, 1e3, q_ice, 30, q_rim, b_rim]
-                f_w = y -> rhs(y, ρ_b, T_b, qt_b)
-                @test all(isfinite, f_w(x_b))
-                @test all(isfinite, FD.jacobian(f_w, x_b))
-            end
         end
     end
 end

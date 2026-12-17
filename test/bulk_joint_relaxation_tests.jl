@@ -2,13 +2,13 @@ using Test
 
 import ClimaParams as CP
 import CloudMicrophysics.Parameters as CMP
-import CloudMicrophysics.BulkMicrophysicsTendencies as BMT
+import CloudMicrophysics.MicrophysicsSolvers as MS
 import CloudMicrophysics.MicrophysicsNonEq as CMNonEq
 import CloudMicrophysics.ThermodynamicsInterface as TDI
 
 # The joint relaxation of the vapor-driven phase changes with cloud ice whose
 # deposition and sublimation have different timescales (`TemperatureDependent`):
-# where the vapor excess over ice changes sign within a substep, the cloud ice
+# where the vapor excess over ice changes sign within a step, the cloud ice
 # relaxes with the timescale of the direction of its averaged excess.
 
 "1-moment parameters with the vapor-driven phase changes only and the latent-heating limiter disabled"
@@ -25,15 +25,22 @@ end
 function test_direction_dependent_ice_timescale(FT)
     tps = TDI.TD.Parameters.ThermodynamicsParameters(FT)
     ρ = FT(0.8)
-    q = BMT.Condensates1M{FT}(5e-4, 1e-5, 0, 0)  # cloud liquid of 0.5 g/kg and cloud ice of 0.01 g/kg
+    q = MS.Condensates1M{FT}(5e-4, 1e-5, 0, 0)  # cloud liquid of 0.5 g/kg and cloud ice of 0.01 g/kg
+    constraint = MS.FixedDensityEnergy()
+    sm = MS.Microphysics1Moment()
     state(T, ice_saturation_ratio) = begin
         q_tot = FT(ice_saturation_ratio) * TDI.saturation_vapor_specific_content_over_ice(tps, FT(T), ρ) + sum(q)
         (; ρ, T = FT(T), q_tot, micro = (; q_tot, q_lcl = q.q_lcl, q_icl = q.q_icl, q_rai = FT(0), q_sno = FT(0)))
     end
     function species_after(mp, (; ρ, T, q_tot), Δt, n)
         species = q
+        Δt_sub = FT(Δt) / n
         for _ in 1:n
-            (species, T) = BMT._substep_1m(mp, tps, ρ, T, zero(FT), q_tot, species, FT(Δt) / n)
+            step = MS.coupled_step(
+                sm, constraint, mp, tps, ρ, T, zero(FT), q_tot, species, zero(species), zero(species), Δt_sub,
+            )
+            species = step.q_new
+            T += step.ΔT
         end
         return species
     end
@@ -50,16 +57,7 @@ function test_direction_dependent_ice_timescale(FT)
             @test τ_below == τ_sub && τ_above > 100 * τ_sub
             @test CMNonEq.τ_reverse_vap_to_q_icl(opt, mp, tps, below.micro, thermo) == τ_above
             @test CMNonEq.τ_reverse_vap_to_q_icl(opt, mp, tps, above.micro, thermo) == τ_sub
-            terms = BMT._microphysics_source_terms(
-                BMT.Microphysics1Moment(),
-                mp,
-                tps,
-                ρ,
-                FT(T),
-                zero(FT),
-                below.q_tot,
-                q...,
-            )
+            terms = MS._vapor_source_terms(mp, tps, MS._source_state(mp, tps, ρ, FT(T), zero(FT), below.q_tot, q...))
             @test terms.S_phase_change_vap_icl.τ == τ_sub && terms.S_phase_change_vap_icl.τ_reverse == τ_above
             @test terms.S_phase_change_vap_lcl.τ_reverse == terms.S_phase_change_vap_lcl.τ
         end
@@ -71,33 +69,33 @@ function test_direction_dependent_ice_timescale(FT)
             @test CMNonEq.τ_reverse_vap_to_q_icl(option, mp_k, tps, s.micro, thermo) ===
                   CMNonEq.τ_vap_to_q_icl(option, mp_k, tps, s.micro, thermo)
         end
-        @test BMT.VaporRelaxation(:q_icl, FT(1e-7), FT(30)).τ_reverse == 30
+        @test MS.VaporRelaxation(:q_icl, FT(1e-7), FT(30)).τ_reverse == 30
     end
 
     @testset "liquid evaporating into air subsaturated over ice ($FT)" begin
         # The air starts 3% below ice saturation. The cloud liquid evaporates within its timescale
         # of 10 s and takes the vapor to liquid saturation, above ice saturation, where the cloud
         # ice grows with its deposition timescale of 20 min (238 K) to 2.5 h (248 K). With the
-        # sublimation timescale of 10 s for the whole substep, the ice would take up all the liquid
-        # within one substep of 60 s.
-        for substep_solver in (CMP.BackwardEulerSubstep(), CMP.ExponentialSubstep()), T in (238, 248)
-            mp = params_1m_vapor_only(FT; cloud_ice_formation = CMP.TemperatureDependent(), substep_solver)
+        # sublimation timescale of 10 s for the whole step, the ice would take up all the liquid
+        # within one step of 60 s.
+        mp = params_1m_vapor_only(FT; cloud_ice_formation = CMP.TemperatureDependent())
+        for T in (238, 248)
             s = state(T, 0.97)
             Δt = 60
-            one_substep = species_after(mp, s, Δt, 1)
+            one_step = species_after(mp, s, Δt, 1)
             reference = species_after(mp, s, Δt, 600)
             # the liquid evaporates to liquid saturation and stays
-            @test one_substep.q_lcl - q.q_lcl ≈ reference.q_lcl - q.q_lcl rtol = FT(0.02)
-            @test one_substep.q_lcl > q.q_lcl / 2
+            @test one_step.q_lcl - q.q_lcl ≈ reference.q_lcl - q.q_lcl rtol = FT(0.02)
+            @test one_step.q_lcl > q.q_lcl / 2
             # the deposition is bounded by that at liquid saturation with the deposition timescale
             opt = mp.processes.cloud_ice_formation
             τ_dep = CMNonEq.τ_vap_to_q_icl(opt, mp, tps, state(T, 1.03).micro, (; ρ, T = FT(T)))
             Δs =
                 TDI.saturation_vapor_specific_content_over_liquid(tps, FT(T), ρ) -
                 TDI.saturation_vapor_specific_content_over_ice(tps, FT(T), ρ)
-            @test 0 < one_substep.q_icl - q.q_icl <= Δs * Δt / τ_dep
+            @test 0 < one_step.q_icl - q.q_icl <= Δs * Δt / τ_dep
             # at 238 K the sublimation of the first seconds is small against the deposition
-            T == 238 && @test one_substep.q_icl - q.q_icl ≈ reference.q_icl - q.q_icl rtol = FT(0.1)
+            T == 238 && @test one_step.q_icl - q.q_icl ≈ reference.q_icl - q.q_icl rtol = FT(0.1)
         end
     end
 
@@ -106,12 +104,13 @@ function test_direction_dependent_ice_timescale(FT)
         for option in (CMP.ConstantTimescale(), CMP.PrescribedIceNumber())
             mp = params_1m_vapor_only(FT; cloud_ice_formation = option)
             s = state(248, 0.97)
-            terms = BMT._microphysics_source_terms(BMT.Microphysics1Moment(), mp, tps, ρ, s.T, zero(FT), s.q_tot, q...)
+            terms = MS._vapor_source_terms(mp, tps, MS._source_state(mp, tps, ρ, s.T, zero(FT), s.q_tot, q...))
             ice = terms.S_phase_change_vap_icl
             swapped =
-                merge(terms, (; S_phase_change_vap_icl = BMT.VaporRelaxation(:q_icl, ice.S, ice.τ, ice.sink_only)))
-            @test BMT._joint_vapor_transfers(terms, tps, ρ, s.T, s.q_tot, q..., FT(60)) ===
-                  BMT._joint_vapor_transfers(swapped, tps, ρ, s.T, s.q_tot, q..., FT(60))
+                merge(terms, (; S_phase_change_vap_icl = MS.VaporRelaxation(:q_icl, ice.S, ice.τ, ice.sink_only)))
+            thermo = (; ρ, T = s.T)
+            @test MS._joint_vapor_transfers(terms, constraint, tps, ρ, s.T, s.q_tot, q..., FT(60), thermo, q) ===
+                  MS._joint_vapor_transfers(swapped, constraint, tps, ρ, s.T, s.q_tot, q..., FT(60), thermo, q)
         end
     end
 end

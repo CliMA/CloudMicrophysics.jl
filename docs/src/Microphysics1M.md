@@ -728,7 +728,7 @@ Similarly to cloud liquid and snow collisions, there is a thermal melting term
    when snow collides with rain at temperatures warmer than freezing,
    proportional to ``\frac{c_{vl}}{L_f}(T - T_\text{freeze})`` times the collected-rain rate.
 
-In `BulkMicrophysicsTendencies`, ice and snow melt in rain collisions only at and above freezing:
+In `MicrophysicsSolvers`, ice and snow melt in rain collisions only at and above freezing:
   the collected cloud ice melts into rain, and snow melts only by the heat of the collected rain.
 Below freezing, all collected cloud ice forms snow, while the rain collected by cloud ice or snow
   freezes into snow at a rate limited by conductive removal of latent heat, approximated by the

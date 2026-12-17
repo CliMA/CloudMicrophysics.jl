@@ -6,8 +6,7 @@
     ThermodynamicConstraint
 
 Abstract type of the quantities that a microphysics step holds fixed while its phase changes
-change the temperature: [`FixedDensityEnergy`](@ref), [`FixedPressureEnthalpy`](@ref), or the
-internal `SubstepThermodynamics`.
+change the temperature: [`FixedDensityEnergy`](@ref) or [`FixedPressureEnthalpy`](@ref).
 
 The constraint sets the heat capacity and the latent heats of the temperature change
 ([`PhaseChangeHeating`](@ref)) and the temperature derivative of the saturation specific
@@ -33,16 +32,6 @@ of its environment does: the isobaric heat capacity, the latent heats of the ent
 `dq_sat/dT` at fixed pressure.
 """
 struct FixedPressureEnthalpy <: ThermodynamicConstraint end
-
-"""
-    SubstepThermodynamics <: ThermodynamicConstraint
-
-The thermodynamics of the substep of `linearized_step_1m`: the reference latent heats and
-the isobaric heat capacity of dry air for the temperature change (`_latent_heating`), and
-`L(T)`, the moist isobaric heat capacity and `dq_sat/dT` at fixed density for the latent-heat
-feedback of the vapor-driven phase changes.
-"""
-struct SubstepThermodynamics <: ThermodynamicConstraint end
 
 """
     PhaseChangeHeating{FT}
@@ -119,23 +108,6 @@ with the opposite sign.
 @inline phase_change_ΔT(heating::PhaseChangeHeating, Δq::Condensates1M) =
     phase_change_ΔT(heating, Δq.q_lcl + Δq.q_rai, Δq.q_icl + Δq.q_sno)
 
-"""
-    ReferenceHeating{TPS}
-
-Temperature change of the substep of `linearized_step_1m` by phase changes, with the
-reference latent heats and the isobaric heat capacity of dry air of the thermodynamics
-parameters `tps` (`_latent_heating`); the heating of [`SubstepThermodynamics`](@ref).
-"""
-struct ReferenceHeating{TPS}
-    tps::TPS
-end
-@inline phase_change_ΔT(heating::ReferenceHeating, Δq::Condensates1M) = _latent_heating(Δq, heating.tps)
-
-# heating of a constraint at the state of a cell step
-@inline _heating(::SubstepThermodynamics, tps, T, q_tot, q_liq, q_ice) = ReferenceHeating(tps)
-@inline _heating(constraint::ThermodynamicConstraint, tps, T, q_tot, q_liq, q_ice) =
-    PhaseChangeHeating(constraint, tps, T, q_tot, q_liq, q_ice)
-
 # Fraction of `x` within the bound `x_max ≥ 0`; 1 if `x ≤ x_max`.
 @inline _bounded_fraction(x, x_max) = ifelse(x > x_max, x_max / max(x, floatmin(typeof(x))), one(x))
 
@@ -148,8 +120,7 @@ the bound.
 
 For a [`PhaseChangeHeating`](@ref), `|ΔT(f Δq)| = f |A| / (c + f B)` with the numerator `A` and
 the change of the heat capacity `B` of [`phase_change_ΔT`](@ref), and the factor that meets
-the bound is `f = ΔT_max c / (|A| - ΔT_max B)`. For the [`ReferenceHeating`](@ref), the
-temperature change is linear in `f`.
+the bound is `f = ΔT_max c / (|A| - ΔT_max B)`.
 """
 @inline function _heating_factor(heating::PhaseChangeHeating, Δq::Condensates1M, ΔT_max)
     FT = eltype(Δq)
@@ -161,9 +132,6 @@ temperature change is linear in `f`.
     # Where the bound is exceeded, A - ΔT_max B > ΔT_max c > 0. The test and the quotient round
     # independently, so the quotient can exceed 1 by an ulp where A exceeds the bound by an ulp.
     return ifelse(exceeds, min(ΔT_max * c / ifelse(exceeds, A - ΔT_max * B, one(FT)), one(FT)), one(FT))
-end
-@inline function _heating_factor(heating::ReferenceHeating, Δq::Condensates1M, ΔT_max)
-    return _bounded_fraction(abs(phase_change_ΔT(heating, Δq)), ΔT_max)
 end
 
 # temperature change [K] by the species changes `Δq` to first order in `Δq`, with the heat capacity before the change
