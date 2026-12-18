@@ -401,6 +401,14 @@ end
         without = MS.coupled_step(args..., zero(X), zero(X), FT(300))
         @test without.x_new.n_lcl < step.x_new.n_lcl < without.x_new.n_lcl + activation.n_lcl * 300
         @test step.rates.acnv < without.rates.acnv
+        # Activation into an empty supersaturated cell nucleates droplets while condensation forms mass;
+        # into an empty subsaturated cell (`q_new.q_lcl == 0`), `_relax_to_mass_limits` decays number by `exp(-Δt / τ)`.
+        Δt_act = FT(120)
+        act_sup = MS.coupled_step(sm, FDE, mp, tps, ρ, T, FT(1.03) * q_sat, zero(X), activation, zero(X), Δt_act)
+        @test act_sup.x_new.q_lcl > 0 && act_sup.x_new.n_lcl > 0
+        act_sub = MS.coupled_step(sm, FDE, mp, tps, ρ, T, FT(0.8) * q_sat, zero(X), activation, zero(X), Δt_act)
+        @test act_sub.x_new.q_lcl == 0
+        @test act_sub.x_new.n_lcl ≈ activation.n_lcl * Δt_act * exp(-Δt_act / sb.numadj.τ) rtol = 16 * eps(FT)
     end
 end
 
@@ -510,6 +518,41 @@ end
     end
 end
 
+@noinline function test_2m_unlimited_pdf(::Type{FT}, tps) where {FT}
+    mp_nl = CMP.Microphysics2MParams(FT; with_ice = false, is_limited = false)
+    @test !CMP.islimited(mp_nl.warm_rain.seifert_beheng.pdf_r)
+    X = MS.WarmRain2M{FT}
+    sm = MS.Microphysics2Moment()
+    @testset "unlimited SB2006 rain PDF ($FT)" begin
+        ρ, T, Δt = FT(1.0), FT(286), FT(120)
+        q_sat = q_sat_liq_2m(tps, T, ρ)
+        # Include both typical rain and very large mean drop mass (`q_rai / n_rai > xr_max`)
+        for x in (X(8e-4, 6e7, 3e-4, 4e3), X(4e-4, 4e7, 5e-4, 5)),
+            constraint in CELL_2M_CONSTRAINTS,
+            passes in (1, 2)
+
+            q_tot = FT(0.9) * q_sat + x.q_lcl + x.q_rai
+            S_in, D_sed = X(0, 5e3, 1e-6, 15), X(1e-5, 1e-5, 4e-3, 3e-3)
+            args = (sm, constraint, mp_nl, tps, ρ, T, q_tot, x, S_in, D_sed, Δt, passes)
+            step = @inferred MS.coupled_step(args...)
+            @test cell_2m_allocated_after_warmup(MS.coupled_step, args) == 0
+            @test all(isfinite, step.x_new) && all(>=(zero(FT)), step.x_new)
+            @test all(isfinite, step.x_out) && all(>=(zero(FT)), step.x_out)
+            @test isfinite(step.ΔT) && all(isfinite, values(step.rates))
+            Δx_mp = step.x_new - x - S_in * Δt + step.x_out
+            scale = q_tot + (S_in.q_lcl + S_in.q_rai) * Δt
+            atol = 64 * eps(FT) * scale
+            @test isapprox(Δx_mp.q_lcl, (step.rates.cond - step.rates.acnv - step.rates.accr) * Δt; atol)
+            @test isapprox(Δx_mp.q_rai, (step.rates.acnv + step.rates.accr + step.rates.evap) * Δt; atol)
+            dT_dΔt = FD.derivative(
+                dt -> MS.coupled_step(sm, constraint, mp_nl, tps, ρ, T, q_tot, x, S_in, D_sed, dt, passes).ΔT,
+                Δt,
+            )
+            @test isfinite(dT_dΔt)
+        end
+    end
+end
+
 function test_cell_step_2m(::Type{FT}) where {FT}
     tps = TDI.TD.Parameters.ThermodynamicsParameters(FT)
     mp = CMP.Microphysics2MParams(FT; with_ice = false)
@@ -520,6 +563,7 @@ function test_cell_step_2m(::Type{FT}) where {FT}
     test_2m_second_pass(FT, tps, mp)
     test_2m_numbers_follow_masses(FT, tps, mp)
     test_2m_subnormals(FT, tps, mp)
+    test_2m_unlimited_pdf(FT, tps)
     test_2m_inference_allocs_ad(FT, tps, mp)
 end
 

@@ -491,6 +491,266 @@ function test_cell_step(FT)
             @test all(isfinite, FD.jacobian(warm_melt, SA.SVector(T_warm, q_warm...)))
         end
     end
+
+    @testset "non-default Microphysics1MOptions variants and w-dependent Kessler ($FT)" begin
+        constraint = MS.FixedDensityEnergy()
+        q_sat_ice(T, ρ) = TDI.saturation_vapor_specific_content_over_ice(tps, T, ρ)
+        function check_step_invariants(mp_v, ρ_v, T_v, w_v, q_tot_v, q_v, S_v = zero(Q), D_v = zero(Q), Δt_v = FT(60))
+            args = (sm, constraint, mp_v, tps, ρ_v, T_v, w_v, q_tot_v, q_v, S_v, D_v, Δt_v)
+            step = @inferred MS.coupled_step(args...)
+            @test cell_allocated_after_warmup(MS.coupled_step, args) == 0
+            @test all(isfinite, step.q_new) && all(>=(zero(FT)), step.q_new)
+            @test all(isfinite, step.q_out) && all(>=(zero(FT)), step.q_out)
+            @test isfinite(step.ΔT) && all(isfinite, values(step.rates))
+            Δq_mp = step.q_new - q_v - S_v * Δt_v + step.q_out
+            st = MS._source_state(mp_v, tps, ρ_v, T_v, w_v, q_tot_v, q_v...)
+            tms = MS._foldl_source_terms(merge, (;), mp_v, tps, st, MS._vapor_source_terms(mp_v, tps, st))
+            scale = max(sum(q_v) + sum(S_v) * Δt_v + q_tot_v, floatmin(FT))
+            @test isapprox(sum_process_rates(tms, step.rates, Q) * Δt_v, Δq_mp; atol = 64 * eps(FT) * scale)
+            return step
+        end
+
+        # 1. Rain autoconversion and liquid-rain accretion variants
+        ρ_w, T_w = FT(1.1), FT(285)
+        q_w = Q(1.2e-3, 0, 1e-4, 0)
+        q_tot_w = q_sat_liq(tps, T_w, ρ_w) + sum(q_w)
+        mp_nd = CMP.Microphysics1MParams(FT; rain_autoconversion = CMP.PrescribedNd())
+        mp_kk = CMP.Microphysics1MParams(
+            FT;
+            rain_autoconversion = CMP.KK2000Autoconversion(),
+            cloud_liquid_rain_accretion = CMP.KK2000Accretion(),
+        )
+        mp_no_warm = CMP.Microphysics1MParams(
+            FT;
+            rain_autoconversion = nothing,
+            cloud_liquid_rain_accretion = nothing,
+        )
+        s_def = check_step_invariants(mp, ρ_w, T_w, zero(FT), q_tot_w, q_w)
+        s_nd = check_step_invariants(mp_nd, ρ_w, T_w, zero(FT), q_tot_w, q_w)
+        s_kk = check_step_invariants(mp_kk, ρ_w, T_w, zero(FT), q_tot_w, q_w)
+        s_no_warm = check_step_invariants(mp_no_warm, ρ_w, T_w, zero(FT), q_tot_w, q_w)
+        @test s_nd.rates.S_acnv_lcl_rai > 0 && s_nd.rates.S_acnv_lcl_rai != s_def.rates.S_acnv_lcl_rai
+        @test s_kk.rates.S_acnv_lcl_rai > 0 && s_kk.rates.S_accr_lcl_rai != s_def.rates.S_accr_lcl_rai
+        @test s_no_warm.rates.S_acnv_lcl_rai == 0 && s_no_warm.rates.S_accr_lcl_rai == 0
+
+        # 2. Vertical-velocity-dependent Kessler1M (`w != 0`)
+        mp_vd = CMP.Microphysics1MParams(
+            CP.create_toml_dict(
+                FT;
+                override_file = Dict(
+                    "rain_autoconversion_timescale_stratiform_scale" => Dict("value" => 10.0, "type" => "float"),
+                    "cloud_liquid_water_specific_humidity_autoconversion_threshold_stratiform_scale" =>
+                        Dict("value" => 2.0, "type" => "float"),
+                ),
+            ),
+        )
+        q_vd = Q(8e-4, 0, 0, 0)
+        q_tot_vd = q_sat_liq(tps, T_w, ρ_w) + sum(q_vd)
+        s_down = check_step_invariants(mp_vd, ρ_w, T_w, FT(-2), q_tot_vd, q_vd)
+        s_rest = check_step_invariants(mp_vd, ρ_w, T_w, zero(FT), q_tot_vd, q_vd)
+        s_up1 = check_step_invariants(mp_vd, ρ_w, T_w, FT(1.5), q_tot_vd, q_vd)
+        s_up5 = check_step_invariants(mp_vd, ρ_w, T_w, FT(6), q_tot_vd, q_vd)
+        @test s_down.q_new == s_rest.q_new && s_down.rates.S_acnv_lcl_rai == s_rest.rates.S_acnv_lcl_rai
+        @test s_rest.rates.S_acnv_lcl_rai < s_up1.rates.S_acnv_lcl_rai < s_up5.rates.S_acnv_lcl_rai
+        @test s_rest.q_new.q_rai < s_up1.q_new.q_rai < s_up5.q_new.q_rai
+
+        # 3. Snow autoconversion and snow vapor-exchange options
+        ρ_c, T_c = FT(0.8), FT(258)
+        q_clear_sno = Q(0, 0, 0, 5e-4)
+        q_cloud_sno = Q(1e-4, 2e-4, 0, 5e-4)
+        q_tot_sup_clr = FT(1.15) * q_sat_ice(T_c, ρ_c) + sum(q_clear_sno)
+        q_tot_sup_cld = FT(1.15) * q_sat_ice(T_c, ρ_c) + sum(q_cloud_sno)
+        q_tot_sub_clr = FT(0.75) * q_sat_ice(T_c, ρ_c) + sum(q_clear_sno)
+
+        mp_sno_ss = CMP.Microphysics1MParams(FT; snow_autoconversion = CMP.WithSupersaturation())
+        mp_sno_off = CMP.Microphysics1MParams(FT; snow_autoconversion = nothing)
+        @test check_step_invariants(mp_sno_ss, ρ_c, T_c, zero(FT), q_tot_sup_cld, q_cloud_sno).rates.S_acnv_icl_sno > 0
+        @test check_step_invariants(mp_sno_off, ρ_c, T_c, zero(FT), q_tot_sup_cld, q_cloud_sno).rates.S_acnv_icl_sno ==
+              0
+
+        mp_sub_only = CMP.Microphysics1MParams(FT; snow_deposition_sublimation = CMP.SublimationOnly())
+        mp_dep_nocld =
+            CMP.Microphysics1MParams(FT; snow_deposition_sublimation = CMP.DepositionWithoutCloudCondensate())
+        @test check_step_invariants(
+            mp_sub_only, ρ_c, T_c, zero(FT), q_tot_sup_clr, q_clear_sno,
+        ).rates.S_phase_change_vap_sno == 0
+        @test check_step_invariants(
+            mp_sub_only, ρ_c, T_c, zero(FT), q_tot_sub_clr, q_clear_sno,
+        ).rates.S_phase_change_vap_sno < 0
+        @test check_step_invariants(
+            mp_dep_nocld, ρ_c, T_c, zero(FT), q_tot_sup_clr, q_clear_sno,
+        ).rates.S_phase_change_vap_sno > 0
+        @test check_step_invariants(
+            mp_dep_nocld, ρ_c, T_c, zero(FT), q_tot_sup_cld, q_cloud_sno,
+        ).rates.S_phase_change_vap_sno == 0
+        q_ice_sno = Q(0, 1e-4, 0, 5e-4)
+        @test check_step_invariants(
+            mp_dep_nocld, ρ_c, T_c, zero(FT), FT(0.75) * q_sat_ice(T_c, ρ_c) + sum(q_ice_sno), q_ice_sno,
+        ).rates.S_phase_change_vap_sno < 0
+
+        # 4. Cloud ice formation options (including TemperatureDependentIceNumber deposition gates)
+        for opt_ice in (CMP.PrescribedIceNumber(), CMP.TemperatureDependent(), nothing)
+            mp_ice = CMP.Microphysics1MParams(FT; cloud_ice_formation = opt_ice)
+            s_ice = check_step_invariants(mp_ice, ρ_c, T_c, zero(FT), q_tot_sup_cld, q_cloud_sno)
+            if isnothing(opt_ice)
+                @test s_ice.rates.S_phase_change_vap_icl == 0
+            else
+                @test s_ice.rates.S_phase_change_vap_icl > 0
+            end
+        end
+        mp_tdin = CMP.Microphysics1MParams(
+            CP.create_toml_dict(
+                FT;
+                override_file = Dict(
+                    "temperature_cloud_ice_deposition_max" => Dict("value" => 268.15, "type" => "float"),
+                    "temperature_cloud_ice_vapor_nucleation" => Dict("value" => 248.15, "type" => "float"),
+                ),
+            );
+            cloud_ice_formation = CMP.TemperatureDependentIceNumber(),
+            cloud_liquid_freezing = nothing,
+        )
+        # T = 270 K > T_dep_max: deposition blocked even with liquid present
+        q_ice_liq = Q(2e-4, 2e-5, 0, 0)
+        @test check_step_invariants(
+            mp_tdin, ρ_c, FT(270), zero(FT), FT(1.1) * q_sat_ice(FT(270), ρ_c) + sum(q_ice_liq), q_ice_liq,
+        ).rates.S_phase_change_vap_icl == 0
+        # T = 258 K in (T_vap_nuc, T_dep_max): blocked without liquid, active with liquid, active below T_vap_nuc
+        q_ice_only = Q(0, 2e-5, 0, 0)
+        @test check_step_invariants(
+            mp_tdin, ρ_c, FT(258), zero(FT), FT(1.15) * q_sat_ice(FT(258), ρ_c) + sum(q_ice_only), q_ice_only,
+        ).rates.S_phase_change_vap_icl == 0
+        @test check_step_invariants(
+            mp_tdin, ρ_c, FT(258), zero(FT), FT(1.02) * q_sat_liq(tps, FT(258), ρ_c) + sum(q_ice_liq), q_ice_liq,
+        ).rates.S_phase_change_vap_icl > 0
+        @test check_step_invariants(
+            mp_tdin, ρ_c, FT(240), zero(FT), FT(1.15) * q_sat_ice(FT(240), ρ_c) + sum(q_ice_only), q_ice_only,
+        ).rates.S_phase_change_vap_icl > 0
+
+        # 5. All four vapor exchanges disabled (`!_has_vapor_exchange`): condensed water is conserved
+        mp_no_vap = CMP.Microphysics1MParams(
+            FT;
+            cloud_liquid_formation = nothing,
+            cloud_ice_formation = nothing,
+            rain_condensation_evaporation = nothing,
+            snow_deposition_sublimation = nothing,
+        )
+        @test !MS._has_vapor_exchange(mp_no_vap.processes)
+        q_mix = Q(6e-4, 3e-4, 2e-4, 4e-4)
+        S_mix, D_mix = Q(0, 0, 2e-6, 1e-6), Q(1e-4, 2e-4, 4e-3, 1e-3)
+        s_nv = check_step_invariants(mp_no_vap, ρ_c, T_c, zero(FT), FT(2e-3) + sum(q_mix), q_mix, S_mix, D_mix, FT(120))
+        @test s_nv.rates.S_phase_change_vap_lcl == 0 && s_nv.rates.S_phase_change_vap_icl == 0
+        @test s_nv.rates.S_phase_change_vap_rai == 0 && s_nv.rates.S_phase_change_vap_sno == 0
+        @test s_nv.limiters.α_cap == one(FT)
+        @test sum(s_nv.q_new) + sum(s_nv.q_out) ≈ sum(q_mix) + sum(S_mix) * FT(120) rtol = 16 * eps(FT)
+
+        # 6. Freezing, melting, and individual accretion options disabled
+        mp_hom = CMP.Microphysics1MParams(FT; cloud_liquid_freezing = CMP.Homogeneous())
+        mp_het = CMP.Microphysics1MParams(FT; cloud_liquid_freezing = CMP.Heterogeneous())
+        q_frz = Q(5e-4, 0, 0, 0)
+        @test check_step_invariants(
+            mp_hom, ρ_c, FT(255), zero(FT), q_sat_liq(tps, FT(255), ρ_c) + sum(q_frz), q_frz,
+        ).rates.S_freeze_lcl_icl == 0
+        @test check_step_invariants(
+            mp_hom, ρ_c, FT(225), zero(FT), q_sat_ice(FT(225), ρ_c) + sum(q_frz), q_frz,
+        ).rates.S_freeze_lcl_icl > 0
+        @test check_step_invariants(
+            mp_het, ρ_c, FT(255), zero(FT), q_sat_liq(tps, FT(255), ρ_c) + sum(q_frz), q_frz,
+        ).rates.S_freeze_lcl_icl > 0
+
+        mp_min = CMP.Microphysics1MParams(
+            FT;
+            cloud_ice_melt = nothing,
+            snow_melt = nothing,
+            cloud_liquid_freezing = nothing,
+            cloud_liquid_snow_accretion = nothing,
+            cloud_ice_rain_accretion = nothing,
+            cloud_ice_snow_accretion = nothing,
+            rain_snow_accretion = nothing,
+        )
+        s_min = check_step_invariants(mp_min, FT(1.0), T_freeze + FT(3), zero(FT), FT(1e-2), q_mix)
+        @test s_min.rates.S_melt_icl_lcl == 0 && s_min.rates.S_melt_sno_rai == 0 && s_min.rates.S_freeze_lcl_icl == 0
+        @test s_min.rates.S_accr_lcl_sno_cold == 0 && s_min.rates.S_accr_lcl_sno_warm == 0
+        @test s_min.rates.S_accr_melt_lcl_sno == 0 && s_min.rates.S_accr_icl_rai == 0
+        @test s_min.rates.S_accr_melt_icl_rai == 0 && s_min.rates.S_accr_freeze_icl_rai == 0
+        @test s_min.rates.S_accr_icl_sno == 0 && s_min.rates.S_accr_rai_sno_cold == 0
+        @test s_min.rates.S_accr_melt_rai_sno == 0
+    end
+
+    @testset "1M collision branches, f_liq ramp, and structural M_cp == 0 ($FT)" begin
+        ρ = FT(1.0)
+        q_all = Q(5e-4, 3e-4, 4e-4, 6e-4)
+        T_snow = mp.temperature_rain_collision_snow
+        @test T_snow < T_freeze
+        T_cold = T_snow - FT(5)
+        T_mid = (T_snow + T_freeze) / 2
+        T_warm = T_freeze + FT(4)
+        q_min = TD.Parameters.q_min(tps)
+        (c_idx, p_idx) = MS._cloud_and_precip_indices(Q)
+
+        function raw_terms_and_lin(T_val)
+            q_tot_val = q_sat_liq(tps, T_val, ρ) + sum(q_all)
+            st = MS._source_state(mp, tps, ρ, T_val, zero(FT), q_tot_val, q_all...)
+            vap_rates = MS._vapor_source_terms(mp, tps, st)
+            (vap, _) = MS._vapor_terms(
+                mp.processes, vap_rates, MS.FixedDensityEnergy(), tps, ρ, T_val, q_tot_val, q_all, FT(10),
+                st.thermo,
+                q_all,
+            )
+            tms = MS._foldl_source_terms(merge, (;), mp, tps, st, vap)
+            lin = MS.donor_linearization(tms, MS.LinearizationPools(q_all, q_all, zero(Q)), q_min, FT(10))
+            return (tms, lin, q_tot_val)
+        end
+
+        (t_cold, lin_cold, q_tot_cold) = raw_terms_and_lin(T_cold)
+        (t_mid, lin_mid, _) = raw_terms_and_lin(T_mid)
+        (t_frz, lin_frz, _) = raw_terms_and_lin(T_freeze)
+        (t_warm, lin_warm, q_tot_warm) = raw_terms_and_lin(T_warm)
+
+        # Structural invariant required by `ExponentialPropagator`: no process transfers mass from
+        # precipitation (`:q_rai`, `:q_sno`) back to cloud (`:q_lcl`, `:q_icl`), so `M_cp == 0`.
+        for lin in (lin_cold, lin_mid, lin_frz, lin_warm)
+            @test all(iszero, lin.M[c_idx, p_idx])
+        end
+
+        # Cold (`T <= T_snow`, `f_liq == 0`, `is_warm == false`)
+        @test t_cold.S_accr_lcl_sno_cold.S > 0 && t_cold.S_accr_lcl_sno_warm.S == 0 && t_cold.S_accr_melt_lcl_sno.S == 0
+        @test t_cold.S_accr_icl_rai.S > 0 && t_cold.S_accr_melt_icl_rai.S == 0
+        @test t_cold.S_accr_freeze_icl_rai.S > 0 && t_cold.S_accr_rai_sno_cold.S > 0 &&
+              t_cold.S_accr_melt_rai_sno.S == 0
+
+        # Ramp midpoint (`T = (T_snow + T_freeze) / 2`, `f_liq == 1/2`): rain freezing in ice/snow collisions halves
+        @test t_mid.S_accr_lcl_sno_cold.S > 0 && t_mid.S_accr_lcl_sno_warm.S == 0
+        @test t_mid.S_accr_freeze_icl_rai.S ≈ t_cold.S_accr_freeze_icl_rai.S / 2 rtol = 16 * eps(FT)
+        @test t_mid.S_accr_rai_sno_cold.S ≈ t_cold.S_accr_rai_sno_cold.S / 2 rtol = 16 * eps(FT)
+
+        # At freezing (`T == T_freeze`, `f_liq == 1`, `is_warm == true`): warm branches selected, zero thermal melt
+        @test t_frz.S_accr_lcl_sno_warm.S > 0 && t_frz.S_accr_lcl_sno_cold.S == 0 && t_frz.S_accr_melt_lcl_sno.S == 0
+        @test t_frz.S_accr_melt_icl_rai.S > 0 && t_frz.S_accr_icl_rai.S == 0
+        @test t_frz.S_accr_freeze_icl_rai.S == 0 && t_frz.S_accr_rai_sno_cold.S == 0 && t_frz.S_accr_melt_rai_sno.S == 0
+
+        # Above freezing (`T > T_freeze`): warm branches plus thermal collision melt active
+        @test t_warm.S_accr_lcl_sno_warm.S > 0 && t_warm.S_accr_lcl_sno_cold.S == 0 && t_warm.S_accr_melt_lcl_sno.S > 0
+        @test t_warm.S_accr_melt_icl_rai.S > 0 && t_warm.S_accr_icl_rai.S == 0
+        @test t_warm.S_accr_freeze_icl_rai.S == 0 && t_warm.S_accr_rai_sno_cold.S == 0 &&
+              t_warm.S_accr_melt_rai_sno.S > 0
+
+        # Realized `coupled_step` rates reflect the same warm vs cold branch selection
+        step_cold = MS.coupled_step(
+            sm, MS.FixedDensityEnergy(), mp, tps, ρ, T_cold, zero(FT), q_tot_cold, q_all, zero(Q), zero(Q), FT(10),
+        )
+        @test step_cold.rates.S_accr_lcl_sno_cold > 0 && step_cold.rates.S_accr_lcl_sno_warm == 0
+        @test step_cold.rates.S_accr_icl_rai > 0 && step_cold.rates.S_accr_melt_icl_rai == 0
+        @test step_cold.rates.S_accr_freeze_icl_rai > 0 && step_cold.rates.S_accr_rai_sno_cold > 0
+        @test step_cold.rates.S_accr_melt_lcl_sno == 0 && step_cold.rates.S_accr_melt_rai_sno == 0
+
+        step_warm = MS.coupled_step(
+            sm, MS.FixedDensityEnergy(), mp, tps, ρ, T_warm, zero(FT), q_tot_warm, q_all, zero(Q), zero(Q), FT(10),
+        )
+        @test step_warm.rates.S_accr_lcl_sno_warm > 0 && step_warm.rates.S_accr_lcl_sno_cold == 0
+        @test step_warm.rates.S_accr_melt_icl_rai > 0 && step_warm.rates.S_accr_icl_rai == 0
+        @test step_warm.rates.S_accr_freeze_icl_rai == 0 && step_warm.rates.S_accr_rai_sno_cold == 0
+        @test step_warm.rates.S_accr_melt_lcl_sno > 0 && step_warm.rates.S_accr_melt_rai_sno > 0
+    end
 end
 
 #####

@@ -22,6 +22,7 @@ TT.@testset "All tests" begin
 
     # Coupled microphysics cell solvers and exponential integrators
     include("microphysics_solvers/exponential_integrators_tests.jl")
+    include("microphysics_solvers/donor_linearization_tests.jl")
     include("microphysics_solvers/joint_relaxation_tests.jl")
     include("microphysics_solvers/phase_change_thermodynamics_tests.jl")
     include("microphysics_solvers/cell_step_1m_tests.jl")

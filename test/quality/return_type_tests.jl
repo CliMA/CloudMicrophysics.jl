@@ -104,11 +104,18 @@ end
         @test n_zero(D8(1e-4)) isa D8  # zero branch, Dual node
     end
 
-    # MicrophysicsSolvers coupled_step across cloud-formation configs and constraints
+    # MicrophysicsSolvers 1M and 2M coupled_step across vapor/limiter configs and constraints
     Q1 = MS.Condensates1M{FT64}
     for mp1_ms in (
             CMP.Microphysics1MParams(FT64),
             CMP.Microphysics1MParams(FT64; cloud_liquid_formation = nothing, cloud_ice_formation = nothing),
+            CMP.Microphysics1MParams(
+                FT64;
+                cloud_liquid_formation = nothing,
+                cloud_ice_formation = nothing,
+                rain_condensation_evaporation = nothing,
+                snow_deposition_sublimation = nothing,
+            ),
         ),
         constraint in (MS.FixedDensityEnergy(), MS.FixedPressureEnthalpy())
 
@@ -117,6 +124,22 @@ end
             (P(MS.Microphysics1Moment()), P(constraint), P(mp1_ms), P(tps)), 4;
             post = (Q1, Q1, Q1, FT64),
         )
+    end
+    X2 = MS.WarmRain2M{FT64}
+    for mp2_ms in (mp, mpnl),
+        constraint in (MS.FixedDensityEnergy(), MS.FixedPressureEnthalpy())
+
+        @test concrete_for_all_mixes(
+            MS.coupled_step,
+            (P(MS.Microphysics2Moment()), P(constraint), P(mp2_ms), P(tps)), 3;
+            post = (X2, X2, X2, FT64, Int),
+        )
+        # Dual Δt with plain state arguments
+        rts_dt = Base.return_types(
+            MS.coupled_step,
+            Tuple{P(MS.Microphysics2Moment()), P(constraint), P(mp2_ms), P(tps), FT64, FT64, FT64, X2, X2, X2, D8, Int},
+        )
+        @test length(rts_dt) >= 1 && all(isconcretetype, rts_dt)
     end
 end
 
