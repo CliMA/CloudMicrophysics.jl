@@ -234,9 +234,8 @@ function SB2006_2M_kernel(aps, tps, SB2006, SB2006Vel, qt, ql, qr, Nl, Nr, ρ, T
     rain_scoll = CM2.rain_self_collection_and_breakup(SB2006, qr, ρ, Nr)
     rain_vel = CM2.rain_terminal_velocity(SB2006, SB2006Vel, qr, ρ, Nr)
     rain_evap = CM2.rain_evaporation(SB2006, aps, tps, qt, ql, FT(0), qr, FT(0), ρ, Nr, T)
-    num_mass_limit = CM2.number_tendency_from_mass_limits(
-        (; x_min = SB2006.pdf_r.xr_min, x_max = SB2006.pdf_r.xr_max, SB2006.numadj.τ), qr, Nr / ρ,
-    )
+    num_mass_limit =
+        CM2.number_bounded_by_mass_limits((; x_min = SB2006.pdf_r.xr_min, x_max = SB2006.pdf_r.xr_max), qr, Nr / ρ)
     return (;
         lcl_aconv_scoll, accr, rain_scoll, rain_vel,
         rain_evap, num_mass_limit,
@@ -905,9 +904,8 @@ function test_gpu(FT)
         TT.@test isapprox(rain_vel[2], FT(0.40780485), rtol = 1e-5)
         TT.@test isapprox(rain_evap.∂ₜρn_rai, FT(-148920.489), rtol = 1e-6)
         TT.@test isapprox(rain_evap.∂ₜq_rai, FT(-4.3295623e-5), rtol = 1e-6)
-        # combined mass-limit tendency (specific): the x_min bound is active,
-        # equal to the old volumetric decrease divided by ρ = 1.2
-        TT.@test isapprox(num_mass_limit, FT(-7.692307e4 / 1.2), rtol = 1e-5)
+        # the number bounded by the mean drop mass xr_min
+        TT.@test isapprox(num_mass_limit, FT(5e-4 / 2.6e-10), rtol = 1e-5)
     end
 
     TT.@testset "Common Kernels" begin
