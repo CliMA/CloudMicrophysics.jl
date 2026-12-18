@@ -16,9 +16,9 @@ Parameters for 2-moment warm rain processes (Seifert-Beheng 2006).
     condevap::CE
 end
 # Construct WarmRainParams2M from a ClimaParams TOML dictionary
-WarmRainParams2M(toml_dict::CP.ParamDict; is_limited = true) =
+WarmRainParams2M(toml_dict::CP.ParamDict) =
     WarmRainParams2M(;
-        seifert_beheng = SB2006(toml_dict; is_limited),
+        seifert_beheng = SB2006(toml_dict),
         air_properties = AirProperties(toml_dict),
         condevap = CondEvap2M(toml_dict),
     )
@@ -38,7 +38,7 @@ $(DocStringExtensions.FIELDS)
 
 The main constructor is
 ```
-P3IceParams(toml_dict::CP.ParamDict; is_limited = true, quadrature_order = 16,
+P3IceParams(toml_dict::CP.ParamDict; quadrature_order = 16,
     integration = Quadrature.GaussLegendre(FT, quadrature_order))
 ```
 which constructs the parameterization with components:
@@ -48,7 +48,6 @@ which constructs the parameterization with components:
 - `rain_pdf` = [`RainParticlePDF_SB2006`](@ref)
 
 # Keyword arguments
-- `is_limited`: use limited rain size-distribution parameters (default: true)
 - `quadrature_order`: order of the default `Quadrature.GaussLegendre` rule (default: 16)
 - `integration`: how the size-distribution integrals are evaluated, a `Quadrature.QuadratureRule`
   (default: `Quadrature.GaussLegendre(FT, quadrature_order)`). Pass a quadrature rule to use a rule
@@ -73,7 +72,6 @@ Base.show(io::IO, mime::MIME"text/plain", x::P3IceParams) =
 Adapt.@adapt_structure P3IceParams
 
 function P3IceParams(toml_dict::CP.ParamDict;
-    is_limited = true,
     quadrature_order = 16,
     integration = QUAD.GaussLegendre(CP.float_type(toml_dict), quadrature_order),
 )
@@ -81,7 +79,7 @@ function P3IceParams(toml_dict::CP.ParamDict;
         scheme = ParametersP3(toml_dict),
         terminal_velocity = Chen2022VelType(toml_dict),
         cloud_pdf = CloudParticlePDF_SB2006(toml_dict),
-        rain_pdf = RainParticlePDF_SB2006(toml_dict; is_limited),
+        rain_pdf = RainParticlePDF_SB2006(toml_dict),
         integration,
     )
     check_integration(integration, ice_params)
@@ -131,7 +129,7 @@ Base.show(io::IO, mime::MIME"text/plain", x::Microphysics2MParams) =
 Adapt.@adapt_structure Microphysics2MParams
 
 """
-    Microphysics2MParams(toml_dict::CP.ParamDict; with_ice = false, is_limited = true,
+    Microphysics2MParams(toml_dict::CP.ParamDict; with_ice = false,
         quadrature_order = 16, integration = Quadrature.GaussLegendre(FT, quadrature_order))
 
 Create a `Microphysics2MParams` object from a ClimaParams TOML dictionary.
@@ -139,21 +137,20 @@ Create a `Microphysics2MParams` object from a ClimaParams TOML dictionary.
 # Arguments
 - `toml_dict`: ClimaParams parameter dictionary
 - `with_ice`: Include P3 ice-phase parameters (default: false)
-- `is_limited`: Use limited rain size distribution parameters (default: true)
 - `quadrature_order`: order of the default `Quadrature.GaussLegendre` rule passed to
   [`P3IceParams`](@ref) when `with_ice` (default: 16)
 - `integration`: the evaluation of the size-distribution integrals passed to
   [`P3IceParams`](@ref) when `with_ice` (default: `Quadrature.GaussLegendre(FT, quadrature_order)`)
 """
 Microphysics2MParams(toml_dict::CP.ParamDict;
-    with_ice = false, is_limited = true,
+    with_ice = false,
     quadrature_order = 16,
     integration = QUAD.GaussLegendre(CP.float_type(toml_dict), quadrature_order),
 ) = Microphysics2MParams(;
     # Warm rain parameters (always present)
-    warm_rain = WarmRainParams2M(toml_dict; is_limited),
+    warm_rain = WarmRainParams2M(toml_dict),
     # Optional ice phase parameters
     ice = with_ice ?
-          P3IceParams(toml_dict; is_limited, integration) :
+          P3IceParams(toml_dict; integration) :
           nothing,
 )

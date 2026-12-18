@@ -246,21 +246,7 @@ name_map(::Type{LD2004}) = (;
     :density_liquid_water => :ρ_w,
     :threshold_smooth_transition_steepness => :k,
 )
-name_map(::Type{RainParticlePDF_SB2006_limited}) = (;
-    :SB2006_rain_distribution_coeff_nu => :νr,
-    :SB2006_rain_distribution_coeff_mu => :μr,
-    :SB2006_raindrops_min_mass => :xr_min,
-    :SB2006_raindrops_max_mass => :xr_max,
-    :SB2006_raindrops_size_distribution_coeff_N0_min => :N0_min,
-    :SB2006_raindrops_size_distribution_coeff_N0_max => :N0_max,
-    :SB2006_raindrops_size_distribution_coeff_lambda_min => :λ_min,
-    :SB2006_raindrops_size_distribution_coeff_lambda_max => :λ_max,
-    :density_liquid_water => :ρw,
-    :SB2006_reference_air_density => :ρ0,
-)
-name_map(::Type{RainParticlePDF_SB2006_notlimited}) = (;
-    :SB2006_rain_distribution_coeff_nu => :νr,
-    :SB2006_rain_distribution_coeff_mu => :μr,
+name_map(::Type{RainParticlePDF_SB2006}) = (;
     :SB2006_raindrops_min_mass => :xr_min,
     :SB2006_raindrops_max_mass => :xr_max,
     :density_liquid_water => :ρw,
@@ -680,8 +666,7 @@ const PLAIN_PARAMETER_TYPES = (
     AccrKK2000,
     AcnvB1994,
     LD2004,
-    RainParticlePDF_SB2006_limited,
-    RainParticlePDF_SB2006_notlimited,
+    RainParticlePDF_SB2006,
     AcnvSB2006,
     AccrSB2006,
     SelfColSB2006,
@@ -870,8 +855,7 @@ parameter_groups() = (
         AcnvB1994,
         AcnvTC1980,
         LD2004,
-        RainParticlePDF_SB2006_limited,
-        RainParticlePDF_SB2006_notlimited,
+        RainParticlePDF_SB2006,
         CloudParticlePDF_SB2006,
         AcnvSB2006,
         AccrSB2006,

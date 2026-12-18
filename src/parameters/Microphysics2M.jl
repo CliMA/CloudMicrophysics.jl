@@ -230,90 +230,34 @@ end
 """
     RainParticlePDF_SB2006
 
-Abstract type for the size distribution parameters of rain particles
+Exponential raindrop size distribution in diameter with a bounded mean drop mass [SeifertBeheng2006](@cite).
 
-See [`RainParticlePDF_SB2006_limited`](@ref) and [`RainParticlePDF_SB2006_notlimited`](@ref)
-for the concrete types. These can be constructed with:
-```julia
-RainParticlePDF_SB2006(toml_dict; is_limited = true) # -> RainParticlePDF_SB2006_limited
+The mean drop mass is bounded to `[xr_min, xr_max]`.
 
-RainParticlePDF_SB2006(toml_dict; is_limited = false) # -> RainParticlePDF_SB2006_notlimited
-```
-where `toml_dict` is a `CP.ParamDict` containing the parameters for the size
-distribution, and `is_limited` is a boolean indicating whether to use the
-limited or not limited version of the size distribution.
-"""
-abstract type RainParticlePDF_SB2006 <: ParametersType end
-RainParticlePDF_SB2006(toml_dict::CP.ParamDict; is_limited = true) =
-    is_limited ?
-    RainParticlePDF_SB2006_limited(toml_dict) :
-    RainParticlePDF_SB2006_notlimited(toml_dict)
-
-Base.show(io::IO, mime::MIME"text/plain", x::RainParticlePDF_SB2006) =
-    ShowMethods.verbose_show_type_and_fields(io, mime, x)
-
-"""
-    RainParticlePDF_SB2006_limited
-
-Rain size distribution parameters from SB2006 including the limiters
-on drop maximum mass and the size distribution coefficients N0 and lambda
+The distribution follows from the bounded mean drop mass `x̄` and the rain mass,
+so that its number is `ρ q / x̄`;
+see [`Microphysics2M.pdf_rain_parameters`](@ref CloudMicrophysics.Microphysics2M.pdf_rain_parameters).
 
 # Fields
 $(DocStringExtensions.FIELDS)
 """
-@params struct RainParticlePDF_SB2006_limited{FT} <: RainParticlePDF_SB2006
-    "Raindrop size distribution coefficient νr"
-    νr::FT
-    "Raindrop size distribution coefficient μr"
-    μr::FT
-    "Raindrop minimal mass"
+@params struct RainParticlePDF_SB2006{FT} <: ParametersType
+    "Lower bound of the mean raindrop mass [kg]"
     xr_min::FT
-    "Raindrop maximum mass"
+    "Upper bound of the mean raindrop mass [kg]"
     xr_max::FT
-    "Raindrop size distribution coefficient N0 min"
-    N0_min::FT
-    "Raindrop size distribution coefficient N0 max"
-    N0_max::FT
-    "Raindrop size distribution coefficient lambda min"
-    λ_min::FT
-    "Raindrop size distribution coefficient lambda max"
-    λ_max::FT
-    "Cloud liquid water density [kg/m3]"
+    "Liquid water density [kg/m³]"
     ρw::FT
     "Reference air density [kg/m3]"
     ρ0::FT
 end
-
-"""
-    RainParticlePDF_SB2006_notlimited
-
-Rain size distribution parameters from SB2006 but without the limiters
-
-# Fields
-$(DocStringExtensions.FIELDS)
-"""
-@params struct RainParticlePDF_SB2006_notlimited{FT} <: RainParticlePDF_SB2006
-    "Raindrop size distribution coefficient νr"
-    νr::FT
-    "Raindrop size distribution coefficient μr"
-    μr::FT
-    "Raindrop minimum mass"
-    xr_min::FT
-    "Raindrop maximum mass"
-    xr_max::FT
-    "Cloud liquid water density [kg/m3]"
-    ρw::FT
-    "Reference air density [kg/m3]"
-    ρ0::FT
-end
-
-islimited(::RainParticlePDF_SB2006_limited) = true
-islimited(::RainParticlePDF_SB2006_notlimited) = false
 
 """
     CloudParticlePDF_SB2006
 
-Cloud droplets size distribution parameters from SB2006
+Generalized gamma cloud droplet size distribution in mass with a bounded mean mass [SeifertBeheng2001](@cite).
+
+The mean droplet mass is bounded to `[xc_min, xc_max]`.
 
 # Fields
 $(DocStringExtensions.FIELDS)
@@ -323,11 +267,11 @@ $(DocStringExtensions.FIELDS)
     νc::FT
     "Cloud droplet size distribution coefficient μc"
     μc::FT
-    "Cloud droplets minimum mass"
+    "Lower bound of the mean cloud droplet mass [kg]"
     xc_min::FT
-    "Cloud droplets maximum mass (equals the SB2006 minimum raindrop mass)"
+    "Upper bound of the mean cloud droplet mass [kg], the SB2006 minimum raindrop mass"
     xc_max::FT
-    "Cloud liquid water density [kg/m3]"
+    "Liquid water density [kg/m³]"
     ρw::FT
     "pre-computed loggamma((νc + 1) / μc)"
     loggamma_z1::FT
@@ -482,9 +426,7 @@ end
 """
     SB2006
 
-The type and parameters for 2-moment precipitation formation by
-Seifert and Beheng (2006). The pdf_r type chooses between running with or without
-limiters on raindrop size distribution parameters
+Parameters of the 2-moment precipitation formation of Seifert and Beheng (2006).
 
 DOI: 10.1007/s00703-005-0112-4
 
@@ -511,10 +453,10 @@ $(DocStringExtensions.FIELDS)
 end
 
 # Construct SB2006 from a ClimaParams TOML dict
-SB2006(toml_dict::CP.ParamDict; is_limited = true) =
+SB2006(toml_dict::CP.ParamDict) =
     SB2006(;
         pdf_c = CloudParticlePDF_SB2006(toml_dict),
-        pdf_r = RainParticlePDF_SB2006(toml_dict; is_limited),
+        pdf_r = RainParticlePDF_SB2006(toml_dict),
         acnv = AcnvSB2006(toml_dict),
         accr = AccrSB2006(toml_dict),
         self = SelfColSB2006(toml_dict),

@@ -18,10 +18,10 @@ const TEST_ICE_AXES = (; logλ = 64, w = 9, ρ_rim = 5, logρₐ = 8)
 const TEST_GRID = (;
     ice = TEST_ICE_AXES,
     cloud_collision = (; logλ = 48, w = 9, ρ_rim = 4, logρₐ = 5, cloud_logx̄ = 10),
-    rain_collision = (; logλ = 48, w = 9, ρ_rim = 4, logρₐ = 5, rain_logx̄ = 6),
-    rime_density = (; logλ = 12, w = 4, ρ_rim = 3, logρₐ = 3, cloud_logx̄ = 5, rain_logx̄ = 4, logR = 24),
+    rain_collision = (; logλ = 48, w = 9, ρ_rim = 4, logρₐ = 5, rain_logx̄ = 9),
+    rime_density = (; logλ = 12, w = 4, ρ_rim = 3, logρₐ = 3, cloud_logx̄ = 5, rain_logx̄ = 6, logR = 24),
     wet_set = (;
-        logλ = 16, w = 5, ρ_rim = 3, logρₐ = 3, cloud_logx̄ = 5, rain_logx̄ = 4,
+        logλ = 16, w = 5, ρ_rim = 3, logρₐ = 3, cloud_logx̄ = 5, rain_logx̄ = 6,
         logD = 48, number_logit = 17, μ = 32,
     ),
 )

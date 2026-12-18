@@ -146,14 +146,19 @@ function table_liquid(vel, particles, pdf, ρₐ, logx̄)
     )
 end
 
+# The state of a liquid species at the mean mass `x̄` of a table point,
+# with a typical number of cloud droplets or raindrops [1/m³].
+# The table entries are rates per unit liquid mass or number,
+# so the number sets only the scale of the integrals.
+# It keeps the liquid content above the presence threshold of the distribution
+# at every point of the mean mass axis, also in `Float32`.
 function reference_liquid(::CMP.CloudParticlePDF_SB2006, x̄)
     N = oftype(x̄, 1e8)
     return (N * x̄, N)
 end
-function reference_liquid((; ρw, N0_min, N0_max)::CMP.RainParticlePDF_SB2006_limited, x̄)
-    Dr_mean = cbrt(x̄ / (π * ρw))
-    N₀ = sqrt(N0_min * N0_max)
-    return (π * ρw * N₀ * Dr_mean^4, N₀ * Dr_mean)
+function reference_liquid(::CMP.RainParticlePDF_SB2006, x̄)
+    N = oftype(x̄, 1e4)
+    return (N * x̄, N)
 end
 
 """
@@ -168,23 +173,23 @@ result is a `NamedTuple` with
 - `mass`: its mass [kg/m³], which scales the mass rates,
 - `number`: its number [1/m³], which scales the number rates.
 
-For the limited rain distribution, these are the values of the distribution with its clamped
-intercept and slope.
+These are the values of the distribution with its bounded mean mass, whose mass is `L`.
 
 # Arguments
-- `pdf`: [`CMP.CloudParticlePDF_SB2006`](@ref) or [`CMP.RainParticlePDF_SB2006_limited`](@ref)
+- `pdf`: [`CMP.CloudParticlePDF_SB2006`](@ref) or [`CMP.RainParticlePDF_SB2006`](@ref)
 - `L`: liquid content [kg/m³]
 - `N`: number concentration [1/m³]
 - `ρₐ`: air density [kg/m³]
 """
-@inline function liquid_table_scales(::CMP.CloudParticlePDF_SB2006, L, N, ρₐ)
+@inline function liquid_table_scales((; xc_min, xc_max)::CMP.CloudParticlePDF_SB2006, L, N, ρₐ)
     L_p, N_p = primal_value(L), primal_value(N)
     ϵ = UT.ϵ_numerics(typeof(L_p))
-    present = (N_p ≥ ϵ) & (L_p / primal_value(ρₐ) ≥ ϵ)
-    logx̄ = log(max(L, floatmin(L_p))) - log(max(N, floatmin(N_p)))
-    return (; present, logx̄, mass = ifelse(present, L, zero(L)), number = ifelse(present, N, zero(N)))
+    present = L_p / primal_value(ρₐ) ≥ ϵ
+    (x̄, number) = CM2.bounded_mean_mass(max(L, floatmin(L_p)), max(N, floatmin(N_p)), xc_min, xc_max)
+    logx̄ = log(x̄)
+    return (; present, logx̄, mass = ifelse(present, L, zero(L)), number = ifelse(present, number, zero(number)))
 end
-@inline function liquid_table_scales(pdf::CMP.RainParticlePDF_SB2006_limited, L, N, ρₐ)
+@inline function liquid_table_scales(pdf::CMP.RainParticlePDF_SB2006, L, N, ρₐ)
     (; N₀r, Dr_mean) = CM2.pdf_rain_parameters(pdf, L / ρₐ, ρₐ, N)
     present = primal_value(N₀r) > 0
     # The number and mass of the exponential distribution `N₀r exp(-D / Dr_mean)`

@@ -64,20 +64,23 @@ function radar_reflectivity_2M((; pdf_c, pdf_r)::CMP.SB2006, q_lcl, q_rai, N_lcl
     FT = eltype(q_lcl)
     # free parameters
     (; νc, μc) = pdf_c
-    (; νr, μr, ρw) = pdf_r
+    (; ρw) = pdf_r
+    (νr, μr) = CM2._exponential_mass_exponents(FT)
     C = FT(4 / 3 * π * ρw)
     log_10_Z₀ = -18
 
     notvalid(B) = iszero(B) || !isfinite(B)  # TODO: Verify that this is the right limit
 
-    # Rain and cloud size distribution parameters
+    # Rain and cloud size distributions with the bounded mean mass, which hold the mass of the state
     (; Br) = CM2.pdf_rain_parameters_mass(pdf_r, q_rai, ρ_air, N_rai)
     (; Bc) = CM2.pdf_cloud_parameters_mass(pdf_c, q_lcl, ρ_air, N_lcl)
+    N̄_rai = CM2.bounded_number(pdf_r, q_rai, ρ_air, N_rai)
+    N̄_lcl = CM2.bounded_number(pdf_c, q_lcl, ρ_air, N_lcl)
 
     # 2nd moment in mass = 6th moment in radius
     n_mass = 2
-    Zc = notvalid(Bc) ? FT(0) : DT.generalized_gamma_Mⁿ(νc, μc, Bc, N_lcl, n_mass) / C^n_mass
-    Zr = notvalid(Br) ? FT(0) : DT.generalized_gamma_Mⁿ(νr, μr, Br, N_rai, n_mass) / C^n_mass
+    Zc = notvalid(Bc) ? FT(0) : DT.generalized_gamma_Mⁿ(νc, μc, Bc, N̄_lcl, n_mass) / C^n_mass
+    Zr = notvalid(Br) ? FT(0) : DT.generalized_gamma_Mⁿ(νr, μr, Br, N̄_rai, n_mass) / C^n_mass
 
     return max(FT(-150), 10 * (log10(max(FT(0), Zc + Zr)) - log_10_Z₀))
 end
@@ -100,24 +103,27 @@ function effective_radius_2M((; pdf_c, pdf_r)::CMP.SB2006, q_lcl, q_rai, N_lcl, 
     FT = eltype(q_lcl)
     # free parameters
     (; νc, μc) = pdf_c
-    (; νr, μr, ρw) = pdf_r
+    (; ρw) = pdf_r
+    (νr, μr) = CM2._exponential_mass_exponents(FT)
     C = FT(4 / 3 * π * ρw)
-    # Rain and cloud size distribution parameters
+    # Rain and cloud size distributions with the bounded mean mass, which hold the mass of the state
     (; Br) = CM2.pdf_rain_parameters_mass(pdf_r, q_rai, ρ_air, N_rai)
     (; Bc) = CM2.pdf_cloud_parameters_mass(pdf_c, q_lcl, ρ_air, N_lcl)
+    N̄_rai = CM2.bounded_number(pdf_r, q_rai, ρ_air, N_rai)
+    N̄_lcl = CM2.bounded_number(pdf_c, q_lcl, ρ_air, N_lcl)
 
     notvalid(B) = iszero(B) || !isfinite(B)
     # 3rd moment in radius = 1st moment in mass
     n_mass = 1
-    M3_c = notvalid(Bc) ? FT(0) : DT.generalized_gamma_Mⁿ(νc, μc, Bc, N_lcl, n_mass) / C
-    M3_r = notvalid(Br) ? FT(0) : DT.generalized_gamma_Mⁿ(νr, μr, Br, N_rai, n_mass) / C
+    M3_c = notvalid(Bc) ? FT(0) : DT.generalized_gamma_Mⁿ(νc, μc, Bc, N̄_lcl, n_mass) / C
+    M3_r = notvalid(Br) ? FT(0) : DT.generalized_gamma_Mⁿ(νr, μr, Br, N̄_rai, n_mass) / C
 
     # 2nd moment in radius = (2/3)rd moment in mass
     # (use a Float, not a Rational: a rational exponent forces a runtime
     #  Rational{Int64}/gcd construction in GPU kernels)
     n_mass = FT(2) / 3
-    M2_c = notvalid(Bc) ? FT(0) : DT.generalized_gamma_Mⁿ(νc, μc, Bc, N_lcl, n_mass) / C^(n_mass)
-    M2_r = notvalid(Br) ? FT(0) : DT.generalized_gamma_Mⁿ(νr, μr, Br, N_rai, n_mass) / C^(n_mass)
+    M2_c = notvalid(Bc) ? FT(0) : DT.generalized_gamma_Mⁿ(νc, μc, Bc, N̄_lcl, n_mass) / C^(n_mass)
+    M2_r = notvalid(Br) ? FT(0) : DT.generalized_gamma_Mⁿ(νr, μr, Br, N̄_rai, n_mass) / C^(n_mass)
 
     return M2_c + M2_r <= UT.ϵ_numerics(FT) ? FT(0) : (M3_c + M3_r) / (M2_c + M2_r)
 end

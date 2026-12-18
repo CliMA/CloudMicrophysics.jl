@@ -1017,7 +1017,7 @@ function test_p3_bulk_liquid_ice_collisions(FT)
         # Create mock particle size distributions
         toml_dict = CP.create_toml_dict(FT)
         psd_c = CMP.CloudParticlePDF_SB2006(toml_dict)
-        psd_r = CMP.RainParticlePDF_SB2006_limited(toml_dict)
+        psd_r = CMP.RainParticlePDF_SB2006(toml_dict)
 
         # Test parameters
         L_c = FT(1e-3)  # 1 g/m³ cloud water
@@ -1045,29 +1045,35 @@ function test_p3_bulk_liquid_ice_collisions(FT)
         # Smoke tests, aka: Check that rates don't change with new commits.
         # `rtol = 5e-4` admits both Float32 and Float64 against these (Float64)
         # reference values.
-        @test QCFRZ ≈ 5.94018818090004e-7 rtol = 5e-4
-        @test QCSHD ≈ 2.3012195901156718e-9 rtol = 5e-4
-        @test NCCOL ≈ 60651.3567152377 rtol = 5e-4
-        @test QRFRZ ≈ 6.597990486656838e-5 rtol = 5e-4
-        @test QRSHD ≈ 4.099442068975966e-6 rtol = 5e-4
-        @test NRCOL ≈ 172.61819652336334 rtol = 5e-4
-        @test ∫M_col ≈ 7.067566695762912e-5 rtol = 5e-4
-        @test BCCOL ≈ 3.507494914606281e-9 rtol = 5e-4
-        @test BRCOL ≈ 7.198450133117282e-8 rtol = 5e-4
+        @test QCFRZ ≈ 5.963200269234109e-7 rtol = 5e-4
+        @test QCSHD == 0
+        @test NCCOL ≈ 60651.35649428441 rtol = 5e-4
+        @test QRFRZ ≈ 1.01598895912642e-6 rtol = 5e-4
+        @test QRSHD == 0
+        @test NRCOL ≈ 382.24924698326686 rtol = 5e-4
+        @test ∫M_col ≈ 1.612308986049831e-6 rtol = 5e-4
+        @test BCCOL ≈ 3.521922556195038e-9 rtol = 5e-4
+        @test BRCOL ≈ 1.3095150353729558e-9 rtol = 5e-4
 
         ### Test the bulk source function
         rates = P3.bulk_liquid_ice_collision_sources(
             psd_c, psd_r, aps, tps, vel_params, state, L_c, N_c, L_r, N_r, ρₐ, T,
         )
         @test eltype(rates) == FT  # check type stability
+        # the rain mean mass lies below xr_min: the collected drops are the loss of the bounded distribution
+        # applied to the drops of the state, and no drops are shed
+        N̄_r = CM2.bounded_number(psd_r, L_r / ρₐ, ρₐ, N_r)
+        @test !isapprox(N_r / N̄_r, 1; rtol = 0.1)
+        @test rates.∂ₜN_r ≈ -NRCOL * N_r / N̄_r rtol = 5e-4
+        @test rates.∂ₜN_c ≈ -NCCOL * N_c / CM2.bounded_number(psd_c, L_c / ρₐ, ρₐ, N_c) rtol = 5e-4
     end
 
     # The reference integrates the outer integral adaptively over the same subintervals
     @testset "freeze/shed partition matches an adaptive reference" begin
         toml_dict = CP.create_toml_dict(Float64)
         psd_c = CMP.CloudParticlePDF_SB2006(toml_dict)
-        psd_r = CMP.RainParticlePDF_SB2006_limited(toml_dict)
-        L_c, N_c, L_r, N_r = 1e-3, 1e8, 1e-4, 1e6
+        psd_r = CMP.RainParticlePDF_SB2006(toml_dict)
+        L_c, N_c, L_r, N_r = 1e-3, 1e8, 3e-4, 1e4
         params64 = CMP.ParametersP3(Float64)
         vel64 = CMP.Chen2022VelType(Float64)
         aps64 = CMP.AirProperties(Float64)
@@ -1115,7 +1121,7 @@ function test_p3_bulk_liquid_ice_collisions(FT)
         ρw = FT(psd_c.ρw)
         rates = P3.∫liquid_ice_collisions(
             CMP.CloudParticlePDF_SB2006(CP.create_toml_dict(FT)),
-            CMP.RainParticlePDF_SB2006_limited(CP.create_toml_dict(FT)),
+            CMP.RainParticlePDF_SB2006(CP.create_toml_dict(FT)),
             aps, tps, vel_params, D -> ρw * CO.volume_sphere_D(D),
             state_FT, FT(L_c), FT(N_c), FT(L_r), FT(N_r), FT(ρₐ64), FT(T),
         )
@@ -1128,8 +1134,8 @@ function test_p3_bulk_liquid_ice_collisions(FT)
     @testset "wet-growth densification uses the prognostic rime volume" begin
         toml_dict = CP.create_toml_dict(FT)
         psd_c = CMP.CloudParticlePDF_SB2006(toml_dict)
-        psd_r = CMP.RainParticlePDF_SB2006_limited(toml_dict)
-        L_c, N_c, L_r, N_r = FT(1e-3), FT(1e8), FT(1e-4), FT(1e6)
+        psd_r = CMP.RainParticlePDF_SB2006(toml_dict)
+        L_c, N_c, L_r, N_r = FT(1e-3), FT(1e8), FT(3e-4), FT(1e4)
         T = T_freeze - FT(5)
         ρ_i = params.ρ_i
         L_rim = Lᵢ * F_rim

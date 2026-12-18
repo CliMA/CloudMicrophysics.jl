@@ -90,10 +90,9 @@ function benchmark_test(FT)
     snow = CMP.Snow(FT)
 
     # 2-moment parameters
-    override_file = joinpath(pkgdir(CM), "src", "parameters", "toml", "SB2006_limiters.toml")
+    override_file = joinpath(pkgdir(CM), "src", "parameters", "toml", "SB2006_paper.toml")
     toml_dict = CP.create_toml_dict(FT; override_file)
     sb2006 = CMP.SB2006(toml_dict)
-    sb2006_no_limiters = CMP.SB2006(toml_dict; is_limited = false)
 
     # P3 parameters
     params_P3 = CMP.ParametersP3(FT)
@@ -371,41 +370,39 @@ function benchmark_test(FT)
 
 
     @info "2-Moment Scheme"
-    for sb in [sb2006, sb2006_no_limiters]
-        bench_press(
-            @NamedTuple{au::CM2.LclRaiRates{FT}, sc::FT},
-            CM2.autoconversion_and_cloud_liquid_self_collection,
-            (sb, q_liq, q_rai, ρ_air, N_liq),
-            300,
-        )
-        bench_press(@NamedTuple{sc::FT, br::FT}, CM2.rain_self_collection_and_breakup, (sb, q_rai, ρ_air, N_rai), 1200)
-        bench_press(
-            @NamedTuple{∂ₜρn_rai::FT, ∂ₜq_rai::FT},
-            CM2.rain_evaporation,
-            (sb, aps, tps, q_tot, q_liq, q_ice, q_rai, q_sno, ρ_air, N_rai, T_air),
-            2000,
-        )
-        bench_press(Tuple{FT, FT}, CM2.rain_terminal_velocity, (sb, sb2006vel, q_rai, ρ_air, N_rai), 700)
-        bench_press(Tuple{FT, FT}, CM2.rain_terminal_velocity, (sb, ch2022.rain, q_rai, ρ_air, N_rai), 2200)
-        bench_press(FT, CMD.radar_reflectivity_2M, (sb, q_liq, q_rai, N_liq, N_rai, ρ_air), 2000)
-        bench_press(FT, CMD.effective_radius_2M, (sb, q_liq, q_rai, N_liq, N_rai, ρ_air), 2000)
+    bench_press(
+        @NamedTuple{au::CM2.LclRaiRates{FT}, sc::FT},
+        CM2.autoconversion_and_cloud_liquid_self_collection,
+        (sb2006, q_liq, q_rai, ρ_air, N_liq),
+        300,
+    )
+    bench_press(@NamedTuple{sc::FT, br::FT}, CM2.rain_self_collection_and_breakup, (sb2006, q_rai, ρ_air, N_rai), 1200)
+    bench_press(
+        @NamedTuple{∂ₜρn_rai::FT, ∂ₜq_rai::FT},
+        CM2.rain_evaporation,
+        (sb2006, aps, tps, q_tot, q_liq, q_ice, q_rai, q_sno, ρ_air, N_rai, T_air),
+        2000,
+    )
+    bench_press(Tuple{FT, FT}, CM2.rain_terminal_velocity, (sb2006, sb2006vel, q_rai, ρ_air, N_rai), 700)
+    bench_press(Tuple{FT, FT}, CM2.rain_terminal_velocity, (sb2006, ch2022.rain, q_rai, ρ_air, N_rai), 2200)
+    bench_press(FT, CMD.radar_reflectivity_2M, (sb2006, q_liq, q_rai, N_liq, N_rai, ρ_air), 2000)
+    bench_press(FT, CMD.effective_radius_2M, (sb2006, q_liq, q_rai, N_liq, N_rai, ρ_air), 2000)
 
-        @info "P3 Collisions"
-        # Julia <= 1.11 inference exceeds its depth budget on this collision
-        # assembly, widening intermediates to Any (runtime dispatch + boxing;
-        # correct but unoptimized), so the JET and allocation assertions fail
-        # spuriously there. 1.12 resolves the chain: zero JET reports, zero
-        # allocations. TODO: drop the gate once CI runs >= 1.12.
-        if VERSION >= v"1.12"
-            quad = P3.GaussLegendre(FT, 6)
-            state_coll = P3.P3State(params_P3, quad, L_ice, N_ice, F_rim * L_ice, F_rim * L_ice / ρ_rim)
-            bench_press(@NamedTuple{∂ₜq_c::FT, ∂ₜq_r::FT, ∂ₜN_c::FT, ∂ₜN_r::FT, ∂ₜL_rim::FT, ∂ₜL_ice::FT, ∂ₜB_rim::FT},
-                P3.bulk_liquid_ice_collision_sources,
-                (
-                    sb.pdf_c, sb.pdf_r, aps, tps, ch2022, state_coll,
-                    ρ_air * q_liq, N_liq, ρ_air * q_rai, N_rai, ρ_air, T_air,
-                ), 1e7)
-        end
+    @info "P3 Collisions"
+    # Julia <= 1.11 inference exceeds its depth budget on this collision
+    # assembly, widening intermediates to Any (runtime dispatch + boxing;
+    # correct but unoptimized), so the JET and allocation assertions fail
+    # spuriously there. 1.12 resolves the chain: zero JET reports, zero
+    # allocations. TODO: drop the gate once CI runs >= 1.12.
+    if VERSION >= v"1.12"
+        quad = P3.GaussLegendre(FT, 6)
+        state_coll = P3.P3State(params_P3, quad, L_ice, N_ice, F_rim * L_ice, F_rim * L_ice / ρ_rim)
+        bench_press(@NamedTuple{∂ₜq_c::FT, ∂ₜq_r::FT, ∂ₜN_c::FT, ∂ₜN_r::FT, ∂ₜL_rim::FT, ∂ₜL_ice::FT, ∂ₜB_rim::FT},
+            P3.bulk_liquid_ice_collision_sources,
+            (
+                sb2006.pdf_c, sb2006.pdf_r, aps, tps, ch2022, state_coll,
+                ρ_air * q_liq, N_liq, ρ_air * q_rai, N_rai, ρ_air, T_air,
+            ), 1e7)
     end
     bench_press(FT, CMD.effective_radius_Liu_Hallet_97, (wtr, ρ_air, q_liq, N_liq, q_rai, N_rai), 300)
     bench_press(

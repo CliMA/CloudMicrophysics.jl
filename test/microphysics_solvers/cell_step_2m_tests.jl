@@ -518,41 +518,6 @@ end
     end
 end
 
-@noinline function test_2m_unlimited_pdf(::Type{FT}, tps) where {FT}
-    mp_nl = CMP.Microphysics2MParams(FT; with_ice = false, is_limited = false)
-    @test !CMP.islimited(mp_nl.warm_rain.seifert_beheng.pdf_r)
-    X = MS.WarmRain2M{FT}
-    sm = MS.Microphysics2Moment()
-    @testset "unlimited SB2006 rain PDF ($FT)" begin
-        ρ, T, Δt = FT(1.0), FT(286), FT(120)
-        q_sat = q_sat_liq_2m(tps, T, ρ)
-        # Include both typical rain and very large mean drop mass (`q_rai / n_rai > xr_max`)
-        for x in (X(8e-4, 6e7, 3e-4, 4e3), X(4e-4, 4e7, 5e-4, 5)),
-            constraint in CELL_2M_CONSTRAINTS,
-            passes in (1, 2)
-
-            q_tot = FT(0.9) * q_sat + x.q_lcl + x.q_rai
-            S_in, D_sed = X(0, 5e3, 1e-6, 15), X(1e-5, 1e-5, 4e-3, 3e-3)
-            args = (sm, constraint, mp_nl, tps, ρ, T, q_tot, x, S_in, D_sed, Δt, passes)
-            step = @inferred MS.coupled_step(args...)
-            @test cell_2m_allocated_after_warmup(MS.coupled_step, args) == 0
-            @test all(isfinite, step.x_new) && all(>=(zero(FT)), step.x_new)
-            @test all(isfinite, step.x_out) && all(>=(zero(FT)), step.x_out)
-            @test isfinite(step.ΔT) && all(isfinite, values(step.rates))
-            Δx_mp = step.x_new - x - S_in * Δt + step.x_out
-            scale = q_tot + (S_in.q_lcl + S_in.q_rai) * Δt
-            atol = 64 * eps(FT) * scale
-            @test isapprox(Δx_mp.q_lcl, (step.rates.cond - step.rates.acnv - step.rates.accr) * Δt; atol)
-            @test isapprox(Δx_mp.q_rai, (step.rates.acnv + step.rates.accr + step.rates.evap) * Δt; atol)
-            dT_dΔt = FD.derivative(
-                dt -> MS.coupled_step(sm, constraint, mp_nl, tps, ρ, T, q_tot, x, S_in, D_sed, dt, passes).ΔT,
-                Δt,
-            )
-            @test isfinite(dT_dΔt)
-        end
-    end
-end
-
 function test_cell_step_2m(::Type{FT}) where {FT}
     tps = TDI.TD.Parameters.ThermodynamicsParameters(FT)
     mp = CMP.Microphysics2MParams(FT; with_ice = false)
@@ -563,7 +528,6 @@ function test_cell_step_2m(::Type{FT}) where {FT}
     test_2m_second_pass(FT, tps, mp)
     test_2m_numbers_follow_masses(FT, tps, mp)
     test_2m_subnormals(FT, tps, mp)
-    test_2m_unlimited_pdf(FT, tps)
     test_2m_inference_allocs_ad(FT, tps, mp)
 end
 
@@ -702,39 +666,44 @@ cell_2m_statistics(errors) = (;
     max = map(maximum, eachcol(errors)),
 )
 
-# Statistics of the errors over the 30 cells and 4 step widths, for n = 1 and n = 4 steps
-# with one pass and with two, measured with this file for the default `Microphysics2MParams`
-# (ClimaParams 1.3.14): the larger of `Float64` and `Float32`, whose median errors of the
-# masses are up to 9% larger in `Float32`. The test allows 10% above them. The reference holds
-# the density, also with `FixedPressureEnthalpy`, as the steps do.
-# The largest errors of the masses are those of a cloud without rain in steps of 600 s without
-# sedimentation, in which autoconversion forms rain of 2e-6 kg/kg in the reference. With one
-# pass, rain in clear air at 70% relative humidity has errors of up to 0.81: within 600 s, the
-# evaporation lowers the number of drops by a factor of 100 and the evaporation rate with it,
-# and one pass holds the rate of its start. The largest errors of the numbers with one pass are
-# those of rain drops whose number changes by 6% in the reference (cloud and rain at 95%
-# relative humidity without sedimentation), and with two passes those of the cloud droplets of a
-# thin cloud that evaporates in air at 80% within a step of 60 s (shallow cell), whose number
-# the reference lowers by 16%.
+# Statistics of the errors over the 30 cells and 4 step widths,
+# for n = 1 and n = 4 steps with one pass and with two,
+# measured with this file for the default `Microphysics2MParams` (ClimaParams 1.3.14).
+# Each statistic is the larger of `Float64` and `Float32`,
+# whose median errors of the masses are up to 9% larger in `Float32`.
+# The test allows 10% above them.
+# The reference holds the density, also with `FixedPressureEnthalpy`, as the steps do.
+# The largest errors of the masses are those of a cloud without rain in steps of 600 s
+# without sedimentation, in which autoconversion forms rain of 2e-6 kg/kg in the reference.
+# With one pass, rain in clear air at 70% relative humidity has errors of up to 0.81:
+# within 600 s, the evaporation lowers the number of drops by a factor of 100
+# and the evaporation rate with it, and one pass holds the rate of its start.
+# The largest error of the numbers with one pass is that of the rain drops
+# of a cloud with rain at saturation without sedimentation in a step of 600 s:
+# in the reference, autoconversion raises their number from 3e3 to 4e4 1/kg within 300 s
+# and self-collection lowers it to 2e4 1/kg, while one pass holds the rates of its start.
+# With two passes, the largest errors of the numbers are those of the cloud droplets
+# of a thin cloud that evaporates in air at 80% within a step of 60 s (shallow cell),
+# whose number the reference lowers by 16%.
 const CELL_2M_ERRORS = (
     (;
         FixedDensityEnergy = (;
-            masses = (; median = (0.0136, 0.00428), mean = (0.0900, 0.0354), max = (0.854, 0.628)),
-            numbers = (; median = (0.0576, 0.0158), mean = (0.234, 0.0552), max = (1.91, 0.597)),
+            masses = (; median = (0.0133, 0.00428), mean = (0.0804, 0.0307), max = (0.854, 0.628)),
+            numbers = (; median = (0.0578, 0.0160), mean = (0.282, 0.0572), max = (5.67, 0.466)),
         ),
         FixedPressureEnthalpy = (;
-            masses = (; median = (0.0248, 0.00503), mean = (0.0928, 0.0364), max = (0.854, 0.628)),
-            numbers = (; median = (0.0563, 0.0160), mean = (0.225, 0.0544), max = (1.80, 0.597)),
+            masses = (; median = (0.0248, 0.00503), mean = (0.0829, 0.0316), max = (0.854, 0.628)),
+            numbers = (; median = (0.0566, 0.0161), mean = (0.273, 0.0565), max = (5.67, 0.418)),
         ),
     ),
     (;
         FixedDensityEnergy = (;
-            masses = (; median = (0.00524, 0.000656), mean = (0.0322, 0.00555), max = (0.676, 0.219)),
-            numbers = (; median = (0.0147, 0.00150), mean = (0.0795, 0.0143), max = (1.57, 0.254)),
+            masses = (; median = (0.00501, 0.000508), mean = (0.0298, 0.00507), max = (0.676, 0.219)),
+            numbers = (; median = (0.0153, 0.00155), mean = (0.0859, 0.0140), max = (1.57, 0.255)),
         ),
         FixedPressureEnthalpy = (;
-            masses = (; median = (0.00651, 0.000980), mean = (0.0357, 0.00575), max = (0.676, 0.219)),
-            numbers = (; median = (0.0153, 0.00176), mean = (0.0795, 0.0144), max = (1.58, 0.258)),
+            masses = (; median = (0.00567, 0.000812), mean = (0.0332, 0.00524), max = (0.676, 0.219)),
+            numbers = (; median = (0.0153, 0.00176), mean = (0.0858, 0.0141), max = (1.58, 0.258)),
         ),
     ),
 )
