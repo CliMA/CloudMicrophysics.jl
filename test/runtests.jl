@@ -40,11 +40,10 @@ TT.@testset "All tests" begin
     include("common/unrolled_logsumexp_tests.jl")
     include("common/utilities_tests.jl")
 
-    # Code quality, AD, return types, type stability, and allocations
+    # Code quality, AD, return types, and allocations
     include("quality/aqua_tests.jl")
     include("quality/ad_compat_tests.jl")
     include("quality/return_type_tests.jl")
-    include("quality/type_stability_tests.jl")
     include("quality/performance_tests.jl")
 end
 nothing

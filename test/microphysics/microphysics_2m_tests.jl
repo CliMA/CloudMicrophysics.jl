@@ -48,9 +48,9 @@ function test_microphysics2M(FT)
         q_rai = FT(1e-6)
         N_d = FT(1e8)
 
-        TT.@test CM2.accretion(KK2000, q_lcl, q_rai, ρ) != NaN
-        TT.@test CM2.accretion(B1994, q_lcl, q_rai, ρ) != NaN
-        TT.@test CM2.accretion(TC1980, q_lcl, q_rai) != NaN
+        TT.@test !isnan(CM2.accretion(KK2000, q_lcl, q_rai, ρ))
+        TT.@test !isnan(CM2.accretion(B1994, q_lcl, q_rai, ρ))
+        TT.@test !isnan(CM2.accretion(TC1980, q_lcl, q_rai))
 
         # output should be zero if either q_liq or q_rai are zero
         q_lcl = FT(0)

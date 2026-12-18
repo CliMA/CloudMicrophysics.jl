@@ -52,8 +52,6 @@ function test_H2SO4_soln_saturation_vapor_pressure(FT)
 
         T_warm = FT(225.0)
         T_cold = FT(200.0)
-        T_too_warm = FT(240)
-        T_too_cold = FT(180)
         x_sulph = FT(0.1)
 
         # Note: @assert removed for GPU compatibility - T bounds no longer throw

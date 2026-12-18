@@ -7,6 +7,7 @@ import StaticArrays as SA
 import ClimaParams as CP
 import CloudMicrophysics.Parameters as CMP
 import CloudMicrophysics.Microphysics1M as CM1
+import CloudMicrophysics.MicrophysicsNonEq as CMNonEq
 import CloudMicrophysics.MicrophysicsSolvers as MS
 import CloudMicrophysics.ThermodynamicsInterface as TDI
 import CloudMicrophysics.ThermodynamicsInterface.TD as TD
@@ -68,10 +69,60 @@ function cell_allocated_after_warmup(f::F, args::T) where {F, T <: Tuple}
     return @allocated cell_splat_call(f, args)
 end
 
+# Physically consistent random 1M cell state: liquid species and liquid inflows only at
+# `T >= T_hom`, cloud ice only at `T <= T_freeze`, snow up to the melting layer
+# (`T <= T_freeze + 6 K`), and sedimentation decays `v_term / Δz` from the scheme's
+# terminal velocities over a grid cell depth `Δz` (or zero in 25% of cells).
+function random_physical_cell_1m(
+    rng, ::Type{FT}, mp, tps, stokes_vel, small_ice_vel;
+    T_lo = 225.0, T_hi = 300.0, q_hi = 1e-3, S_precip_hi = 1e-5, Δz_lo = 30.0, Δz_hi = 1000.0, p_absent = 0.3,
+) where {FT}
+    Q = MS.Condensates1M{FT}
+    T_freeze = TDI.T_freeze(tps)
+    T_hom = CMP.process_params(mp, CMP.CloudLiquidFormation()).T_hom
+    log_u(lo, hi) = FT(lo * (hi / lo)^rand(rng))
+    draw(allow, p_zero, lo, hi) = (!allow || rand(rng) < p_zero) ? zero(FT) : log_u(lo, hi)
+
+    ρ = FT(0.3 + rand(rng))
+    # Sample the 0..+1.5 °C melting layer explicitly in 15% of draws so partial snow-melt arrest is well covered
+    T = rand(rng) < 0.15 ? T_freeze + FT(1.5 * rand(rng)) : FT(T_lo + (T_hi - T_lo) * rand(rng))
+    allow_liq = T >= T_hom
+    allow_icl = T <= T_freeze
+    allow_sno = T <= T_freeze + FT(6)
+
+    q = Q(
+        draw(allow_liq, p_absent, 1e-7, q_hi),
+        draw(allow_icl, p_absent, 1e-7, q_hi),
+        draw(allow_liq, p_absent, 1e-7, q_hi),
+        draw(allow_sno, p_absent, 1e-7, q_hi),
+    )
+    Δt = FT(10.0^(3 * rand(rng)))
+    S_in = Q(
+        draw(allow_liq, 0.7, 1e-11, 1e-8),
+        draw(allow_icl, 0.7, 1e-11, 1e-8),
+        draw(allow_liq, 0.5, 1e-9, S_precip_hi),
+        draw(allow_sno, 0.5, 1e-9, S_precip_hi),
+    )
+    D_sed = if rand(rng) < 0.25
+        zero(Q)
+    else
+        Δz = log_u(Δz_lo, Δz_hi)
+        q_fall = max.(q, S_in * Δt, FT(1e-5))
+        v_lcl = CMNonEq.terminal_velocity(mp.cloud.liquid, stokes_vel, ρ, q_fall.q_lcl)
+        v_icl = CMNonEq.terminal_velocity(mp.cloud.ice, small_ice_vel, ρ, q_fall.q_icl)
+        v_rai = CM1.terminal_velocity(mp.precip.rain, mp.terminal_velocity.rain, ρ, q_fall.q_rai)
+        v_sno = CM1.terminal_velocity(mp.precip.snow, mp.terminal_velocity.snow, ρ, q_fall.q_sno)
+        Q(v_lcl, v_icl, v_rai, v_sno) / Δz
+    end
+    return (; ρ, T, q, S_in, D_sed, Δt)
+end
+
 function test_cell_step(FT)
     tps = TD.Parameters.ThermodynamicsParameters(FT)
     Q = MS.Condensates1M{FT}
     mp = params_1m_cell(FT)
+    stokes_vel = CMP.StokesRegimeVelType(FT)
+    small_ice_vel = CMP.Chen2022VelType(FT).small_ice
     sm = MS.Microphysics1Moment()
     T_freeze = TDI.T_freeze(tps)
     L_over_c = TD.Parameters.LH_s0(tps) / TD.Parameters.cv_d(tps)
@@ -82,12 +133,10 @@ function test_cell_step(FT)
         below_floor, above_saturation = Float64[], Float64[]
         q_sat_ice(T, ρ) = TDI.saturation_vapor_specific_content_over_ice(tps, T, ρ)
         for constraint in CELL_CONSTRAINTS, _ in 1:1200
-            ρ, T = FT(0.3 + rand(rng)), FT(225 + 75 * rand(rng))
-            q = Q(ntuple(_ -> rand(rng) < 0.3 ? 0 : 10.0^(-7 + 4 * rand(rng)), 4)...)
-            q_vap = FT(0.5 + 0.7 * rand(rng)) * q_sat_liq(tps, T, ρ)
-            Δt = FT(10.0^(3 * rand(rng)))
-            S_in = Q(ntuple(_ -> rand(rng) < 0.5 ? 0 : 10.0^(-9 + 4 * rand(rng)), 4)...)
-            D_sed = Q(ntuple(_ -> rand(rng) < 0.3 ? 0 : 10.0^(-5 + 4 * rand(rng)), 4)...)
+            (; ρ, T, q, S_in, D_sed, Δt) = random_physical_cell_1m(rng, FT, mp, tps, stokes_vel, small_ice_vel)
+            T_hom = CMP.process_params(mp, CMP.CloudLiquidFormation()).T_hom
+            q_sat_ref = T < T_hom ? q_sat_ice(T, ρ) : q_sat_liq(tps, T, ρ)
+            q_vap = FT(0.5 + 0.7 * rand(rng)) * q_sat_ref
             step =
                 @inferred MS.coupled_step(sm, constraint, mp, tps, ρ, T, zero(FT), q_vap + sum(q), q, S_in, D_sed, Δt)
             (; q_new, q_out, ΔT, rates, limiters) = step
@@ -125,11 +174,9 @@ function test_cell_step(FT)
             @test cooling <= θ * (1 + FT(1e-3)) + rounding
             (T >= T_freeze) & (ΔT + cooling >= 0) && @test T + ΔT >= T_freeze - FT(1e-3) * θ - rounding
             # Vapor after the step against the lower saturation at the temperature after the step, and
-            # against liquid saturation, at fixed density. Cells with cloud ice above freezing and
-            # cells that warm or cool by 2 K or more are left out: the joint relaxation and the vapor
-            # limiter hold the saturation linear in the temperature change.
-            warm_ice = (T > T_freeze) & (q.q_icl + S_in.q_icl > 0)
-            if constraint isa MS.FixedDensityEnergy && abs(ΔT) < 2 && !warm_ice
+            # against liquid saturation, at fixed density. Cells that warm or cool by 2 K or more are
+            # left out: the joint relaxation and the vapor limiter hold the saturation linear in ΔT.
+            if constraint isa MS.FixedDensityEnergy && abs(ΔT) < 2
                 T_new, q_vap_new = T + ΔT, q_vap - sum(Δq_mp)
                 q_sat_new = q_sat_liq(tps, T_new, ρ)
                 floor = min(q_vap, q_sat_new, T_new < T_freeze ? q_sat_ice(T_new, ρ) : q_sat_new)
@@ -149,10 +196,12 @@ function test_cell_step(FT)
         rng = Random.MersenneTwister(19)
         for constraint in CELL_CONSTRAINTS
             for i in 1:400
-                ρ = FT(0.2 + 1.1 * rand(rng))
-                T = FT(205 + 100 * rand(rng))
-                q = Q(ntuple(_ -> rand(rng) < 0.25 ? zero(FT) : FT(10.0^(-7 + 5 * rand(rng))), 4)...)
-                q_sat = q_sat_liq(tps, T, ρ)
+                (; ρ, T, q, S_in, D_sed, Δt) = random_physical_cell_1m(
+                    rng, FT, mp, tps, stokes_vel, small_ice_vel;
+                    T_lo = 215.0, T_hi = 305.0, q_hi = 1e-2, S_precip_hi = 1e-3,
+                    Δz_lo = 15.0, Δz_hi = 500.0, p_absent = 0.25,
+                )
+                q_sat = T < T_freeze ? TDI.saturation_vapor_specific_content_over_ice(tps, T, ρ) : q_sat_liq(tps, T, ρ)
                 # Stress dry cells (`q_vap == 0` or `q_vap << sum(q)`), saturated, and strongly supersaturated cells.
                 regime = mod(i, 4)
                 q_vap = if regime == 0
@@ -164,9 +213,6 @@ function test_cell_step(FT)
                 else
                     FT(1 + 2 * rand(rng)) * q_sat
                 end
-                Δt = FT(10.0^(3 * rand(rng)))
-                S_in = Q(ntuple(_ -> rand(rng) < 0.3 ? zero(FT) : FT(10.0^(-8 + 5 * rand(rng))), 4)...)
-                D_sed = Q(ntuple(_ -> rand(rng) < 0.25 ? zero(FT) : FT(10.0^(-4 + 5 * rand(rng))), 4)...)
                 q_tot_in = q_vap + sum(q)
                 step =
                     @inferred MS.coupled_step(sm, constraint, mp, tps, ρ, T, zero(FT), q_tot_in, q, S_in, D_sed, Δt)
@@ -186,6 +232,23 @@ function test_cell_step(FT)
                     atol = tol,
                 )
             end
+        end
+    end
+
+    @testset "corrupted transport inputs guard ($FT)" begin
+        # Numerical advection in a host model can occasionally deliver negative tracers,
+        # `q_tot < sum(q)`, ice advected into warm air, or supercooled liquid below `T_hom`.
+        bad_cases = (
+            (FT(1.1), FT(300), FT(1e-4), Q(0, 1e-3, 0, 1e-3), Q(0, 1e-5, 0, 1e-5), Q(1e-2, 1e-3, 1e-4, 1e-4)),
+            (FT(0.4), FT(210), FT(1e-5), Q(2e-3, 0, 2e-3, 0), Q(1e-5, 0, 1e-4, 0), Q(1e-3, 0, 5e-2, 0)),
+            (FT(1.0), FT(280), FT(-1e-4), Q(-1e-5, -1e-5, 1e-3, 0), Q(-1e-6, 0, -1e-6, 0), Q(-1e-3, 0, 1e-2, 0)),
+        )
+        for constraint in CELL_CONSTRAINTS, (ρ_b, T_b, q_tot_b, q_b, S_b, D_b) in bad_cases
+            step =
+                @inferred MS.coupled_step(sm, constraint, mp, tps, ρ_b, T_b, zero(FT), q_tot_b, q_b, S_b, D_b, FT(60))
+            @test all(isfinite, step.q_new) && all(>=(zero(FT)), step.q_new)
+            @test all(isfinite, step.q_out) && all(>=(zero(FT)), step.q_out)
+            @test isfinite(step.ΔT) && all(isfinite, values(step.rates))
         end
     end
 

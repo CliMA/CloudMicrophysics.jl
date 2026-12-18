@@ -56,7 +56,7 @@ Before making changes that are externally visible or scientifically consequentia
 
 - Run the full test suite with `Pkg.test()` (preferred) or `julia --project=test test/runtests.jl`.
 - GPU tests live in `test/gpu/gpu_tests.jl` and `test/gpu/gpu_clima_core_tests.jl`.
-- Performance and type-stability tests are in `test/quality/performance_tests.jl` and `test/quality/type_stability_tests.jl`.
+- Performance and type-stability tests are in `test/quality/performance_tests.jl` and `test/quality/return_type_tests.jl`.
 
 ## Local norms
 
