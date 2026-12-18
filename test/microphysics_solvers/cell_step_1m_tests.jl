@@ -9,8 +9,7 @@ import CloudMicrophysics.Parameters as CMP
 import CloudMicrophysics.Microphysics1M as CM1
 import CloudMicrophysics.MicrophysicsSolvers as MS
 import CloudMicrophysics.ThermodynamicsInterface as TDI
-
-const TD = TDI.TD
+import CloudMicrophysics.ThermodynamicsInterface.TD as TD
 
 # Tests of the 1-moment cell step `coupled_step(::Microphysics1Moment, ...)`:
 # the microphysics of one cell with sedimentation as an inflow rate and a decay

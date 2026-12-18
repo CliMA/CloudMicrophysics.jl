@@ -25,7 +25,7 @@ steps:
   - label: ":computer: unit tests"
     key: "cpu_unittests"
     command:
-      - "julia --project=test --color=yes test/aerosol_activation_emulators.jl"
+      - "julia --project=test --color=yes test/aerosols_and_nucleation/aerosol_activation_emulators.jl"
 
   - wait: ~
     continue_on_failure: true

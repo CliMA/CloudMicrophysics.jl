@@ -1,6 +1,6 @@
 # The errors of the P3 lookup tables against the Gauss-Legendre quadrature of order 16 of the
 # parameters. The test suite does not include this file; run it with
-# `julia --project=test test/p3_tables_accuracy.jl`. To measure a proposed grid, build tables on it
+# `julia --project=test test/microphysics/p3_tables_accuracy.jl`. To measure a proposed grid, build tables on it
 # and print their errors:
 #
 #     ice = CMP.P3IceParams(CP.create_toml_dict(Float64))

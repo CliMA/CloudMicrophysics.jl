@@ -64,7 +64,7 @@ This ensures that the name map is the single list of parameters for every struct
 That tag is what lets ClimaParams report unused overrides and write a log of
   the parameters a simulation actually used
   (see [Logging and reproducibility](@ref)), and what the test
-  `test/parameter_name_maps_tests.jl` uses to check that every name map matches
+  `test/common/parameter_name_maps_tests.jl` uses to check that every name map matches
   what its constructor reads.
 The [Parameter reference](generated/ParametersReference.md) provided in this documentation
   is rendered from the same name maps.
@@ -249,5 +249,5 @@ This writes all used parameters (with their final values) to a TOML file that
 
 The [Parameter reference](generated/ParametersReference.md) picks up the new
   entry automatically at the next documentation build, and
-  `test/parameter_name_maps_tests.jl` fails if a name map lists a parameter the
+  `test/common/parameter_name_maps_tests.jl` fails if a name map lists a parameter the
   constructor does not read, or the constructor reads one that no name map lists.

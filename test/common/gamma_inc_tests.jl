@@ -5,13 +5,13 @@ import CloudMicrophysics.Utilities as UT
 
 # Direct CPU validation of the fast incomplete-gamma approximations
 # (`UT.gamma_inc` / `UT.gamma_inc_inv`) against `SpecialFunctions`, and of their
-# analytic AD rules. The GPU counterpart lives in `test/gpu_tests.jl`.
+# analytic AD rules. The GPU counterpart lives in `test/gpu/gpu_tests.jl`.
 
 # Finite-difference derivative check (see testing_and_validation.md §"AD compatibility tests").
 # The AD rule must always return a finite value; the finite-difference reference
 # is only accurate enough to compare against at Float64 (a Float32 central
 # difference with step `√eps(Float32) ≈ 3e-4` is too noisy), matching the
-# Float64-only comparison used in `test/p3_tests.jl`.
+# Float64-only comparison used in `test/microphysics/p3_tests.jl`.
 function check_derivative(f, x; rtol, atol)
     ad = FD.derivative(f, x)
     TT.@test isfinite(ad)

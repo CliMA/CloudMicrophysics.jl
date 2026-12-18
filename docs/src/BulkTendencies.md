@@ -559,7 +559,7 @@ thermodynamics of `constraint`. The step is taken once per call.
 
 !!! details "Accuracy of the cell step"
 
-    Test cases (`test/bulk_cell_step_tests.jl`): 27 cells (the seven states of the box test and two
+    Test cases (`test/microphysics_solvers/cell_step_1m_tests.jl`): 27 cells (the seven states of the box test and two
     states of snow melting 0.5 K above freezing, each without sedimentation, with inflow and
     fall-out of a deep cell, and with the fall-out of a shallow cell), steps of 10 s, 60 s and
     300 s in $n$ steps, against 4000 steps. The error is the largest error of a species or of an
@@ -751,7 +751,7 @@ evaporates entirely.
 
 !!! details "Accuracy of the 2-moment cell step"
 
-    Test cases (`test/bulk_cell_step_2m_tests.jl`): 30 cells (a cloud that rain enters, a cloud with
+    Test cases (`test/microphysics_solvers/cell_step_2m_tests.jl`): 30 cells (a cloud that rain enters, a cloud with
     rain, clear air at 70% relative humidity with and without rain, an empty saturated cell, a
     cloud in air supersaturated by 2%, cloud and rain at 95%, a cloud and a cloud with rain at
     50%, and a thin cloud with rain at 80%, each without sedimentation and

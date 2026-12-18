@@ -4,7 +4,7 @@ CloudMicrophysics parameter struct (and 1-moment process option) reads, and into
 
 Everything comes from `Parameters.parameter_groups()` / `Parameters.name_map`, i.e. from the same
 name maps the constructors are built from (src/parameters/name_maps.jl), so the page cannot drift
-from the code; `test/parameter_name_maps_tests.jl` checks that the maps match what the
+from the code; `test/common/parameter_name_maps_tests.jl` checks that the maps match what the
 constructors read. Defaults and descriptions come from the ClimaParams TOML.
 Run from `docs/make.jl` before `makedocs`.
 =#

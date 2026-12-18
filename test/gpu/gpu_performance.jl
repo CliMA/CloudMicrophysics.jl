@@ -11,7 +11,7 @@ import ClimaParams as CP
 # Modules to test
 import CloudMicrophysics.Parameters as CMP
 import CloudMicrophysics.ThermodynamicsInterface as TDI
-const TD = TDI.TD
+import CloudMicrophysics.ThermodynamicsInterface.TD as TD
 import Random
 import CloudMicrophysics.AerosolModel as AM
 import CloudMicrophysics.AerosolActivation as AA

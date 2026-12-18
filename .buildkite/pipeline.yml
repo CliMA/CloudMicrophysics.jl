@@ -39,7 +39,7 @@ steps:
   - label: ":flower_playing_cards: GPU unit tests"
     key: "gpu_unittests"
     command:
-      - "julia --project=test --color=yes test/gpu_tests.jl"
+      - "julia --project=test --color=yes test/gpu/gpu_tests.jl"
     env:
       CLIMACOMMS_DEVICE: "CUDA"
     agents:
@@ -49,7 +49,7 @@ steps:
   - label: ":cyclone: ClimaCore + GPU unit tests"
     key: "clima_core_gpu_unittests"
     command:
-      - "julia --project=test --color=yes test/gpu_clima_core_test.jl"
+      - "julia --project=test --color=yes test/gpu/gpu_clima_core_tests.jl"
     env:
       CLIMACOMMS_DEVICE: "CUDA"
     agents:
