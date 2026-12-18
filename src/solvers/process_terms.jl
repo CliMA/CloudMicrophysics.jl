@@ -16,8 +16,8 @@ For example, autoconversion transfers mass from cloud liquid to rain.
 
 # Examples
 ```julia
-import CloudMicrophysics.BulkMicrophysicsTendencies as BMT
-BMT.Transfer(:q_lcl => :q_rai, 1e-6)
+import CloudMicrophysics.MicrophysicsSolvers as MS
+MS.Transfer(:q_lcl => :q_rai, 1e-6)
 ```
 """
 struct Transfer{Donor, Receiver, FT}
@@ -40,8 +40,8 @@ snow. `Condensate` is a species name, such as `:q_sno`.
 
 # Examples
 ```julia
-import CloudMicrophysics.BulkMicrophysicsTendencies as BMT
-BMT.VaporExchange(:q_sno, 1e-7)  # deposition on snow
+import CloudMicrophysics.MicrophysicsSolvers as MS
+MS.VaporExchange(:q_sno, 1e-7)  # deposition on snow
 ```
 """
 struct VaporExchange{Condensate, FT}
@@ -69,8 +69,8 @@ condensation and evaporation of cloud liquid. `Condensate` is a species name, su
 
 # Examples
 ```julia
-import CloudMicrophysics.BulkMicrophysicsTendencies as BMT
-BMT.VaporRelaxation(:q_lcl, -2e-7, 30.0)  # evaporation of cloud liquid
+import CloudMicrophysics.MicrophysicsSolvers as MS
+MS.VaporRelaxation(:q_lcl, -2e-7, 30.0)  # evaporation of cloud liquid
 ```
 """
 struct VaporRelaxation{Condensate, FT}
@@ -87,16 +87,15 @@ end
     JointVaporTransfer(:Condensate, Δq, D = 0)
 
 Exchange of mass between the vapor and the condensate species `Condensate` given by its
-transfer over the substep, `Δq` [kg/kg], positive from the vapor to `Condensate`, as solved by
+transfer over the step, `Δq` [kg/kg], positive from the vapor to `Condensate`, as solved by
 the joint relaxation of the vapor-driven phase changes (`_joint_vapor_transfers`), which
 relaxes the shared vapor excess with all four processes together.
 
-In the linearization a positive transfer is a source `Δq/Δt`, a negative one the matched
-implicit decay that removes exactly `|Δq|` when acting alone ([`donor_coefficients`](@ref)).
-In the exponential step, the decay of a sink with `D > 0` is at most `D`.
+In the linearization, a positive transfer is a source `Δq/Δt`, and a negative transfer has the
+matched decay of [`donor_coefficients`](@ref). The decay of a sink with `D > 0` is at most `D`.
 
 # Fields
-- `Δq`: transfer over the substep, positive from the vapor to `Condensate` [kg/kg].
+- `Δq`: transfer over the step, positive from the vapor to `Condensate` [kg/kg].
 - `D`: largest decay of the sink in the exponential step [1/s], zero for no bound: the decay
   `(δ̄/δ)/τ` of an evaporation that the scheme bounds by the pool, `S = -q/τ`, and 5/4 of the
   rate per unit mass of rain evaporation and snow sublimation (`_joint_vapor_transfers`).
@@ -109,26 +108,3 @@ end
     (Δq, D) = promote(Δq, D)
     return JointVaporTransfer{species, typeof(Δq)}(Δq, D)
 end
-
-"""
-    species_tendency(terms, Q)
-    species_tendency(terms, dq_dt)
-
-Sum the tendencies of `terms` into a state of the type `Q` [kg/kg/s], or add them to the state `dq_dt`.
-
-`Q` is a state type with one field per species, for example `Condensates1M{FT}`. Each term adds its rate `S`:
-- `Transfer(:Donor => :Receiver, S)`: `-S` to `Donor` and `S` to `Receiver`.
-- `VaporExchange(:Condensate, S)` and `VaporRelaxation(:Condensate, S, τ)`: `S` to `Condensate`.
-
-The vapor is not a species of `Q`; it changes by minus the sum of the tendencies.
-"""
-@inline species_tendency(terms, ::Type{Q}) where {Q} = species_tendency(terms, zero(Q))
-@inline species_tendency(terms, dq_dt) = UU.unrolled_reduce(_add_tendency, values(terms), dq_dt)
-
-@inline function _add_tendency(dq_dt, t::Transfer{Donor, Receiver}) where {Donor, Receiver}
-    dq_dt = Base.setindex(dq_dt, dq_dt[Donor] - t.S, Donor)
-    return Base.setindex(dq_dt, dq_dt[Receiver] + t.S, Receiver)
-end
-@inline _add_tendency(
-    dq_dt, t::Union{VaporExchange{Condensate}, VaporRelaxation{Condensate}},
-) where {Condensate} = Base.setindex(dq_dt, dq_dt[Condensate] + t.S, Condensate)

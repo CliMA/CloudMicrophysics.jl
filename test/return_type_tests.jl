@@ -3,7 +3,7 @@ using Test
 import ClimaParams as CP
 import CloudMicrophysics as CM
 import CloudMicrophysics.Parameters as CMP
-import CloudMicrophysics.BulkMicrophysicsTendencies as BMT
+import CloudMicrophysics.MicrophysicsSolvers as MS
 import CloudMicrophysics.Microphysics2M as CM2
 import CloudMicrophysics.Microphysics1M as CM1
 import CloudMicrophysics.MicrophysicsNonEq as CMNonEq
@@ -74,7 +74,7 @@ end
     @test concrete_for_all_mixes(UT._regularised_ratio, (), 3)
     @test concrete_for_all_mixes(
         CMNonEq.τ_relax,
-        (P(CMP.CloudIce(FT64)), P(CMP.AirProperties(FT64)), P(mp.ice.ice_nucleation)), 3,
+        (P(CMP.CloudIce(FT64)), P(CMP.AirProperties(FT64)), P(CMP.Frostenberg2023(FT64))), 3,
     )
     @test concrete_for_all_mixes(
         CMNonEq.τ_relax,
@@ -104,30 +104,19 @@ end
         @test n_zero(D8(1e-4)) isa D8  # zero branch, Dual node
     end
 
-    # 1M BMT entry points and `no_rates` predicate across all modes and cloud-formation configs
-    for mp1_bmt in (
-        CMP.Microphysics1MParams(FT64),
-        CMP.Microphysics1MParams(FT64; cloud_liquid_formation = nothing, cloud_ice_formation = nothing),
-    )
+    # MicrophysicsSolvers coupled_step across cloud-formation configs and constraints
+    Q1 = MS.Condensates1M{FT64}
+    for mp1_ms in (
+            CMP.Microphysics1MParams(FT64),
+            CMP.Microphysics1MParams(FT64; cloud_liquid_formation = nothing, cloud_ice_formation = nothing),
+        ),
+        constraint in (MS.FixedDensityEnergy(), MS.FixedPressureEnthalpy())
+
         @test concrete_for_all_mixes(
-            BMT.no_rates, (P(BMT.Microphysics1Moment()), P(mp1_bmt), P(tps)), 5,
+            MS.coupled_step,
+            (P(MS.Microphysics1Moment()), P(constraint), P(mp1_ms), P(tps)), 4;
+            post = (Q1, Q1, Q1, FT64),
         )
-        @test concrete_for_all_mixes(
-            BMT.no_rates, (P(BMT.Microphysics1Moment()), P(mp1_bmt), P(tps)), 6,
-        )
-        for mode in (BMT.Instantaneous(), BMT.InstantaneousVerbose())
-            @test concrete_for_all_mixes(
-                BMT.bulk_microphysics_tendencies,
-                (P(mode), P(BMT.Microphysics1Moment()), P(mp1_bmt), P(tps)), 8,
-            )
-        end
-        for mode in (BMT.LinearizedAverage(), BMT.LinearizedAverageVerbose())
-            @test concrete_for_all_mixes(
-                BMT.bulk_microphysics_tendencies,
-                (P(mode), P(BMT.Microphysics1Moment()), P(mp1_bmt), P(tps)), 8;
-                post = (FT64, Int),
-            )
-        end
     end
 end
 

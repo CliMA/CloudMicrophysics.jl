@@ -25,7 +25,7 @@ import CloudMicrophysics.Microphysics2M as CM2
 import CloudMicrophysics.MicrophysicsNonEq as CMN
 import CloudMicrophysics.Nucleation as MN
 import CloudMicrophysics.P3Scheme as P3
-import CloudMicrophysics.BulkMicrophysicsTendencies as BMT
+import CloudMicrophysics.MicrophysicsSolvers as MS
 
 work_groups = 2
 
@@ -370,81 +370,30 @@ end
     output[i] = CMI_hom.homogeneous_J_linear(ip.homogeneous, Delta_a_w[i])
 end
 
-@kernel inbounds = true function test_bulk_tendencies_0m_kernel!(
-    mp, tps, output, liquid_frac, qc, T,
-)
-    i = @index(Global, Linear)
-    ql = qc[i] * liquid_frac[i]
-    qi = (1 - liquid_frac[i]) * qc[i]
-    CM0M = BMT.Microphysics0Moment()
-    output[i] = BMT.bulk_microphysics_tendencies(CM0M, mp, tps, T[i], ql, qi)
-end
-
-@kernel inbounds = true function test_bulk_tendencies_0m_S0_kernel!(
-    mp, tps, output, liquid_frac, qc, T, q_vap_sat,
-)
-    i = @index(Global, Linear)
-    ql = qc[i] * liquid_frac[i]
-    qi = (1 - liquid_frac[i]) * qc[i]
-    CM0M = BMT.Microphysics0Moment()
-    output[i] = BMT.bulk_microphysics_tendencies(CM0M, mp, tps, T[i], ql, qi, q_vap_sat[i])
-end
-
-@kernel inbounds = true function test_bulk_tendencies_1m_kernel!(
-    mp, tps, output, ρ, T, w, q_tot, q_lcl, q_icl, q_rai, q_sno,
-)
-    i = @index(Global, Linear)
-    CM1M = BMT.Microphysics1Moment()
-    output[i] = BMT.bulk_microphysics_tendencies(
-        BMT.Instantaneous(), CM1M, mp, tps, ρ[i], T[i], w[i], q_tot[i], q_lcl[i], q_icl[i], q_rai[i], q_sno[i],
-    )
-end
-
-@kernel inbounds = true function test_average_bulk_tendencies_1m_kernel!(
-    mp, tps, output, ρ, T, w, q_tot, q_lcl, q_icl, q_rai, q_sno, Δt,
-)
-    i = @index(Global, Linear)
-    CM1M = BMT.Microphysics1Moment()
-    output[i] = BMT.bulk_microphysics_tendencies(BMT.LinearizedAverage(),
-        CM1M, mp, tps, ρ[i], T[i], w[i], q_tot[i], q_lcl[i], q_icl[i], q_rai[i], q_sno[i],
-        Δt[i],
-    )
-end
-
-@kernel inbounds = true function test_average_bulk_tendencies_1m_verbose_kernel!(
-    mp, tps, output, ρ, T, w, q_tot, q_lcl, q_icl, q_rai, q_sno, Δt,
-)
-    i = @index(Global, Linear)
-    CM1M = BMT.Microphysics1Moment()
-    output[i] = BMT.bulk_microphysics_tendencies(BMT.LinearizedAverageVerbose(),
-        CM1M, mp, tps, ρ[i], T[i], w[i], q_tot[i], q_lcl[i], q_icl[i], q_rai[i], q_sno[i],
-        Δt[i], 2,
-    ).S_acnv_lcl_rai
-end
-
-
-
-@kernel inbounds = true function test_bulk_tendencies_2m_warm_kernel!(
-    mp, tps, output, ρ, T, q_tot, q_lcl, n_lcl, q_rai, n_rai,
-)
-    i = @index(Global, Linear)
-    CM2M = BMT.Microphysics2Moment()
-    output[i] = BMT.bulk_microphysics_tendencies(
-        CM2M, mp, tps, ρ[i], T[i], q_tot[i], q_lcl[i], n_lcl[i], q_rai[i], n_rai[i],
-    )
-end
-
 # The 1-moment cell step with sedimentation, under a thermodynamic constraint
 @kernel inbounds = true function test_coupled_step_1m_kernel!(
     constraint, mp, tps, output, ρ, T, q_tot, q_lcl, q_icl, q_rai, q_sno, S_rai, D_rai, Δt,
 )
     i = @index(Global, Linear)
     FT = eltype(ρ)
-    q = BMT.Condensates1M(q_lcl[i], q_icl[i], q_rai[i], q_sno[i])
-    S_in = BMT.Condensates1M(zero(FT), zero(FT), S_rai[i], S_rai[i] / 2)
-    D_sed = BMT.Condensates1M(D_rai[i] / 100, D_rai[i] / 10, D_rai[i], D_rai[i] / 4)
-    step = BMT.coupled_step_1m(constraint, mp, tps, ρ[i], T[i], zero(FT), q_tot[i], q, S_in, D_sed, Δt[i])
-    output[i] = (; q_new = Tuple(step.q_new), q_out = Tuple(step.q_out), step.ΔT, step.f_melt)
+    q = MS.Condensates1M(q_lcl[i], q_icl[i], q_rai[i], q_sno[i])
+    S_in = MS.Condensates1M(zero(FT), zero(FT), S_rai[i], S_rai[i] / 2)
+    D_sed = MS.Condensates1M(D_rai[i] / 100, D_rai[i] / 10, D_rai[i], D_rai[i] / 4)
+    step = MS.coupled_step(
+        MS.Microphysics1Moment(),
+        constraint,
+        mp,
+        tps,
+        ρ[i],
+        T[i],
+        zero(FT),
+        q_tot[i],
+        q,
+        S_in,
+        D_sed,
+        Δt[i],
+    )
+    output[i] = (; q_new = Tuple(step.q_new), q_out = Tuple(step.q_out), step.ΔT, step.limiters.f_melt)
 end
 
 @kernel inbounds = true function test_coupled_step_2m_kernel!(
@@ -452,33 +401,25 @@ end
 )
     i = @index(Global, Linear)
     FT = eltype(ρ)
-    x = BMT.WarmRain2M(q_lcl[i], n_lcl[i], q_rai[i], n_rai[i])
+    x = MS.WarmRain2M(q_lcl[i], n_lcl[i], q_rai[i], n_rai[i])
     # rain drops of 6.5e-8 kg enter, and the numbers fall at 3/4 of the speed of the masses
-    S_in = BMT.WarmRain2M(zero(FT), zero(FT), S_rai[i], S_rai[i] / FT(6.5e-8))
-    D_sed = BMT.WarmRain2M(D_rai[i] / 100, D_rai[i] / 100, D_rai[i], 3 * D_rai[i] / 4)
-    step = BMT.coupled_step_2m(constraint, mp, tps, ρ[i], T[i], q_tot[i], x, S_in, D_sed, Δt[i], passes)
+    S_in = MS.WarmRain2M(zero(FT), zero(FT), S_rai[i], S_rai[i] / FT(6.5e-8))
+    D_sed = MS.WarmRain2M(D_rai[i] / 100, D_rai[i] / 100, D_rai[i], 3 * D_rai[i] / 4)
+    step = MS.coupled_step(
+        MS.Microphysics2Moment(),
+        constraint,
+        mp,
+        tps,
+        ρ[i],
+        T[i],
+        q_tot[i],
+        x,
+        S_in,
+        D_sed,
+        Δt[i],
+        passes,
+    )
     output[i] = (; x_new = Tuple(step.x_new), x_out = Tuple(step.x_out), step.ΔT)
-end
-
-@kernel inbounds = true function test_average_bulk_tendencies_2m_warm_kernel!(
-    constraint, mp, tps, output, ρ, T, q_tot, q_lcl, n_lcl, q_rai, n_rai, Δt,
-)
-    i = @index(Global, Linear)
-    output[i] = BMT.bulk_microphysics_tendencies(
-        BMT.LinearizedAverage(), BMT.Microphysics2Moment(), mp, tps,
-        ρ[i], T[i], q_tot[i], q_lcl[i], n_lcl[i], q_rai[i], n_rai[i], Δt[i], 2, constraint,
-    )
-end
-
-@kernel inbounds = true function test_bulk_tendencies_2m_p3_kernel!(
-    mp, tps, output, ρ, T, q_tot, q_lcl, n_lcl, q_rai, n_rai, q_ice, n_ice, q_rim, b_rim,
-)
-    i = @index(Global, Linear)
-    CM2M = BMT.Microphysics2Moment()
-    output[i] = BMT.bulk_microphysics_tendencies(
-        CM2M, mp, tps, ρ[i], T[i], q_tot[i], q_lcl[i], n_lcl[i], q_rai[i], n_rai[i],
-        q_ice[i], n_ice[i], q_rim[i], b_rim[i],
-    )
 end
 
 @kernel inbounds = true function test_P3_distribution_logλ_kernel!(
@@ -1261,66 +1202,7 @@ function test_gpu(FT)
         end
     end  # TT.@testset "Modal nucleation kernels"
 
-    TT.@testset "Bulk microphysics tendencies kernels" begin
-        # 0M tests (returns dq_tot_dt scalar only)
-        ndrange = 10
-        (; output) = setup_output(ndrange, FT)
-        liquid_frac = constant_data(FT(0.5); ndrange)
-        qc = constant_data(FT(1e-3); ndrange)
-        T = constant_data(FT(280.0); ndrange)
-
-        kernel! = test_bulk_tendencies_0m_kernel!(backend, work_groups)
-        TT.@testset "0M" begin
-            kernel!(mp_0m, tps, output, liquid_frac, qc, T; ndrange)
-            TT.@test allequal(Array(output))
-            dq_tot_dt = Array(output)[1]
-            TT.@test dq_tot_dt ≤ 0  # Precipitation removal (dq_tot_dt) always negative or zero
-            TT.@test isfinite(dq_tot_dt)
-        end
-
-        # 0M S_0 tests (with q_vap_sat)
-        (; output) = setup_output(ndrange, FT)
-        q_vap_sat = constant_data(FT(0.01); ndrange)
-        kernel_s0! = test_bulk_tendencies_0m_S0_kernel!(backend, work_groups)
-        TT.@testset "0M S_0" begin
-            kernel_s0!(mp_0m, tps, output, liquid_frac, qc, T, q_vap_sat; ndrange)
-            TT.@test allequal(Array(output))
-            dq_tot_dt = Array(output)[1]
-            TT.@test dq_tot_dt ≤ 0
-            TT.@test isfinite(dq_tot_dt)
-        end
-
-
-        # 1M tests
-        DT = @NamedTuple{dq_lcl_dt::FT, dq_icl_dt::FT, dq_rai_dt::FT, dq_sno_dt::FT}
-        (; output) = setup_output(ndrange, DT)
-        ρ = constant_data(FT(1.0); ndrange)
-        T = constant_data(FT(280.0); ndrange)
-        q_tot = constant_data(FT(5e-3); ndrange)
-        q_lcl = constant_data(FT(1e-3); ndrange)
-        q_icl = constant_data(FT(0.5e-3); ndrange)
-        q_rai = constant_data(FT(0.2e-3); ndrange)
-        q_sno = constant_data(FT(0.1e-3); ndrange)
-
-        kernel! = test_bulk_tendencies_1m_kernel!(backend, work_groups)
-        w = constant_data(FT(0); ndrange)
-        TT.@testset "1M" begin
-            kernel!(mp_1m, tps, output, ρ, T, w, q_tot, q_lcl, q_icl, q_rai, q_sno; ndrange)
-            TT.@test allequal(Array(output))
-            tendencies = Array(output)[1]
-            TT.@test all(isfinite, tendencies)
-        end
-
-        # 1M linearized-averaged tests
-        (; output) = setup_output(ndrange, DT)
-        Δt = constant_data(FT(1.0); ndrange)
-        kernel! = test_average_bulk_tendencies_1m_kernel!(backend, work_groups)
-        TT.@testset "1M average" begin
-            kernel!(mp_1m, tps, output, ρ, T, w, q_tot, q_lcl, q_icl, q_rai, q_sno, Δt; ndrange)
-            TT.@test allequal(Array(output))
-            tendencies = Array(output)[1]
-            TT.@test all(isfinite, tendencies)
-        end
+    TT.@testset "MicrophysicsSolvers coupled_step kernels" begin
         TT.@testset "1M cell step with sedimentation" begin
             # a mixed-phase cell, and snow melting above freezing
             states = (
@@ -1332,98 +1214,23 @@ function test_gpu(FT)
             cell_output = setup_output(cell_ndrange, DT_cell).output
             host = (map(k -> FT[s[k] for s in states], 1:7)..., FT[2e-6, 1e-6], FT[4e-3, 1e-3], FT[120, 300])
             cell_kernel! = test_coupled_step_1m_kernel!(backend, work_groups)
-            for constraint in (BMT.FixedDensityEnergy(), BMT.FixedPressureEnthalpy())
+            for constraint in (MS.FixedDensityEnergy(), MS.FixedPressureEnthalpy())
                 cell_kernel!(constraint, mp_1m, tps, cell_output, map(ArrayType, host)...; ndrange = cell_ndrange)
                 result = Array(cell_output)
                 for i in eachindex(states)
                     (ρ_i, T_i, q_tot_i, q_i...) = states[i]
                     S_i, D_i, Δt_i = host[8][i], host[9][i], host[10][i]
-                    step = BMT.coupled_step_1m(
-                        constraint, mp_1m, tps, ρ_i, T_i, zero(FT), q_tot_i, BMT.Condensates1M(q_i...),
-                        BMT.Condensates1M(zero(FT), zero(FT), S_i, S_i / 2),
-                        BMT.Condensates1M(D_i / 100, D_i / 10, D_i, D_i / 4), Δt_i,
+                    step = MS.coupled_step(
+                        MS.Microphysics1Moment(), constraint, mp_1m, tps, ρ_i, T_i, zero(FT), q_tot_i,
+                        MS.Condensates1M(q_i...),
+                        MS.Condensates1M(zero(FT), zero(FT), S_i, S_i / 2),
+                        MS.Condensates1M(D_i / 100, D_i / 10, D_i, D_i / 4), Δt_i,
                     )
                     atol = 64 * eps(FT) * FT(1e-2)
                     TT.@test all(isapprox.(result[i].q_new, Tuple(step.q_new); rtol = FT(1e-4), atol))
                     TT.@test all(isapprox.(result[i].q_out, Tuple(step.q_out); rtol = FT(1e-4), atol))
                     TT.@test isapprox(result[i].ΔT, step.ΔT; rtol = FT(1e-4), atol = 64 * eps(FT))
-                    TT.@test isapprox(result[i].f_melt, step.f_melt; rtol = FT(1e-4))
-                end
-            end
-        end
-        TT.@testset "1M average, exponential substep" begin
-            mp_1m_exp = CMP.Microphysics1MParams(FT; substep_solver = CMP.ExponentialSubstep())
-            kernel!(mp_1m_exp, tps, output, ρ, T, w, q_tot, q_lcl, q_icl, q_rai, q_sno, Δt; ndrange)
-            TT.@test allequal(Array(output))
-            expected = BMT.bulk_microphysics_tendencies(
-                BMT.LinearizedAverage(), BMT.Microphysics1Moment(), mp_1m_exp, tps,
-                map(x -> Array(x)[1], (ρ, T, w, q_tot, q_lcl, q_icl, q_rai, q_sno, Δt))...,
-            )
-            # the tendencies are differences of the species (up to 1e-2 kg/kg) over the step divided by its width
-            atol = 64 * eps(FT) * FT(1e-2) / Array(Δt)[1]
-            TT.@test all(map((a, b) -> isapprox(a, b; rtol = FT(1e-4), atol), Array(output)[1], expected))
-        end
-
-        # 1M LinearizedAverageVerbose: rate of one process
-        (; output) = setup_output(ndrange, FT)
-        kernel! = test_average_bulk_tendencies_1m_verbose_kernel!(backend, work_groups)
-        TT.@testset "1M average verbose" begin
-            kernel!(mp_1m, tps, output, ρ, T, w, q_tot, q_lcl, q_icl, q_rai, q_sno, Δt; ndrange)
-            TT.@test allequal(Array(output))
-            inputs = map(x -> Array(x)[1], (ρ, T, w, q_tot, q_lcl, q_icl, q_rai, q_sno, Δt))
-            cpu = BMT.bulk_microphysics_tendencies(
-                BMT.LinearizedAverageVerbose(), BMT.Microphysics1Moment(), mp_1m, tps, inputs..., 2,
-            )
-            TT.@test Array(output)[1] ≈ cpu.S_acnv_lcl_rai
-        end
-
-        # 1M Kessler1M with velocity-dependent regime values and nonzero w
-        (; output) = setup_output(ndrange, DT)
-        w_vd = constant_data(FT(3.0); ndrange)
-        kernel_vd! = test_bulk_tendencies_1m_kernel!(backend, work_groups)
-        TT.@testset "1M velocity-dependent Kessler" begin
-            kernel_vd!(mp_1m_vd, tps, output, ρ, T, w_vd, q_tot, q_lcl, q_icl, q_rai, q_sno; ndrange)
-            TT.@test allequal(Array(output))
-            tendencies = Array(output)[1]
-            TT.@test all(isfinite, tendencies)
-        end
-
-        # 2M warm rain tests
-        DT_warm = @NamedTuple{
-            dq_lcl_dt::FT, dn_lcl_dt::FT, dq_rai_dt::FT, dn_rai_dt::FT,
-            dq_ice_dt::FT, dq_rim_dt::FT, db_rim_dt::FT, dn_lcl_activation_dt::FT,
-        }
-        (; output) = setup_output(ndrange, DT_warm)
-        n_lcl = constant_data(FT(1e8); ndrange)
-        n_rai = constant_data(FT(1e6); ndrange)
-
-        kernel! = test_bulk_tendencies_2m_warm_kernel!(backend, work_groups)
-        TT.@testset "2M warm" begin
-            kernel!(mp_2m_warm, tps, output, ρ, T, q_tot, q_lcl, n_lcl, q_rai, n_rai; ndrange)
-            TT.@test allequal(Array(output))
-            tendencies = Array(output)[1]
-            TT.@test all(isfinite, tendencies)
-            TT.@test iszero(tendencies.dq_ice_dt)  # Ice tendency is zero for warm-only
-        end
-
-        kernel! = test_average_bulk_tendencies_2m_warm_kernel!(backend, work_groups)
-        TT.@testset "2M warm average" begin
-            Δt_2m = constant_data(FT(60); ndrange)
-            # the thermodynamics of the method without a constraint, and the constraints of a host
-            constraints = (BMT.SubstepThermodynamics(), BMT.FixedDensityEnergy(), BMT.FixedPressureEnthalpy())
-            for constraint in constraints
-                kernel!(constraint, mp_2m_warm, tps, output, ρ, T, q_tot, q_lcl, n_lcl, q_rai, n_rai, Δt_2m; ndrange)
-                TT.@test allequal(Array(output))
-                expected = BMT.bulk_microphysics_tendencies(
-                    BMT.LinearizedAverage(), BMT.Microphysics2Moment(), mp_2m_warm, tps,
-                    map(x -> Array(x)[1], (ρ, T, q_tot, q_lcl, n_lcl, q_rai, n_rai, Δt_2m))..., 2, constraint,
-                )
-                # the tendencies are differences of the masses (up to 1e-2 kg/kg) and of the numbers (up to
-                # 1e8 /kg) over the step divided by its width
-                result = Array(output)[1]
-                for name in keys(expected)
-                    scale = name in (:dn_lcl_dt, :dn_rai_dt) ? FT(1e8) : FT(1e-2)
-                    TT.@test isapprox(result[name], expected[name]; rtol = FT(1e-4), atol = 64 * eps(FT) * scale / 60)
+                    TT.@test isapprox(result[i].f_melt, step.limiters.f_melt; rtol = FT(1e-4))
                 end
             end
         end
@@ -1439,7 +1246,7 @@ function test_gpu(FT)
             cell_output = setup_output(cell_ndrange, DT_cell).output
             host = (map(k -> FT[s[k] for s in states], 1:7)..., FT[1e-6, 4e-6], FT[4e-3, 4e-2], FT[120, 300])
             cell_kernel! = test_coupled_step_2m_kernel!(backend, work_groups)
-            for constraint in (BMT.FixedDensityEnergy(), BMT.FixedPressureEnthalpy()), passes in (1, 2)
+            for constraint in (MS.FixedDensityEnergy(), MS.FixedPressureEnthalpy()), passes in (1, 2)
                 cell_kernel!(
                     constraint, mp_2m_warm, tps, cell_output, passes, map(ArrayType, host)...; ndrange = cell_ndrange,
                 )
@@ -1447,10 +1254,11 @@ function test_gpu(FT)
                 for i in eachindex(states)
                     (ρ_i, T_i, q_tot_i, x_i...) = states[i]
                     S_i, D_i, Δt_i = host[8][i], host[9][i], host[10][i]
-                    step = BMT.coupled_step_2m(
-                        constraint, mp_2m_warm, tps, ρ_i, T_i, q_tot_i, BMT.WarmRain2M(x_i...),
-                        BMT.WarmRain2M(zero(FT), zero(FT), S_i, S_i / FT(6.5e-8)),
-                        BMT.WarmRain2M(D_i / 100, D_i / 100, D_i, 3 * D_i / 4), Δt_i, passes,
+                    step = MS.coupled_step(
+                        MS.Microphysics2Moment(), constraint, mp_2m_warm, tps, ρ_i, T_i, q_tot_i,
+                        MS.WarmRain2M(x_i...),
+                        MS.WarmRain2M(zero(FT), zero(FT), S_i, S_i / FT(6.5e-8)),
+                        MS.WarmRain2M(D_i / 100, D_i / 100, D_i, 3 * D_i / 4), Δt_i, passes,
                     )
                     # masses up to 1e-2 kg/kg and numbers up to 1e8 /kg
                     scales = (FT(1e-2), FT(1e8), FT(1e-2), FT(1e8))
@@ -1462,38 +1270,7 @@ function test_gpu(FT)
                 end
             end
         end
-
-        # 2M+P3 tests (the P3 path additionally returns `dn_ice_dt`)
-        DT_p3 = @NamedTuple{
-            dq_lcl_dt::FT, dn_lcl_dt::FT, dq_rai_dt::FT, dn_rai_dt::FT,
-            dq_ice_dt::FT, dn_ice_dt::FT, dq_rim_dt::FT, db_rim_dt::FT, dn_lcl_activation_dt::FT,
-        }
-        (; output) = setup_output(ndrange, DT_p3)
-        q_ice = constant_data(FT(0.3e-3); ndrange)
-        n_ice = constant_data(FT(1e5); ndrange)
-        q_rim = constant_data(FT(0.1e-3); ndrange)
-        b_rim = constant_data(FT(1e-10); ndrange)
-
-        kernel! = test_bulk_tendencies_2m_p3_kernel!(backend, work_groups)
-        TT.@testset "2M+P3" begin
-            if VERSION < v"1.12"
-                # The collision path exceeds Julia <= 1.11's inference depth, so this
-                # kernel does not compile there (InvalidIRError: dynamic dispatch).
-                # 1.12 inference resolves it. TODO: fix once GPU CI is >= 1.12.
-                TT.@test_broken VERSION >= v"1.12"
-            else
-                kernel!(
-                    mp_2m_p3, tps, output, ρ, T, q_tot,
-                    q_lcl, n_lcl, q_rai, n_rai, q_ice, n_ice, q_rim, b_rim;
-                    ndrange,
-                )
-                TT.@test allequal(Array(output))
-                tendencies = Array(output)[1]
-                TT.@test all(isfinite, tendencies)
-                TT.@test !iszero(tendencies.dq_ice_dt)
-            end
-        end
-    end  # TT.@testset "Bulk microphysics tendencies kernels"
+    end  # TT.@testset "MicrophysicsSolvers coupled_step kernels"
 
     TT.@testset "P3 distribution logλ" begin
         p3_params = CMP.ParametersP3(FT)
@@ -1576,28 +1353,6 @@ function test_gpu(FT)
             P3.P3State.(p3_params, tables_device, L_ice, N_ice, F_rim .* L_ice, F_rim .* L_ice ./ ρ_rim), ρₐ,
         )
         TT.@test all(r -> r.dNdt ≈ expected, Array(rates))
-
-        # Bulk tendencies of 2M+P3 under the tables
-        DT_p3 = @NamedTuple{
-            dq_lcl_dt::FT, dn_lcl_dt::FT, dq_rai_dt::FT, dn_rai_dt::FT,
-            dq_ice_dt::FT, dn_ice_dt::FT, dq_rim_dt::FT, db_rim_dt::FT, dn_lcl_activation_dt::FT,
-        }
-        (; output) = setup_output(ndrange, DT_p3)
-        inputs = map(
-            v -> constant_data(FT(v); ndrange),
-            (0.9, 263, 8e-3, 3e-4, 1e8, 1e-4, 1e4, 1e-4, 1e5, 3e-5, 1e-7),
-        )
-        kernel! = test_bulk_tendencies_2m_p3_kernel!(backend, work_groups)
-        if VERSION < v"1.12"
-            # As for the quadrature, the 2M+P3 tendency kernel needs the inference of Julia 1.12
-            TT.@test_broken VERSION >= v"1.12"
-        else
-            kernel!(mp_device, tps, output, inputs...; ndrange)
-            expected = BMT.bulk_microphysics_tendencies(
-                BMT.Microphysics2Moment(), mp_host, tps, map(x -> Array(x)[1], inputs)...,
-            )
-            TT.@test all(t -> all(map(≈, t, expected)), Array(output))
-        end
     end
 
     TT.@testset "incomplete gamma (UT vs SpecialFunctions) on device" begin

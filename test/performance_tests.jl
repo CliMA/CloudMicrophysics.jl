@@ -16,7 +16,7 @@ import CloudMicrophysics.MicrophysicsNonEq as CMN
 import CloudMicrophysics.Microphysics0M as CM0
 import CloudMicrophysics.Microphysics1M as CM1
 import CloudMicrophysics.Microphysics2M as CM2
-import CloudMicrophysics.BulkMicrophysicsTendencies as BMT
+import CloudMicrophysics.MicrophysicsSolvers as MS
 import CloudMicrophysics.Nucleation as HN
 import CloudMicrophysics.P3Scheme as P3
 import CloudMicrophysics.Parameters as CMP
@@ -316,115 +316,57 @@ function benchmark_test(FT)
     )
     bench_press(FT, CMD.radar_reflectivity_1M, (rain, q_rai, ρ_air), 300)
 
-    @info "1-Moment Bulk Tendencies"
-    CM1M = BMT.Microphysics1Moment()
-    mp_1m_nocloud = CMP.Microphysics1MParams(FT;
-        cloud_liquid_formation = nothing,
-        cloud_ice_formation = nothing,
-    )
-    Δt = FT(1)
-    bench_press(
-        Bool,
-        BMT.no_rates,
-        (CM1M, mp_1m_nocloud, tps, T_air, FT(0), FT(0), FT(0), FT(0)),
-        50,
-    )
-    bench_press(
-        @NamedTuple{dq_lcl_dt::FT, dq_icl_dt::FT, dq_rai_dt::FT, dq_sno_dt::FT},
-        BMT.bulk_microphysics_tendencies,
-        (BMT.Instantaneous(), CM1M, mp_1m_nocloud, tps, ρ_air, T_air, FT(0), q_tot, FT(0), FT(0), FT(0), FT(0)),
-        100,
-    )
-    bench_press(
-        @NamedTuple{dq_lcl_dt::FT, dq_icl_dt::FT, dq_rai_dt::FT, dq_sno_dt::FT},
-        BMT.bulk_microphysics_tendencies,
-        (BMT.Instantaneous(), CM1M, mp_1m, tps, ρ_air, T_air, FT(0), q_tot, FT(0), FT(0), FT(0), FT(0)),
-        300,
-    )
-    bench_press(
-        @NamedTuple{dq_lcl_dt::FT, dq_icl_dt::FT, dq_rai_dt::FT, dq_sno_dt::FT},
-        BMT.bulk_microphysics_tendencies,
-        (BMT.LinearizedAverage(), CM1M, mp_1m, tps, ρ_air, T_air, FT(0), q_tot, FT(0), FT(0), FT(0), FT(0), Δt, 3),
-        300,
-    )
-    bench_press(
-        @NamedTuple{dq_lcl_dt::FT, dq_icl_dt::FT, dq_rai_dt::FT, dq_sno_dt::FT},
-        BMT.bulk_microphysics_tendencies,
-        (BMT.Instantaneous(), CM1M, mp_1m, tps, ρ_air, T_air, FT(0), q_tot, q_liq, q_ice, q_rai, q_sno),
-        5500,
-    )
-    bench_press(
-        @NamedTuple{dq_lcl_dt::FT, dq_icl_dt::FT, dq_rai_dt::FT, dq_sno_dt::FT},
-        BMT.bulk_microphysics_tendencies,
-        (BMT.LinearizedAverage(), CM1M, mp_1m, tps, ρ_air, T_air, FT(0), q_tot, q_liq, q_ice, q_rai, q_sno, Δt),
-        5500,
-    )
-    bench_press(
-        @NamedTuple{dq_lcl_dt::FT, dq_icl_dt::FT, dq_rai_dt::FT, dq_sno_dt::FT},
-        BMT.bulk_microphysics_tendencies,
-        (BMT.LinearizedAverage(), CM1M, mp_1m, tps, ρ_air, T_air, FT(0), q_tot, q_liq, q_ice, q_rai, q_sno, Δt, 3),
-        18000,
-    )
-
-    q_1m = BMT.Condensates1M(q_liq, q_ice, q_rai, q_sno)
-    S_in_1m = BMT.Condensates1M(FT(0), FT(0), FT(2e-6), FT(1e-6))
-    D_sed_1m = BMT.Condensates1M(FT(1e-4), FT(1e-4), FT(4e-3), FT(2e-3))
+    @info "MicrophysicsSolvers Coupled Cell Steps"
+    CM1M = MS.Microphysics1Moment()
+    q_1m = MS.Condensates1M(q_liq, q_ice, q_rai, q_sno)
+    S_in_1m = MS.Condensates1M(FT(0), FT(0), FT(2e-6), FT(1e-6))
+    D_sed_1m = MS.Condensates1M(FT(1e-4), FT(1e-4), FT(4e-3), FT(2e-3))
     Δt_cell = FT(120)
     Step1MType = NamedTuple{
-        (:q_new, :q_out, :ΔT, :rates, :α_cap, :f_lim, :f_melt),
-        <:Tuple{BMT.Condensates1M{FT}, BMT.Condensates1M{FT}, FT, NamedTuple, FT, FT, FT},
+        (:q_new, :q_out, :ΔT, :rates, :limiters),
+        <:Tuple{
+            MS.Condensates1M{FT},
+            MS.Condensates1M{FT},
+            FT,
+            NamedTuple,
+            @NamedTuple{α_cap::FT, f_lim::FT, f_melt::FT},
+        },
     }
-    for constraint in (BMT.FixedDensityEnergy(), BMT.FixedPressureEnthalpy())
+    for constraint in (MS.FixedDensityEnergy(), MS.FixedPressureEnthalpy())
         bench_press(
             Step1MType,
-            BMT.coupled_step,
+            MS.coupled_step,
             (CM1M, constraint, mp_1m, tps, ρ_air, T_air, FT(0), FT(8e-3), q_1m, S_in_1m, D_sed_1m, Δt_cell),
             10_000,
         )
     end
-    bench_press(
-        Step1MType,
-        BMT.coupled_step_1m,
-        (
-            BMT.FixedDensityEnergy(), mp_1m, tps, ρ_air, T_air, FT(0), FT(8e-3), q_1m, S_in_1m, D_sed_1m,
-            Δt_cell,
-        ),
-        10_000,
-    )
 
-    CM2M = BMT.Microphysics2Moment()
+    CM2M = MS.Microphysics2Moment()
     mp_2m_warm = CMP.Microphysics2MParams(FT; with_ice = false)
-    x_2m = BMT.WarmRain2M(q_liq, FT(5e7), q_rai, FT(3e3))
-    S_in_2m = BMT.WarmRain2M(FT(0), FT(1e3), FT(2e-6), FT(30))
-    D_sed_2m = BMT.WarmRain2M(FT(1e-4), FT(1e-4), FT(4e-3), FT(3e-3))
+    x_2m = MS.WarmRain2M(q_liq, FT(5e7), q_rai, FT(3e3))
+    S_in_2m = MS.WarmRain2M(FT(0), FT(1e3), FT(2e-6), FT(30))
+    D_sed_2m = MS.WarmRain2M(FT(1e-4), FT(1e-4), FT(4e-3), FT(3e-3))
     Step2MType = @NamedTuple{
-        x_new::BMT.WarmRain2M{FT},
-        x_out::BMT.WarmRain2M{FT},
+        x_new::MS.WarmRain2M{FT},
+        x_out::MS.WarmRain2M{FT},
         ΔT::FT,
         rates::@NamedTuple{cond::FT, acnv::FT, accr::FT, evap::FT},
-        α_cap::FT,
-        f_lim::FT,
+        limiters::@NamedTuple{f_lim::FT},
     }
-    for constraint in (BMT.FixedDensityEnergy(), BMT.FixedPressureEnthalpy())
+    for constraint in (MS.FixedDensityEnergy(), MS.FixedPressureEnthalpy())
         bench_press(
             Step2MType,
-            BMT.coupled_step,
+            MS.coupled_step,
             (CM2M, constraint, mp_2m_warm, tps, ρ_air, T_air, FT(8e-3), x_2m, S_in_2m, D_sed_2m, Δt_cell),
             8_000,
         )
         bench_press(
             Step2MType,
-            BMT.coupled_step,
+            MS.coupled_step,
             (CM2M, constraint, mp_2m_warm, tps, ρ_air, T_air, FT(8e-3), x_2m, S_in_2m, D_sed_2m, Δt_cell, 2),
             14_000,
         )
     end
-    bench_press(
-        Step2MType,
-        BMT.coupled_step_2m,
-        (BMT.FixedDensityEnergy(), mp_2m_warm, tps, ρ_air, T_air, FT(8e-3), x_2m, S_in_2m, D_sed_2m, Δt_cell),
-        8_000,
-    )
 
 
 

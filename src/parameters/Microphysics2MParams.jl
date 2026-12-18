@@ -9,13 +9,11 @@ Parameters for 2-moment warm rain processes (Seifert-Beheng 2006).
 - `seifert_beheng::SB`: SB2006 — all warm rain parameters (autoconversion, accretion, etc.)
 - `air_properties::AP`: AirProperties — air properties for evaporation
 - `condevap::CE`: MM2015 cond-evap relaxation timescale
-- `subdep::SD`: MM2015 sub-dep relaxation timescale
 """
-@kwdef struct WarmRainParams2M{SB, AP, CE, SD} <: ParametersType
+@kwdef struct WarmRainParams2M{SB, AP, CE} <: ParametersType
     seifert_beheng::SB
     air_properties::AP
     condevap::CE
-    subdep::SD
 end
 # Construct WarmRainParams2M from a ClimaParams TOML dictionary
 WarmRainParams2M(toml_dict::CP.ParamDict; is_limited = true) =
@@ -23,7 +21,6 @@ WarmRainParams2M(toml_dict::CP.ParamDict; is_limited = true) =
         seifert_beheng = SB2006(toml_dict; is_limited),
         air_properties = AirProperties(toml_dict),
         condevap = CondEvap2M(toml_dict),
-        subdep = SubDep2M(toml_dict),
     )
 
 Base.show(io::IO, mime::MIME"text/plain", x::WarmRainParams2M) =
@@ -42,16 +39,13 @@ $(DocStringExtensions.FIELDS)
 The main constructor is
 ```
 P3IceParams(toml_dict::CP.ParamDict; is_limited = true, quadrature_order = 16,
-    integration = Quadrature.GaussLegendre(FT, quadrature_order),
-    inp_depletion_model = NIceProxyDepletion(τ_act = 300))
+    integration = Quadrature.GaussLegendre(FT, quadrature_order))
 ```
 which constructs the parameterization with components:
 - `scheme` = [`ParametersP3`](@ref)
 - `terminal_velocity` = [`Chen2022VelType`](@ref)
 - `cloud_pdf` = [`CloudParticlePDF_SB2006`](@ref)
 - `rain_pdf` = [`RainParticlePDF_SB2006`](@ref)
-- `ice_nucleation` = [`Frostenberg2023`](@ref)
-- `rain_freezing` = [`RainFreezing`](@ref)
 
 # Keyword arguments
 - `is_limited`: use limited rain size-distribution parameters (default: true)
@@ -60,10 +54,9 @@ which constructs the parameterization with components:
   (default: `Quadrature.GaussLegendre(FT, quadrature_order)`). Pass a quadrature rule to use a rule
   other than Gauss-Legendre; for lookup tables, build the parameters with `P3Scheme.with_tables`.
   Tables built from other parameters throw an `ArgumentError`, see [`check_integration`](@ref).
-- `inp_depletion_model`: the INP depletion model (default: `NIceProxyDepletion(τ_act = 300)`)
 
 """
-@kwdef struct P3IceParams{P3, VL, PDc, PDr, HET, RF, INPDM, Q} <: ParametersType
+@kwdef struct P3IceParams{P3, VL, PDc, PDr, Q} <: ParametersType
     "The core P3 scheme parameters"
     scheme::P3
     "The terminal velocity parameterization"
@@ -72,15 +65,6 @@ which constructs the parameterization with components:
     cloud_pdf::PDc
     "The rain drop size distribution"
     rain_pdf::PDr
-    "The ice nucleation parameters (empirical INP closure)"
-    ice_nucleation::HET
-    "The rain freezing parameters (Bigg-type immersion freezing)"
-    rain_freezing::RF
-    "Model for F23 INP-activation depletion. Currently only
-    [`NIceProxyDepletion`](@ref) (n_ice-as-proxy form) is provided;
-    it sets the value subtracted from `INPC(T)/ρ` in the F23 deposition +
-    immersion-cap rates."
-    inp_depletion_model::INPDM = NIceProxyDepletion()
     "How the size-distribution integrals are evaluated, a quadrature rule such as [`Quadrature.GaussLegendre`](@ref), or lookup tables, [`P3Scheme.P3Tables`](@ref CloudMicrophysics.P3Scheme.P3Tables)"
     integration::Q = QUAD.GaussLegendre(Float64, 16)
 end
@@ -92,16 +76,12 @@ function P3IceParams(toml_dict::CP.ParamDict;
     is_limited = true,
     quadrature_order = 16,
     integration = QUAD.GaussLegendre(CP.float_type(toml_dict), quadrature_order),
-    inp_depletion_model = NIceProxyDepletion(τ_act = 300),
 )
     ice_params = P3IceParams(;
         scheme = ParametersP3(toml_dict),
         terminal_velocity = Chen2022VelType(toml_dict),
         cloud_pdf = CloudParticlePDF_SB2006(toml_dict),
         rain_pdf = RainParticlePDF_SB2006(toml_dict; is_limited),
-        ice_nucleation = Frostenberg2023(toml_dict),
-        rain_freezing = RainFreezing(toml_dict),
-        inp_depletion_model,
         integration,
     )
     check_integration(integration, ice_params)
@@ -152,8 +132,7 @@ Adapt.@adapt_structure Microphysics2MParams
 
 """
     Microphysics2MParams(toml_dict::CP.ParamDict; with_ice = false, is_limited = true,
-        quadrature_order = 16, integration = Quadrature.GaussLegendre(FT, quadrature_order),
-        inp_depletion_model = NIceProxyDepletion(τ_act = 300))
+        quadrature_order = 16, integration = Quadrature.GaussLegendre(FT, quadrature_order))
 
 Create a `Microphysics2MParams` object from a ClimaParams TOML dictionary.
 
@@ -165,19 +144,16 @@ Create a `Microphysics2MParams` object from a ClimaParams TOML dictionary.
   [`P3IceParams`](@ref) when `with_ice` (default: 16)
 - `integration`: the evaluation of the size-distribution integrals passed to
   [`P3IceParams`](@ref) when `with_ice` (default: `Quadrature.GaussLegendre(FT, quadrature_order)`)
-- `inp_depletion_model`: the INP depletion model passed to [`P3IceParams`](@ref) when
-  `with_ice` (default: `NIceProxyDepletion(τ_act = 300)`)
 """
 Microphysics2MParams(toml_dict::CP.ParamDict;
     with_ice = false, is_limited = true,
     quadrature_order = 16,
     integration = QUAD.GaussLegendre(CP.float_type(toml_dict), quadrature_order),
-    inp_depletion_model = NIceProxyDepletion(τ_act = 300),
 ) = Microphysics2MParams(;
     # Warm rain parameters (always present)
     warm_rain = WarmRainParams2M(toml_dict; is_limited),
     # Optional ice phase parameters
     ice = with_ice ?
-          P3IceParams(toml_dict; is_limited, integration, inp_depletion_model) :
+          P3IceParams(toml_dict; is_limited, integration) :
           nothing,
 )

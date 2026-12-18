@@ -19,10 +19,6 @@ export Microphysics1MOptions,
     SublimationOnly,
     DepositionAndSublimation,
     DepositionWithoutCloudCondensate,
-    JointVaporRelaxation,
-    PerProcessVaporRelaxation,
-    BackwardEulerSubstep,
-    ExponentialSubstep,
     SnowMelt,
     CloudLiquidRainAccretion,
     KK2000Accretion,
@@ -278,39 +274,6 @@ struct DepositionAndSublimation <: SnowDepositionSublimation end
 """As `DepositionAndSublimation`, but only allowing deposition where cloud liquid or cloud ice are not present."""
 struct DepositionWithoutCloudCondensate <: SnowDepositionSublimation end
 
-"""
-    JointVaporRelaxation <: MicrophysicsOption
-
-The four vapor-driven phase changes relax the shared vapor excess together, with the latent
-heat and vapor uptake of all of them (Morrison & Milbrandt 2015, Appendix C); the default.
-"""
-struct JointVaporRelaxation <: MicrophysicsOption end
-
-"""
-    PerProcessVaporRelaxation <: MicrophysicsOption
-
-Each vapor-driven phase change relaxes on its own from the initial excess.
-"""
-struct PerProcessVaporRelaxation <: MicrophysicsOption end
-
-"""
-    BackwardEulerSubstep <: MicrophysicsOption
-
-The substep solver advances the donor-based linearization of the species with a backward Euler
-step; the default.
-"""
-struct BackwardEulerSubstep <: MicrophysicsOption end
-
-"""
-    ExponentialSubstep <: MicrophysicsOption
-
-The substep solver integrates the donor-based linearization of the species in time over the
-substep: the cloud species exactly, and the precipitation species exactly with the transfer
-from the cloud species at its mean rate over the substep. A donor with the decay rate `D`
-keeps `exp(-D Δt)` of its pool, where the backward Euler step keeps `1 / (1 + D Δt)`.
-"""
-struct ExponentialSubstep <: MicrophysicsOption end
-
 # ═══════════════════════════════════════════════════════════════════
 # Single-variant on/off processes (concrete type = process name)
 # ═══════════════════════════════════════════════════════════════════
@@ -353,16 +316,12 @@ struct HomogeneousAndHeterogeneous <: MicrophysicsOption end
 # ═══════════════════════════════════════════════════════════════════
 
 """
-    Microphysics1MOptions{CLF, CIF, CIM, CLFr, RA, SA, RCE, SDS, SM, CLRA, CLSA, CIRA, CISA, RSA, VRC, SS}
+    Microphysics1MOptions{CLF, CIF, CIM, CLFr, RA, SA, RCE, SDS, SM, CLRA, CLSA, CIRA, CISA, RSA}
 
 Process configuration for 1-moment microphysics.
 
 Each field selects a process variant (a concrete `MicrophysicsOption` subtype).
-Set any field to `nothing` to disable that process entirely. The last two fields configure
-the substep solver: `vapor_relaxation` selects how it couples the vapor-driven phase changes
-([`JointVaporRelaxation`](@ref) or [`PerProcessVaporRelaxation`](@ref)), and `substep_solver`
-how it advances the linearized species over a substep ([`BackwardEulerSubstep`](@ref) or
-[`ExponentialSubstep`](@ref)).
+Set any field to `nothing` to disable that process entirely.
 
 # Example
 ```julia
@@ -388,7 +347,7 @@ opts = CMP.Microphysics1MOptions(;
 ```
 """
 @kwdef struct Microphysics1MOptions{
-    CLF, CIF, CIM, CLFr, RA, SA, RCE, SDS, SM, CLRA, CLSA, CIRA, CISA, RSA, VRC, SS,
+    CLF, CIF, CIM, CLFr, RA, SA, RCE, SDS, SM, CLRA, CLSA, CIRA, CISA, RSA,
 }
     "cloud liquid formation option"
     cloud_liquid_formation::CLF = CloudLiquidFormation()
@@ -418,10 +377,6 @@ opts = CMP.Microphysics1MOptions(;
     cloud_ice_snow_accretion::CISA = CloudIceSnowAccretion()
     "rain-snow collisions option"
     rain_snow_accretion::RSA = RainSnowAccretion()
-    "coupling of the vapor-driven phase changes in the substep solver"
-    vapor_relaxation::VRC = JointVaporRelaxation()
-    "time integration of the linearized species over a substep"
-    substep_solver::SS = BackwardEulerSubstep()
 end
 
 # ═══════════════════════════════════════════════════════════════════

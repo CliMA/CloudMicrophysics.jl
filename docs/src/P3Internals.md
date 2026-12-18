@@ -288,7 +288,5 @@ On one thread of the same machine, the rates take
 | `ice_melt` | 4.6 μs | 0.42 μs |
 | `∫liquid_ice_collisions`, below freezing | 152 μs | 2.4 μs |
 | `∫liquid_ice_collisions`, above freezing | 127 μs | 0.26 μs |
-| `bulk_microphysics_tendencies`, two-moment with P3 ice | 300 μs | 3.6 μs |
 
-These are `Float32` times with the state built, except for `P3State` and `bulk_microphysics_tendencies`.
-The time of `bulk_microphysics_tendencies` is the mean over 400 random states from 235 K to 280 K.
+These are `Float32` times with the state built, except for `P3State`.

@@ -141,33 +141,23 @@ DistributionTools.exponential_cdf
 DistributionTools.exponential_quantile
 ```
 
-# Bulk microphysics tendencies
+# Microphysics solvers
 
-Fused tendency functions for 0-moment, 1-moment, 2-moment, and P3 microphysics schemes.
+Coupled cell solvers for 1-moment and 2-moment warm-rain microphysics schemes with sedimentation.
 
 ```@docs
-BulkMicrophysicsTendencies
-BulkMicrophysicsTendencies.MicrophysicsScheme
-BulkMicrophysicsTendencies.Microphysics0Moment
-BulkMicrophysicsTendencies.Microphysics1Moment
-BulkMicrophysicsTendencies.Microphysics2Moment
-BulkMicrophysicsTendencies.TendencyMode
-BulkMicrophysicsTendencies.Instantaneous
-BulkMicrophysicsTendencies.InstantaneousVerbose
-BulkMicrophysicsTendencies.LinearizedAverage
-BulkMicrophysicsTendencies.LinearizedAverageVerbose
-BulkMicrophysicsTendencies.bulk_microphysics_tendencies
-BulkMicrophysicsTendencies.no_rates
-BulkMicrophysicsTendencies.Condensates1M
-BulkMicrophysicsTendencies.coupled_step
-BulkMicrophysicsTendencies.coupled_step_1m
-BulkMicrophysicsTendencies.WarmRain2M
-BulkMicrophysicsTendencies.coupled_step_2m
-BulkMicrophysicsTendencies.ThermodynamicConstraint
-BulkMicrophysicsTendencies.FixedDensityEnergy
-BulkMicrophysicsTendencies.FixedPressureEnthalpy
-BulkMicrophysicsTendencies.PhaseChangeHeating
-BulkMicrophysicsTendencies.phase_change_ΔT
+MicrophysicsSolvers
+MicrophysicsSolvers.MicrophysicsScheme
+MicrophysicsSolvers.Microphysics1Moment
+MicrophysicsSolvers.Microphysics2Moment
+MicrophysicsSolvers.Condensates1M
+MicrophysicsSolvers.WarmRain2M
+MicrophysicsSolvers.coupled_step
+MicrophysicsSolvers.ThermodynamicConstraint
+MicrophysicsSolvers.FixedDensityEnergy
+MicrophysicsSolvers.FixedPressureEnthalpy
+MicrophysicsSolvers.PhaseChangeHeating
+MicrophysicsSolvers.phase_change_ΔT
 ```
 
 # P3 scheme

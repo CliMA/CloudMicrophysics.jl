@@ -6,18 +6,19 @@ import StaticArrays as SA
 
 import ClimaParams as CP
 import CloudMicrophysics.Parameters as CMP
-import CloudMicrophysics.BulkMicrophysicsTendencies as BMT
+import CloudMicrophysics.Microphysics1M as CM1
+import CloudMicrophysics.MicrophysicsSolvers as MS
 import CloudMicrophysics.ThermodynamicsInterface as TDI
 
 const TD = TDI.TD
 
-# Tests of the 1-moment cell step `coupled_step_1m`: the microphysics of one
-# cell with sedimentation as an inflow rate and a decay rate per species, under
-# a thermodynamic constraint. The step is compared with its limit without
-# sedimentation (the exponential substep) and with a reference of many steps,
-# and the budgets and bounds are checked over random cells.
+# Tests of the 1-moment cell step `coupled_step(::Microphysics1Moment, ...)`:
+# the microphysics of one cell with sedimentation as an inflow rate and a decay
+# rate per species, under a thermodynamic constraint. The step is checked
+# without sedimentation, against a reference of many steps, and for budgets and
+# bounds over random cells.
 
-const CELL_CONSTRAINTS = (BMT.FixedDensityEnergy(), BMT.FixedPressureEnthalpy())
+const CELL_CONSTRAINTS = (MS.FixedDensityEnergy(), MS.FixedPressureEnthalpy())
 
 "1-moment parameters, optionally with the bound `max_rate` [K/s] of the latent-heating limiter"
 function params_1m_cell(FT; max_rate = nothing, options...)
@@ -33,15 +34,16 @@ q_sat_liq(tps, T, ρ) = TDI.saturation_vapor_specific_content_over_liquid(tps, T
 """
     cell_steps(constraint, mp, tps, cell, Δt, n)
 
-Take `n` steps of `coupled_step_1m` of width `Δt / n` from `cell = (; ρ, T, q_tot, q, S_in,
+Take `n` steps of `coupled_step` of width `Δt / n` from `cell = (; ρ, T, q_tot, q, S_in,
 D_sed)`: the temperature changes by `ΔT`, and the total water by the inflow minus the outflow
 of each step. Returns `(; q, q_out, T, q_tot)` with the outflow summed over the steps.
 """
 function cell_steps(constraint, mp, tps, (; ρ, T, q_tot, q, S_in, D_sed), Δt, n)
+    sm = MS.Microphysics1Moment()
     Δt_sub = oftype(T, Δt) / n
     q_out = zero(q)
     for _ in 1:n
-        step = BMT.coupled_step_1m(constraint, mp, tps, ρ, T, zero(T), q_tot, q, S_in, D_sed, Δt_sub)
+        step = MS.coupled_step(sm, constraint, mp, tps, ρ, T, zero(T), q_tot, q, S_in, D_sed, Δt_sub)
         q = step.q_new
         q_out += step.q_out
         T += step.ΔT
@@ -50,10 +52,16 @@ function cell_steps(constraint, mp, tps, (; ρ, T, q_tot, q, S_in, D_sed), Δt, 
     return (; q, q_out, T, q_tot)
 end
 
-# term of the type of `t` with the rate `r`, for `species_tendency`
-cell_rate_term(::BMT.Transfer{Donor, Receiver}, r) where {Donor, Receiver} = BMT.Transfer(Donor => Receiver, r)
-cell_rate_term(::Union{BMT.VaporExchange{C}, BMT.VaporRelaxation{C}, BMT.JointVaporTransfer{C}}, r) where {C} =
-    BMT.VaporExchange(C, r)
+# contribution of a process term with realized rate `r` [kg/kg/s] to each species in `Q`
+function rate_species_contribution(::MS.Transfer{Donor, Receiver}, r, ::Type{Q}) where {Donor, Receiver, Q}
+    dq = Base.setindex(zero(Q), -r, Donor)
+    return Base.setindex(dq, dq[Receiver] + r, Receiver)
+end
+rate_species_contribution(
+    ::Union{MS.VaporExchange{C}, MS.VaporRelaxation{C}, MS.JointVaporTransfer{C}}, r, ::Type{Q},
+) where {C, Q} = Base.setindex(zero(Q), r, C)
+sum_process_rates(terms, rates, ::Type{Q}) where {Q} =
+    sum(map((t, r) -> rate_species_contribution(t, r, Q), values(terms), values(rates)))
 
 @noinline cell_splat_call(f::F, args::T) where {F, T <: Tuple} = f(args...)
 function cell_allocated_after_warmup(f::F, args::T) where {F, T <: Tuple}
@@ -63,53 +71,18 @@ end
 
 function test_cell_step(FT)
     tps = TD.Parameters.ThermodynamicsParameters(FT)
-    Q = BMT.Condensates1M{FT}
+    Q = MS.Condensates1M{FT}
     mp = params_1m_cell(FT)
-    sm = BMT.Microphysics1Moment()
+    sm = MS.Microphysics1Moment()
     T_freeze = TDI.T_freeze(tps)
     L_over_c = TD.Parameters.LH_s0(tps) / TD.Parameters.cv_d(tps)
-
-    @testset "without sedimentation: the exponential substep ($FT)" begin
-        rng = Random.MersenneTwister(8)
-        mp_exp = params_1m_cell(FT; substep_solver = CMP.ExponentialSubstep())
-        for _ in 1:300
-            ρ, T = FT(0.3 + rand(rng)), FT(225 + 75 * rand(rng))
-            q = Q(ntuple(_ -> rand(rng) < 0.3 ? 0 : 10.0^(-7 + 4 * rand(rng)), 4)...)
-            q_tot = FT(0.5 + 0.7 * rand(rng)) * q_sat_liq(tps, T, ρ) + sum(q)
-            Δt = FT(10.0^(3 * rand(rng)))
-            box = BMT.linearized_step_1m(mp_exp, tps, ρ, T, zero(FT), q_tot, q, Δt)
-            cell = BMT.coupled_step_1m(
-                BMT.SubstepThermodynamics(),
-                mp,
-                tps,
-                ρ,
-                T,
-                zero(FT),
-                q_tot,
-                q,
-                zero(q),
-                zero(q),
-                Δt,
-            )
-            scale = max(maximum(q), maximum(abs, box.dq_dt) * Δt)
-            # the uniform scale of the substep is 1 for the exponential solver up to rounding
-            @test isapprox(cell.q_new, q + box.dq_dt * Δt; atol = 64 * eps(FT) * scale)
-            @test all(iszero, cell.q_out)
-            @test cell.ΔT ≈ BMT._latent_heating(box.dq_dt, tps) * Δt atol = 64 * eps(FT) * scale * L_over_c
-            # The two calls compile to different instruction sequences, and the factor of the vapor limiter is a
-            # ratio of differences of the species: over 20,000 such states, it differs by at most 28 eps (Float32).
-            @test cell.f_melt == 1 && isapprox(cell.α_cap, box.α_cap; atol = 256 * eps(FT))
-        end
-    end
 
     @testset "budgets and bounds over random cells ($FT)" begin
         rng = Random.MersenneTwister(6)
         n_limited, n_arrested = 0, 0
         below_floor, above_saturation = Float64[], Float64[]
         q_sat_ice(T, ρ) = TDI.saturation_vapor_specific_content_over_ice(tps, T, ρ)
-        for constraint in CELL_CONSTRAINTS, joint in (true, false), _ in 1:800
-            vapor_relaxation = joint ? CMP.JointVaporRelaxation() : CMP.PerProcessVaporRelaxation()
-            mp_k = params_1m_cell(FT; vapor_relaxation)
+        for constraint in CELL_CONSTRAINTS, _ in 1:1200
             ρ, T = FT(0.3 + rand(rng)), FT(225 + 75 * rand(rng))
             q = Q(ntuple(_ -> rand(rng) < 0.3 ? 0 : 10.0^(-7 + 4 * rand(rng)), 4)...)
             q_vap = FT(0.5 + 0.7 * rand(rng)) * q_sat_liq(tps, T, ρ)
@@ -117,28 +90,29 @@ function test_cell_step(FT)
             S_in = Q(ntuple(_ -> rand(rng) < 0.5 ? 0 : 10.0^(-9 + 4 * rand(rng)), 4)...)
             D_sed = Q(ntuple(_ -> rand(rng) < 0.3 ? 0 : 10.0^(-5 + 4 * rand(rng)), 4)...)
             step =
-                @inferred BMT.coupled_step_1m(constraint, mp_k, tps, ρ, T, zero(FT), q_vap + sum(q), q, S_in, D_sed, Δt)
-            (; q_new, q_out, ΔT, rates, α_cap, f_lim, f_melt) = step
+                @inferred MS.coupled_step(sm, constraint, mp, tps, ρ, T, zero(FT), q_vap + sum(q), q, S_in, D_sed, Δt)
+            (; q_new, q_out, ΔT, rates, limiters) = step
+            (; α_cap, f_lim, f_melt) = limiters
             supply = q + S_in * Δt
             scale = maximum(supply) + q_vap
-            @test all(isfinite, q_new) && all(isfinite, q_out) && isfinite(ΔT) && all(isfinite, values(rates))
+            @test all(isfinite, q_new) && all(isfinite, q_out)
+            @test isfinite(ΔT) && all(isfinite, values(rates))
             @test 0 <= α_cap <= 1 && 0 <= f_lim <= 1 && 0 <= f_melt <= 1
             # non-negative species and outflow, which is part of the supply and of the gain from the vapor
             @test all(>=(-8 * eps(FT) * scale), q_new) && all(>=(0), q_out)
             @test sum(q_new) + sum(q_out) <= (sum(supply) + q_vap) * (1 + 16 * eps(FT))
             # mass budget: the species change by the inflow, the outflow and the rates of the processes
             Δq_mp = q_new - q - S_in * Δt + q_out
-            state = BMT._source_state(mp_k, tps, ρ, T, zero(FT), q_vap + sum(q), q...)
-            terms = BMT._foldl_source_terms(merge, (;), mp_k, tps, state, BMT._vapor_source_terms(mp_k, tps, state))
-            rate_terms = map((t, r) -> cell_rate_term(t, r), terms, rates)
-            @test isapprox(BMT.species_tendency(rate_terms, Q) * Δt, Δq_mp; atol = 64 * eps(FT) * scale)
+            state = MS._source_state(mp, tps, ρ, T, zero(FT), q_vap + sum(q), q...)
+            terms = MS._foldl_source_terms(merge, (;), mp, tps, state, MS._vapor_source_terms(mp, tps, state))
+            @test isapprox(sum_process_rates(terms, rates, Q) * Δt, Δq_mp; atol = 64 * eps(FT) * scale)
             # vapor closure: the vapor stays non-negative
             @test q_vap - sum(Δq_mp) >= -16 * eps(FT) * scale
             # the temperature change is that of the microphysical change, within the bound
-            heating = BMT.PhaseChangeHeating(constraint, tps, T, q_vap + sum(q), q.q_lcl + q.q_rai, q.q_icl + q.q_sno)
+            heating = MS.PhaseChangeHeating(constraint, tps, T, q_vap + sum(q), q.q_lcl + q.q_rai, q.q_icl + q.q_sno)
             rounding = 64 * eps(FT) * scale * L_over_c
-            @test ΔT ≈ BMT.phase_change_ΔT(heating, Δq_mp) atol = rounding
-            @test abs(ΔT) <= mp_k.max_latent_heating_rate * Δt * (1 + 16 * eps(FT)) + rounding
+            @test ΔT ≈ MS.phase_change_ΔT(heating, Δq_mp) atol = rounding
+            @test abs(ΔT) <= mp.max_latent_heating_rate * Δt * (1 + 16 * eps(FT)) + rounding
             # Melting does not take a cell that starts above freezing below it: it cools the cell by
             # at most its excess over freezing, and a cell that the other phase changes warm ends
             # above freezing (the factor 1e-3 is the change of the heat capacity with the melt)
@@ -147,16 +121,16 @@ function test_cell_step(FT)
                     rates.S_melt_icl_lcl + rates.S_melt_sno_rai + rates.S_accr_melt_lcl_sno +
                     rates.S_accr_melt_icl_rai + rates.S_accr_melt_rai_sno
                 ) * Δt
-            cooling = BMT._fusion_cooling(heating, melted)
+            cooling = MS._fusion_cooling(heating, melted)
             θ = max(T - T_freeze, 0)
             @test cooling <= θ * (1 + FT(1e-3)) + rounding
             (T >= T_freeze) & (ΔT + cooling >= 0) && @test T + ΔT >= T_freeze - FT(1e-3) * θ - rounding
             # Vapor after the step against the lower saturation at the temperature after the step, and
-            # against liquid saturation, for the joint coupling at fixed density. Cells with cloud ice
-            # above freezing and cells that warm or cool by 2 K or more are left out: the joint
-            # relaxation and the vapor limiter hold the saturation linear in the temperature change.
+            # against liquid saturation, at fixed density. Cells with cloud ice above freezing and
+            # cells that warm or cool by 2 K or more are left out: the joint relaxation and the vapor
+            # limiter hold the saturation linear in the temperature change.
             warm_ice = (T > T_freeze) & (q.q_icl + S_in.q_icl > 0)
-            if joint && constraint isa BMT.FixedDensityEnergy && abs(ΔT) < 2 && !warm_ice
+            if constraint isa MS.FixedDensityEnergy && abs(ΔT) < 2 && !warm_ice
                 T_new, q_vap_new = T + ΔT, q_vap - sum(Δq_mp)
                 q_sat_new = q_sat_liq(tps, T_new, ρ)
                 floor = min(q_vap, q_sat_new, T_new < T_freeze ? q_sat_ice(T_new, ρ) : q_sat_new)
@@ -166,13 +140,7 @@ function test_cell_step(FT)
             n_limited += f_lim < 1
             n_arrested += f_melt < 1
         end
-        # the cells exercise the factor of the phase changes (625 cells) and the melt bound (42 cells)
         @test n_limited > 100 && n_arrested > 20
-        # Measured over 165,332 such cells, as fractions of the liquid saturation: the vapor ends below
-        # the lower saturation by at most 0.155 (0.010 in 99% of the cells), and above liquid
-        # saturation by at most 0.017 (0.005 in all cells but one, in which 5.8 g/kg of cloud liquid
-        # sediment into air at 75% relative humidity). For the 558 such cells of this test, the
-        # three numbers are 0.014, 0.009 and 0.
         @test length(below_floor) > 300
         @test maximum(below_floor) < 0.1 && sort(below_floor)[round(Int, 0.99 * end)] < 0.02
         @test maximum(above_saturation) < 0.01
@@ -180,9 +148,7 @@ function test_cell_step(FT)
 
     @testset "positivity and water conservation under dry/heavy-shaft stress ($FT)" begin
         rng = Random.MersenneTwister(19)
-        for constraint in CELL_CONSTRAINTS, joint in (true, false)
-            vapor_relaxation = joint ? CMP.JointVaporRelaxation() : CMP.PerProcessVaporRelaxation()
-            mp_k = params_1m_cell(FT; vapor_relaxation)
+        for constraint in CELL_CONSTRAINTS
             for i in 1:400
                 ρ = FT(0.2 + 1.1 * rand(rng))
                 T = FT(205 + 100 * rand(rng))
@@ -204,7 +170,7 @@ function test_cell_step(FT)
                 D_sed = Q(ntuple(_ -> rand(rng) < 0.25 ? zero(FT) : FT(10.0^(-4 + 5 * rand(rng))), 4)...)
                 q_tot_in = q_vap + sum(q)
                 step =
-                    @inferred BMT.coupled_step_1m(constraint, mp_k, tps, ρ, T, zero(FT), q_tot_in, q, S_in, D_sed, Δt)
+                    @inferred MS.coupled_step(sm, constraint, mp, tps, ρ, T, zero(FT), q_tot_in, q, S_in, D_sed, Δt)
                 (; q_new, q_out) = step
                 @test all(isfinite, q_new) && all(isfinite, q_out)
                 @test all(>=(zero(FT)), q_new) && all(>=(zero(FT)), q_out)
@@ -234,7 +200,7 @@ function test_cell_step(FT)
             D in FT[0, 2e-3, 0.1]
 
             S_in, D_sed = Q(0, 0, S_rain, 0), Q(0, 0, D, 0)
-            step = BMT.coupled_step_1m(constraint, mp, tps, ρ, T, zero(FT), q_vap, zero(Q), S_in, D_sed, Δt)
+            step = MS.coupled_step(sm, constraint, mp, tps, ρ, T, zero(FT), q_vap, zero(Q), S_in, D_sed, Δt)
             evaporated = S_rain * Δt - step.q_new.q_rai - step.q_out.q_rai
             @test evaporated > 0
             # the evaporated mass is a difference of the inflow and the rain left: 1e-3 covers its
@@ -248,51 +214,40 @@ function test_cell_step(FT)
             # with the mean rain content of the step (30 g/kg), and the temperature change that of
             # the start of the step. The other cells end below saturation.
             excess = q_vap + evaporated - q_sat_liq(tps, T + step.ΔT, ρ)
-            constraint isa BMT.FixedDensityEnergy && @test excess <= FT(0.03) * (q_sat - q_vap)
+            constraint isa MS.FixedDensityEnergy && @test excess <= FT(0.03) * (q_sat - q_vap)
             @test q_vap + evaporated <= q_sat
         end
         # a column of two cells: the rain that leaves the upper cell enters the lower, empty cell
         # within the step and evaporates there
-        constraint, Δt = BMT.FixedDensityEnergy(), FT(120)
+        constraint, Δt = MS.FixedDensityEnergy(), FT(120)
         D_sed = Q(0, 0, 5e-3, 0)
-        upper = BMT.coupled_step_1m(
-            constraint,
-            mp,
-            tps,
-            ρ,
-            T,
-            zero(FT),
-            q_sat + FT(1e-3),
-            Q(0, 0, 1e-3, 0),
-            zero(Q),
-            D_sed,
-            Δt,
+        upper = MS.coupled_step(
+            sm, constraint, mp, tps, ρ, T, zero(FT), q_sat + FT(1e-3), Q(0, 0, 1e-3, 0), zero(Q), D_sed, Δt,
         )
         @test upper.q_out.q_rai > FT(2e-4)
-        lower = BMT.coupled_step_1m(constraint, mp, tps, ρ, T, zero(FT), q_vap, zero(Q), upper.q_out / Δt, D_sed, Δt)
+        lower = MS.coupled_step(sm, constraint, mp, tps, ρ, T, zero(FT), q_vap, zero(Q), upper.q_out / Δt, D_sed, Δt)
         @test lower.rates.S_phase_change_vap_rai < 0
         @test 0 < lower.q_new.q_rai + lower.q_out.q_rai < upper.q_out.q_rai
     end
 
     @testset "decay matched to a transfer under sedimentation ($FT)" begin
         q_min = TD.Parameters.q_min(tps)
-        solver = CMP.ExponentialSubstep()
         Δt = FT(60)
         # mass that the decay number `x` removes from the start content `q` and the inflow `I`
         # when acting alone with the sedimentation `z`
-        removed(x, z, q, I) = x * BMT._residence_mean(z + x, q, I)
+        removed(x, z, q, I) = x * MS._residence_mean(z + x, q, I)
         lowest = FT(Inf)
         for z in FT[0, 0.03, 1, 4, 40, 4000], (q, I) in ((FT(1e-3), FT(0)), (FT(1e-3), FT(4e-2)), (FT(0), FT(1e-3))),
             u in FT[1e-4, 0.1, 0.3, 0.9, 1]
 
             total = q + I
             Δq = -u * total
-            pool = BMT.SedimentingPool(total, BMT._residence_mean(z, q, I))
-            (s, D) = BMT._transfer_coefficients(Δq, pool, q_min, Δt, one(FT), solver)
+            pool = MS.SedimentingPool(total, MS._residence_mean(z, q, I))
+            (s, D) = MS._transfer_coefficients(Δq, pool, q_min, Δt)
             @test s == 0 && D > 0
-            # in a box that holds the pool, the decay is that of the substep, to rounding
+            # in a box that holds the pool, the decay equals `_box_matched_decay`, to rounding
             z == 0 && I == 0 &&
-                @test D ≈ BMT._transfer_coefficients(Δq, total, q_min, Δt, one(FT), solver)[2] rtol = 4 * eps(FT)
+                @test D ≈ MS._box_matched_decay(Δq, total, q_min, Δt) rtol = 4 * eps(FT)
             # the decay removes at most the transfer (to the rounding of the mean of the species)
             ratio = removed(D * Δt, z, q, I) / -Δq
             @test ratio <= 1 + 8 * eps(FT)
@@ -301,11 +256,10 @@ function test_cell_step(FT)
         end
         @test FT(0.77) < lowest < FT(0.8)  # measured 0.775: sedimentation of 40 per step, 0.9 of the pool
         # a source has no decay, and an empty pool a finite one
-        pool = BMT.SedimentingPool(FT(1e-3), FT(2e-4))
-        @test BMT._transfer_coefficients(FT(1e-4), pool, q_min, Δt, one(FT), solver) == (FT(1e-4) / Δt, FT(0))
-        @test BMT._transfer_coefficients(FT(0), pool, q_min, Δt, one(FT), solver) == (FT(0), FT(0))
-        @test BMT._transfer_coefficients(FT(0), BMT.SedimentingPool(FT(0), FT(0)), q_min, Δt, one(FT), solver) ==
-              (FT(0), FT(0))
+        pool = MS.SedimentingPool(FT(1e-3), FT(2e-4))
+        @test MS._transfer_coefficients(FT(1e-4), pool, q_min, Δt) == (FT(1e-4) / Δt, FT(0))
+        @test MS._transfer_coefficients(FT(0), pool, q_min, Δt) == (FT(0), FT(0))
+        @test MS._transfer_coefficients(FT(0), MS.SedimentingPool(FT(0), FT(0)), q_min, Δt) == (FT(0), FT(0))
     end
 
     @testset "steady rain shaft ($FT)" begin
@@ -318,37 +272,26 @@ function test_cell_step(FT)
         ρ, T, D = FT(1), FT(283), FT(10) / FT(150)
         q_sat = q_sat_liq(tps, T, ρ)
         q_vap = q_sat / 2
-        for coupling in (CMP.JointVaporRelaxation(), CMP.PerProcessVaporRelaxation()),
-            constraint in CELL_CONSTRAINTS, q_ss in FT[1e-5, 1e-3]
-
-            mp_shaft = params_1m_cell(FT; vapor_relaxation = coupling)
+        for constraint in CELL_CONSTRAINTS, q_ss in FT[1e-5, 1e-3]
             q = Q(0, 0, q_ss, 0)
+            micro = (; q_tot = q_vap + q_ss, q_lcl = zero(FT), q_icl = zero(FT), q_rai = q_ss, q_sno = zero(FT))
             rate =
-                -BMT.bulk_microphysics_tendencies(
-                    BMT.InstantaneousVerbose(), sm, mp_shaft, tps, ρ, T, zero(FT), q_vap + q_ss, q...,
-                ).dq_rai_dt
+                -CM1.conv_q_rai_to_q_vap(
+                    mp.processes.rain_condensation_evaporation, mp, tps, micro, (; ρ, T, w = zero(FT)),
+                )
             S_in, D_sed = Q(0, 0, q_ss * D + rate, 0), Q(0, 0, D, 0)
-            Γ = BMT._saturation_state(constraint, tps, ρ, T, q_vap + q_ss, q..., (; ρ, T)).Γₗ
+            Γ = MS._saturation_state(constraint, tps, ρ, T, q_vap + q_ss, q..., (; ρ, T)).Γₗ
             for Δt in FT[1, 10, 60, 300, 600]
-                step = BMT.coupled_step_1m(constraint, mp_shaft, tps, ρ, T, zero(FT), q_vap + q_ss, q, S_in, D_sed, Δt)
+                step = MS.coupled_step(sm, constraint, mp, tps, ρ, T, zero(FT), q_vap + q_ss, q, S_in, D_sed, Δt)
                 evaporated = -sum(step.q_new - q - S_in * Δt + step.q_out)
                 x = Γ * rate * Δt / (q_sat - q_vap)
-                # measured: within 4.2% (joint) and 7.3% (per process) for the light shaft, whose
-                # largest `x` is 0.08, and within 1% for `x < 0.1` of the heavy shaft (steps up to 10 s)
                 x < FT(0.1) && @test evaporated ≈ rate * Δt rtol = FT(0.09)
-                if coupling isa CMP.JointVaporRelaxation
-                    # The joint relaxation evaporates the rain at its rate per unit of the vapor
-                    # deficit, and the evaporation fills the deficit: `rate Δt φ₁(-x)`, which for the
-                    # heavy shaft is 0.53 `rate Δt` at 600 s (`x = 1.5`). Measured within 4.2%.
-                    @test evaporated ≈ rate * Δt * -expm1(-x) / x rtol = FT(0.06)
-                    constraint isa BMT.FixedDensityEnergy &&
-                        @test q_vap + evaporated < q_sat_liq(tps, T + step.ΔT, ρ)
-                else
-                    # The rain evaporation of the scheme has no feedback of the vapor: the cell
-                    # evaporates `rate Δt` for all `x`, and the heavy shaft ends above saturation at
-                    # 600 s. Measured within 7.3%.
-                    @test evaporated ≈ rate * Δt rtol = FT(0.09)
-                end
+                # The joint relaxation evaporates the rain at its rate per unit of the vapor
+                # deficit, and the evaporation fills the deficit: `rate Δt φ₁(-x)`, which for the
+                # heavy shaft is 0.53 `rate Δt` at 600 s (`x = 1.5`). Measured within 4.2%.
+                @test evaporated ≈ rate * Δt * -expm1(-x) / x rtol = FT(0.06)
+                constraint isa MS.FixedDensityEnergy &&
+                    @test q_vap + evaporated < q_sat_liq(tps, T + step.ΔT, ρ)
             end
         end
     end
@@ -361,11 +304,11 @@ function test_cell_step(FT)
             T = T_freeze + θ
             q = Q(0, 0, 1e-4, 1e-3)
             q_tot = q_sat_liq(tps, T, ρ) + sum(q)
-            step = BMT.coupled_step_1m(constraint, mp, tps, ρ, T, zero(FT), q_tot, q, zero(q), zero(q), Δt)
-            heating = BMT.PhaseChangeHeating(constraint, tps, T, q_tot, q.q_lcl + q.q_rai, q.q_icl + q.q_sno)
+            step = MS.coupled_step(sm, constraint, mp, tps, ρ, T, zero(FT), q_tot, q, zero(q), zero(q), Δt)
+            heating = MS.PhaseChangeHeating(constraint, tps, T, q_tot, q.q_lcl + q.q_rai, q.q_icl + q.q_sno)
             melted = (step.rates.S_melt_sno_rai + step.rates.S_accr_melt_rai_sno) * Δt
             @test (melted > 0) == (θ > 0)
-            @test melted <= BMT._melt_mass(heating, θ) * (1 + FT(1e-3)) + eps(FT) * q.q_sno
+            @test melted <= MS._melt_mass(heating, θ) * (1 + FT(1e-3)) + eps(FT) * q.q_sno
             # 2e-3 θ: the change of the heat capacity with the melt in the temperature change
             @test T + step.ΔT >= T_freeze - FT(2e-3) * θ - 64 * eps(FT) * T
         end
@@ -375,11 +318,11 @@ function test_cell_step(FT)
         q = Q(0, 0, 5e-4, 1e-3)
         q_tot = FT(0.7) * q_sat_liq(tps, T, ρ) + sum(q)
         for constraint in CELL_CONSTRAINTS
-            step = BMT.coupled_step_1m(constraint, mp, tps, ρ, T, zero(FT), q_tot, q, zero(q), zero(q), FT(600))
-            heating = BMT.PhaseChangeHeating(constraint, tps, T, q_tot, q.q_lcl + q.q_rai, q.q_icl + q.q_sno)
+            step = MS.coupled_step(sm, constraint, mp, tps, ρ, T, zero(FT), q_tot, q, zero(q), zero(q), FT(600))
+            heating = MS.PhaseChangeHeating(constraint, tps, T, q_tot, q.q_lcl + q.q_rai, q.q_icl + q.q_sno)
             melted = (step.rates.S_melt_sno_rai + step.rates.S_accr_melt_rai_sno) * FT(600)
-            @test 0 < step.f_melt < 1
-            @test 0 < melted < BMT._melt_mass(heating, FT(0.5))
+            @test 0 < step.limiters.f_melt < 1
+            @test 0 < melted < MS._melt_mass(heating, FT(0.5))
             @test T + step.ΔT < T_freeze  # by the evaporation after the melting has ended
         end
     end
@@ -391,7 +334,7 @@ function test_cell_step(FT)
         q = Q(q_lcl_sub, FT(2.2e-10), q_rai_sub, FT(1.148e-10))
         q_si = TDI.saturation_vapor_specific_content_over_ice(tps, T, ρ)
         for constraint in CELL_CONSTRAINTS, q_tot in (FT(2.794e-6), q_si + sum(q))
-            step = BMT.coupled_step_1m(constraint, mp, tps, ρ, T, zero(FT), q_tot, q, zero(q), zero(q), Δt)
+            step = MS.coupled_step(sm, constraint, mp, tps, ρ, T, zero(FT), q_tot, q, zero(q), zero(q), Δt)
             @test all(isfinite, step.q_new) && all(>=(0), step.q_new)
             @test all(isfinite, step.q_out) && all(>=(0), step.q_out)
             @test isfinite(step.ΔT) && all(isfinite, values(step.rates))
@@ -404,30 +347,29 @@ function test_cell_step(FT)
         q_tot = FT(0.97) * q_sat_liq(tps, T, ρ) + sum(q)
         S_in, D_sed = Q(0, 0, 2e-6, 1e-6), Q(1e-4, 1e-4, 5e-3, 2e-3)
         for constraint in CELL_CONSTRAINTS
-            args = (constraint, mp, tps, ρ, T, zero(FT), q_tot, q, S_in, D_sed, Δt)
-            step = @inferred BMT.coupled_step_1m(args...)
-            @test (@inferred BMT.coupled_step(BMT.Microphysics1Moment(), args...)) === step
+            args = (sm, constraint, mp, tps, ρ, T, zero(FT), q_tot, q, S_in, D_sed, Δt)
+            step = @inferred MS.coupled_step(args...)
             @test step.q_new isa Q && step.q_out isa Q && step.ΔT isa FT
-            @test cell_allocated_after_warmup(BMT.coupled_step_1m, args) == 0
-            @test cell_allocated_after_warmup(BMT.coupled_step, (BMT.Microphysics1Moment(), args...)) == 0
+            @test cell_allocated_after_warmup(MS.coupled_step, args) == 0
             # negative inputs are treated as zero
-            clamped = BMT.coupled_step_1m(constraint, mp, tps, ρ, T, zero(FT), q_tot, q, -S_in, -D_sed, Δt)
-            @test clamped == BMT.coupled_step_1m(constraint, mp, tps, ρ, T, zero(FT), q_tot, q, zero(q), zero(q), Δt)
+            clamped = MS.coupled_step(sm, constraint, mp, tps, ρ, T, zero(FT), q_tot, q, -S_in, -D_sed, Δt)
+            @test clamped == MS.coupled_step(sm, constraint, mp, tps, ρ, T, zero(FT), q_tot, q, zero(q), zero(q), Δt)
+            @test all(iszero, clamped.q_out)
             # arguments of different number types: the outputs have the float type of the state for
             # a step width of another float type, and single arguments can be `ForwardDiff.Dual`s
-            mixed = @inferred BMT.coupled_step_1m(constraint, mp, tps, ρ, T, zero(FT), q_tot, q, S_in, D_sed, 120.0)
+            mixed = @inferred MS.coupled_step(sm, constraint, mp, tps, ρ, T, zero(FT), q_tot, q, S_in, D_sed, 120.0)
             @test mixed.q_new isa Q && mixed.ΔT isa FT && mixed.q_new ≈ step.q_new
             h = FT === Float64 ? 1e-6 : 1.0f-2
             single_argument = (
-                (x -> BMT.coupled_step_1m(constraint, mp, tps, ρ, x, zero(FT), q_tot, q, S_in, D_sed, Δt).ΔT, T),
-                (x -> BMT.coupled_step_1m(constraint, mp, tps, ρ, T, zero(FT), q_tot, q, S_in, D_sed, x).ΔT, Δt),
-                (x -> BMT.coupled_step_1m(constraint, mp, tps, ρ, T, zero(FT), x, q, S_in, D_sed, Δt).ΔT, q_tot),
+                (x -> MS.coupled_step(sm, constraint, mp, tps, ρ, x, zero(FT), q_tot, q, S_in, D_sed, Δt).ΔT, T),
+                (x -> MS.coupled_step(sm, constraint, mp, tps, ρ, T, zero(FT), q_tot, q, S_in, D_sed, x).ΔT, Δt),
+                (x -> MS.coupled_step(sm, constraint, mp, tps, ρ, T, zero(FT), x, q, S_in, D_sed, Δt).ΔT, q_tot),
                 (
-                    x -> BMT.coupled_step_1m(constraint, mp, tps, ρ, T, zero(FT), q_tot, q, x * S_in, D_sed, Δt).ΔT,
+                    x -> MS.coupled_step(sm, constraint, mp, tps, ρ, T, zero(FT), q_tot, q, x * S_in, D_sed, Δt).ΔT,
                     one(FT),
                 ),
                 (
-                    x -> BMT.coupled_step_1m(constraint, mp, tps, ρ, T, zero(FT), q_tot, q, S_in, x * D_sed, Δt).ΔT,
+                    x -> MS.coupled_step(sm, constraint, mp, tps, ρ, T, zero(FT), q_tot, q, S_in, x * D_sed, Δt).ΔT,
                     one(FT),
                 ),
             )
@@ -440,9 +382,9 @@ function test_cell_step(FT)
             # derivatives of the end state and of the temperature change with respect to the
             # temperature, the species and the inflow of rain, against central differences
             f(x) = begin
-                step = BMT.coupled_step_1m(
-                    constraint, mp, tps, ρ, x[1], zero(FT), q_tot, BMT.Condensates1M(x[2], x[3], x[4], x[5]),
-                    BMT.Condensates1M(zero(x[6]), zero(x[6]), x[6], oftype(x[6], 1e-6)), D_sed, Δt,
+                step = MS.coupled_step(
+                    sm, constraint, mp, tps, ρ, x[1], zero(FT), q_tot, MS.Condensates1M(x[2], x[3], x[4], x[5]),
+                    MS.Condensates1M(zero(x[6]), zero(x[6]), x[6], oftype(x[6], 1e-6)), D_sed, Δt,
                 )
                 vcat(step.q_new, step.q_out, SA.SVector(step.ΔT))
             end
@@ -461,20 +403,10 @@ function test_cell_step(FT)
             for T_empty in (FT(265), FT(285))
                 q_tot_empty = FT(0.8) * q_sat_liq(tps, T_empty, ρ)
                 empty(x) = begin
-                    q_x = BMT.Condensates1M(x[1], x[2], x[3], x[4])
-                    S_in_x = BMT.Condensates1M(x[5], x[6], x[7], x[8])
-                    step = BMT.coupled_step_1m(
-                        constraint,
-                        mp,
-                        tps,
-                        ρ,
-                        T_empty,
-                        zero(FT),
-                        q_tot_empty,
-                        q_x,
-                        S_in_x,
-                        D_sed,
-                        Δt,
+                    q_x = MS.Condensates1M(x[1], x[2], x[3], x[4])
+                    S_in_x = MS.Condensates1M(x[5], x[6], x[7], x[8])
+                    step = MS.coupled_step(
+                        sm, constraint, mp, tps, ρ, T_empty, zero(FT), q_tot_empty, q_x, S_in_x, D_sed, Δt,
                     )
                     vcat(step.q_new, step.q_out, SA.SVector(step.ΔT))
                 end
@@ -485,15 +417,15 @@ function test_cell_step(FT)
             q_warm = Q(0, 1e-6, 1e-4, 1e-6)
             q_tot_warm = FT(0.95) * q_sat_liq(tps, T_warm, ρ) + sum(q_warm)
             warm_melt(x) = begin
-                step_w = BMT.coupled_step_1m(
-                    constraint, mp, tps, ρ, x[1], zero(FT), q_tot_warm,
-                    BMT.Condensates1M(x[2], x[3], x[4], x[5]), S_in, D_sed, FT(600),
+                step_w = MS.coupled_step(
+                    sm, constraint, mp, tps, ρ, x[1], zero(FT), q_tot_warm,
+                    MS.Condensates1M(x[2], x[3], x[4], x[5]), S_in, D_sed, FT(600),
                 )
                 vcat(step_w.q_new, step_w.q_out, SA.SVector(step_w.ΔT))
             end
-            @test BMT.coupled_step_1m(
-                constraint, mp, tps, ρ, T_warm, zero(FT), q_tot_warm, q_warm, S_in, D_sed, FT(600),
-            ).f_melt == one(FT)
+            @test MS.coupled_step(
+                sm, constraint, mp, tps, ρ, T_warm, zero(FT), q_tot_warm, q_warm, S_in, D_sed, FT(600),
+            ).limiters.f_melt == one(FT)
             @test all(isfinite, FD.jacobian(warm_melt, SA.SVector(T_warm, q_warm...)))
         end
     end
@@ -503,11 +435,11 @@ end
 ##### Accuracy against a reference of many steps
 #####
 
-# Cells of the accuracy test: the states of the box test of the substep
-# (`bulk_step_accuracy_tests.jl`) with three settings of the sedimentation, and
-# melting snow just above freezing with and without evaporation.
+# Cells of the accuracy test: nine canonical thermodynamic states with three
+# settings of the sedimentation, including melting snow just above freezing
+# with and without evaporation.
 function accuracy_cells(FT, tps)
-    Q = BMT.Condensates1M{FT}
+    Q = MS.Condensates1M{FT}
     q_sat_ice(T, ρ) = TDI.saturation_vapor_specific_content_over_ice(tps, FT(T), FT(ρ))
     state(ρ, T, q_vap, q) = (; ρ = FT(ρ), T = FT(T), q = Q(q...), q_tot = FT(q_vap + sum(q)))
     states = (
@@ -544,7 +476,7 @@ the cell `n` is the fractional part of `n √pₖ` with the prime `pₖ`, which 
 in every Julia version.
 """
 function scan_cells(FT, tps)
-    Q = BMT.Condensates1M{FT}
+    Q = MS.Condensates1M{FT}
     primes = (2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37)
     log_uniform(u, lo, hi) = lo * (hi / lo)^u
     # log-uniform between `lo` and `hi` for the fraction `1 - absent` of the cells, zero for the others

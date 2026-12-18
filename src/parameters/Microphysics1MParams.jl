@@ -59,7 +59,7 @@ directly.
 - `air_properties::AP`: AirProperties — air properties (diffusivities, thermal conductivity)
 - `terminal_velocity::VL`: Blk1MVelType — terminal velocity parameters for rain and snow
 - `max_latent_heating_rate::FT`: bound on the latent heating or cooling rate of the phase
-  changes within a substep of the `LinearizedAverage` solver [K/s], from ClimaParams
+  changes within a step [K/s], from ClimaParams
   `microphysics_max_latent_heating_rate` (`inf` disables the limiter; must be positive)
 - `temperature_rain_collision_snow::FT`: temperature [K] at and below which all the rain collected
   by cloud ice and snow freezes into snow; from it to freezing the liquid fraction of the collected
@@ -95,7 +95,7 @@ mp = CMP.Microphysics1MParams(Float64;
     precip::PP
     air_properties::AP
     terminal_velocity::VL
-    "Upper bound on the latent heating or cooling rate of all phase changes within a substep [K/s]; `Inf` disables the limiter"
+    "Upper bound on the latent heating or cooling rate of all phase changes over a step [K/s]; `Inf` disables the limiter"
     max_latent_heating_rate::FT
     "Temperature at and below which all the rain collected by cloud ice and snow freezes; its liquid fraction rises linearly to one at freezing [K]"
     temperature_rain_collision_snow::FT
