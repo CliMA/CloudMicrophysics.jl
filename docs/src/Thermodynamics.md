@@ -24,15 +24,19 @@ Needed by the `CloudMicrophysics.jl` library:
   - Gas constant for moist air
   - Freezing temperature
   - Latent heats of vaporization, fusion and sublimation
-  - Specific heat capacities of moist air (under constant pressure)
-    and of liquid water and ice
-  - Internal energy of liquid water and ice
+  - Specific heat capacities of moist air under constant pressure (`cp_m`) and constant volume (`cv_m`),
+    and of water vapor, liquid water and ice
+  - Internal energy of water vapor, liquid water and ice
   - Liquid fraction as a function of temperature
   - Saturation vapor pressure and supersaturation over liquid and ice
   - Water vapor specific content
     (including from relative humidity over liquid)
   - Specific content from partial pressure and partial pressure from specific content
   - Air density
+
+For how `MicrophysicsSolvers` uses isochoric internal-energy quantities (`FixedDensityEnergy`)
+  versus isobaric enthalpy quantities (`FixedPressureEnthalpy`) during phase-change heating and
+  vapor relaxation, see [Thermodynamic constraints](@ref thermodynamic-constraints).
 
 Needed in tests and examples shown in the documentation
   - Gravitational constant (only used in the adiabatic parcel example)

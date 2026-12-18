@@ -1,11 +1,16 @@
 """
+    Microphysics2M
+
 Double-moment bulk microphysics parametrizations including:
  - autoconversion, accretion, self-collection, breakup, mean terminal velocity of raindrops,
-    and rain evaporation rates from Seifert and Beheng 2006.
+   and rain evaporation rates from Seifert and Beheng 2006.
  - number concentration adjustment from Horn 2012.
  - additional double-moment bulk microphysics autoconversion and accretion rates
    from: Khairoutdinov and Kogan 2000, Beheng 1994, Tripoli and Cotton 1980, and
    Liu and Daum 2004.
+
+See also: [`CloudMicrophysics.MicrophysicsSolvers`](@ref) for the coupled 2-moment warm-rain
+cell solver.
 """
 module Microphysics2M
 

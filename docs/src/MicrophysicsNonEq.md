@@ -91,6 +91,14 @@ Two temperature-based limiters are applied to the tendencies:
 
 Both limiters apply to all relaxation timescale options.
 
+!!! tip "Time integration in `MicrophysicsSolvers`"
+    When integrated over a finite time step ``\Delta t`` in
+    `MicrophysicsSolvers.coupled_step`, cloud liquid and cloud ice relaxations are solved
+    analytically together with rain evaporation and snow deposition/sublimation as a single
+    joint ``\Gamma``-consistent relaxation under either `FixedDensityEnergy` or
+    `FixedPressureEnthalpy`; see [Microphysics Solvers](@ref microphysics-solvers) and
+    [Thermodynamic constraints](@ref thermodynamic-constraints).
+
 The above forms of condensation/sublimation and deposition/sublimation
     are equivalent to those described in the adiabatic parcel model with some rearrangements and assumptions.
 To see this, it is necessary to use the definitions of ``\tau``, ``q_{sl}``, and the thermal diffusivity ``D_v``:

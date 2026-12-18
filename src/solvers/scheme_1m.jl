@@ -191,10 +191,17 @@ total water and the inflow between them.
   transfer, also where other species feed the species within the step (`_vapor_sink_limits`,
   `_bounded_sinks`); the mass beyond the bound stays in the species.
 - Thermodynamics: `constraint` is [`FixedDensityEnergy`](@ref) for a grid cell of a model
-  with density and energy as prognostic variables, or [`FixedPressureEnthalpy`](@ref) for a
-  subdomain at the pressure of its environment. It sets the latent-heat feedback of the
-  vapor-driven phase changes (`_saturation_state`) and the temperature change
-  ([`phase_change_ΔT`](@ref)).
+  with density and energy as prognostic variables (or an EDMF environment cell), or
+  [`FixedPressureEnthalpy`](@ref) for a parcel or an EDMF updraft subdomain at the pressure
+  of its environment. It sets the latent-heat feedback of the vapor-driven phase changes
+  (`_saturation_state`) and the temperature change ([`phase_change_ΔT`](@ref)).
+- Split cloud-vapor coupling: a host that already solves cloud liquid condensation and cloud
+  ice deposition along an updraft transport solve can pass `mp` with
+  `cloud_liquid_formation = nothing` and `cloud_ice_formation = nothing`; `coupled_step`
+  then omits cloud-vapor relaxation while still jointly relaxing rain evaporation and snow
+  deposition/sublimation alongside conversions, collisions, melting/freezing, and
+  sedimentation. When all four vapor-driven phase changes are `nothing`, saturation vapor
+  pressure evaluations and the vapor limiter are skipped entirely.
 - Melt: the melting ends where it has cooled the cell to freezing. The transfers from ice
   to liquid are bounded by a closed form of the fall of the temperature to freezing under
   the melting and the exchanges with the vapor (`_bound_melt`).

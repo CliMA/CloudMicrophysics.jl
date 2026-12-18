@@ -76,7 +76,7 @@ Pass keyword arguments to override individual options.
 
 # Example
 ```julia
-using CloudMicrophysics.Parameters as CMP
+import CloudMicrophysics.Parameters as CMP
 
 # Create 1M parameters with default (baseline) settings
 mp = CMP.Microphysics1MParams(Float64)
@@ -85,6 +85,12 @@ mp = CMP.Microphysics1MParams(Float64)
 mp = CMP.Microphysics1MParams(Float64;
     cloud_ice_formation = CMP.TemperatureDependent(),
     cloud_ice_melt = nothing,
+)
+
+# Disable cloud vapor relaxation for a split-vapor host (e.g., EDMF updrafts)
+mp_up = CMP.Microphysics1MParams(Float64;
+    cloud_liquid_formation = nothing,
+    cloud_ice_formation = nothing,
 )
 ```
 """

@@ -147,6 +147,14 @@ The process functions guard against this with
   and raise an `ArgumentError` that names the option and the constructor call
   that fixes it, instead of failing with an obscure field-access error.
 
+Disabling individual process categories with `nothing` is also how a host model splits
+  microphysics across solver stages. For example, setting
+  `cloud_liquid_formation = nothing` and `cloud_ice_formation = nothing` builds a parameter
+  set for convective updrafts where cloud condensation and ice deposition are already coupled
+  into the updraft transport solve while `MicrophysicsSolvers.coupled_step` advances
+  precipitation conversions, collisions, rain/snow vapor exchange, melting/freezing, and
+  sedimentation (see [Host-model coupling](@ref host-model-coupling)).
+
 ## Parameter values as type parameters
 
 Parameter structs that hold values are defined with

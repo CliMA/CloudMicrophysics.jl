@@ -42,6 +42,10 @@ Based on:
   - Kessler (1995) - https://doi.org/10.1016/0169-8095(94)00090-Z
   - Grabowski (1998) - https://doi.org/10.1175/1520-0469(1998)055<3283:TCRMOL>2.0.CO;2
   - Kaul et al. (2015) - https://doi.org/10.1175/MWR-D-14-00319.1
+
+See also: [`CloudMicrophysics.MicrophysicsNonEq`](@ref) for non-equilibrium cloud condensate
+relaxation and [`CloudMicrophysics.MicrophysicsSolvers`](@ref) for coupled cell time
+integration with sedimentation.
 """
 module Microphysics1M
 
