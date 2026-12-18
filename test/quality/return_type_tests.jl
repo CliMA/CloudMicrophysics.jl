@@ -11,6 +11,7 @@ import CloudMicrophysics.DistributionTools as DT
 import CloudMicrophysics.P3Scheme as P3
 import CloudMicrophysics.Common as CO
 import CloudMicrophysics.Utilities as UT
+import CloudMicrophysics.Nucleation as HN
 import CloudMicrophysics.ThermodynamicsInterface as TDI
 import ForwardDiff as FD
 
@@ -72,6 +73,8 @@ end
     )
     @test concrete_for_all_mixes(CO.logistic_function_integral, (), 3)
     @test concrete_for_all_mixes(UT._regularised_ratio, (), 3)
+    @test concrete_for_all_mixes(HN.apparent_nucleation_rate, (), 5)
+    @test concrete_for_all_mixes(HN.apparent_nucleation_rate, (), 6)
     @test concrete_for_all_mixes(
         CMNonEq.τ_relax,
         (P(CMP.CloudIce(FT64)), P(CMP.AirProperties(FT64)), P(CMP.Frostenberg2023(FT64))), 3,

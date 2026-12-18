@@ -1,6 +1,7 @@
 import Test as TT
 
 import ClimaParams as CP
+import CloudMicrophysics as CM
 import CloudMicrophysics.Parameters as CMP
 
 """
@@ -40,7 +41,33 @@ end
 build_from_key(T::Type, td) = T <: CMP.MicrophysicsOption ? CMP.process_params_for(T(), td) : T(td)
 build_from_key(key::Tuple, td) = key[1](key[2], td)
 
+function test_shipped_override_tomls(FT)
+    TT.@testset "Shipped override TOML files ($FT)" begin
+        toml_dir = joinpath(pkgdir(CM), "src", "parameters", "toml")
+        cases = (
+            ("CliMA_1M.toml", td -> CMP.Microphysics1MParams(td; rain_autoconversion = CMP.PrescribedNd())),
+            ("ARG2000.toml", td -> CMP.AerosolActivationParameters(td)),
+            ("SB2006_limiters.toml", td -> CMP.SB2006(td)),
+        )
+        for (filename, builder) in cases
+            override_file = joinpath(toml_dir, filename)
+            TT.@test isfile(override_file)
+            td = CP.create_toml_dict(FT; override_file)
+            params = builder(td)
+            TT.@test params !== nothing
+            # `strict = true` errors if any override key in the TOML file was not consumed
+            mktempdir() do dir
+                log_file = joinpath(dir, filename)
+                CP.log_parameter_information(td, log_file; strict = true)
+                TT.@test isfile(log_file)
+            end
+        end
+    end
+end
+
 TT.@testset "Parameter name maps" begin
-    test_name_maps(Float64)
-    test_name_maps(Float32)
+    for FT in (Float64, Float32)
+        test_name_maps(FT)
+        test_shipped_override_tomls(FT)
+    end
 end

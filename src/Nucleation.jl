@@ -26,7 +26,7 @@ function apparent_nucleation_rate(
     condensation_growth_rate,
     coag_sink,
     coag_sink_input_diam,
-    input_diam = 1.7,
+    input_diam = oftype(output_diam, 1.7),
 )
     m = log(coag_sink / coag_sink_input_diam) / (log(output_diam / input_diam))
     γ = 1 / (m + 1) * ((output_diam / input_diam)^(m + 1) - 1)

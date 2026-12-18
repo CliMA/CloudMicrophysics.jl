@@ -115,7 +115,7 @@ function test_donor_linearization_blocks(::Type{FT}) where {FT}
         prop_diag = @inferred MS.ExponentialPropagator(lin_diag, Δt, D_sed)
         (q_new_d, q_mean_d) = @inferred MS.exponential_solve(prop_diag, q, b)
         @test all(>=(zero(FT)), q_new_d) && all(>=(zero(FT)), q_mean_d)
-        A64 = Float64(Δt) * (Matrix{Float64}(lin_diag.M) - LA. Diagonal(Float64.(Vector(D_sed))))
+        A64 = Float64(Δt) * (Matrix{Float64}(lin_diag.M) - LA.Diagonal(Float64.(Vector(D_sed))))
         (E_ref, Φ1_ref, Φ2_ref) = block_exp_phi1_phi2(A64)
         q64, b64 = Float64.(Vector(q)), Float64.(Vector(b))
         @test Vector(q_new_d) ≈ E_ref * q64 + Float64(Δt) * (Φ1_ref * b64) rtol = 16 * eps(FT)
@@ -154,7 +154,8 @@ function test_donor_linearization_blocks(::Type{FT}) where {FT}
         Δq_0 = q_0 - q - S_in * Δt + D_sed .* q_0_mean * Δt
         @test Δq_0.q_lcl + Δq_0.q_rai ≈ zero(FT) atol = 16 * eps(FT) * sum(q)
         @test Δq_0.q_icl + Δq_0.q_sno ≈ zero(FT) atol = 16 * eps(FT) * sum(q)
-        heating = MS.PhaseChangeHeating(MS.FixedDensityEnergy(), tps, FT(265), FT(1e-2), q.q_lcl + q.q_rai, q.q_icl + q.q_sno)
+        heating =
+            MS.PhaseChangeHeating(MS.FixedDensityEnergy(), tps, FT(265), FT(1e-2), q.q_lcl + q.q_rai, q.q_icl + q.q_sno)
         @test abs(MS.phase_change_ΔT(heating, Δq_0)) <= 16 * eps(FT) * FT(265)
     end
 
