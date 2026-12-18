@@ -7,7 +7,9 @@ Implements relaxation-to-equilibrium approach for:
 - Condensation and evaporation of cloud liquid water
 - Deposition and sublimation of cloud ice
 
-See also: `Microphysics1M` for precipitating hydrometeor processes.
+See also: [`CloudMicrophysics.Microphysics1M`](@ref) for precipitating hydrometeor processes
+and [`CloudMicrophysics.MicrophysicsSolvers`](@ref) for coupled cell time integration with
+joint vapor relaxation.
 """
 module MicrophysicsNonEq
 
@@ -218,7 +220,7 @@ Morrison & Milbrandt (2015), https://doi.org/10.1175/JAS-D-14-0065.1.
 
 The 5-argument methods dispatch on the 1-moment `CloudLiquidFormation` option (or `nothing`
 when disabled); the 4-argument methods evaluate the relaxation directly for 2-moment
-`CondEvap2M` parameters or an explicit relaxation timescale `τ` [s] (excluding `Γ`) with
+`CondEvap2M` parameters or an explicit relaxation timescale `τ` [s], excluding `Γ`, with
 optional homogeneous-freezing temperature cutoff `T_hom` [K].
 
 # Arguments
@@ -306,7 +308,7 @@ Morrison & Milbrandt (2015), https://doi.org/10.1175/JAS-D-14-0065.1.
 
 The 5-argument methods dispatch on the 1-moment `CloudIceFormation` option (or `nothing`
 when disabled); the 4-argument methods evaluate the relaxation directly for 2-moment
-`SubDep2M` parameters or an explicit relaxation timescale `τ` [s] (excluding `Γ`), with
+`SubDep2M` parameters or an explicit relaxation timescale `τ` [s], excluding `Γ`, with
 optional keyword thresholds `T_dep_max` and `T_vap_nuc` forwarded to [`INP_limiter`](@ref).
 
 # Arguments
@@ -368,11 +370,11 @@ end
 Return `(; S, τ, τ_reverse, deposition_blocked)` for 1-moment cloud ice deposition and
 sublimation in one pass, evaluating `τ_relax` and saturation once per state:
 - `S`: tendency [kg/kg/s] of [`conv_q_vap_to_q_icl`](@ref) (positive from vapor to ice).
-- `τ`: relaxation timescale in the direction of `S` without `Γ` [s] ([`τ_vap_to_q_icl`](@ref)),
-  `Inf` when disabled or when deposition is suppressed in supersaturated air under
-  `TemperatureDependentIceNumber`.
-- `τ_reverse`: relaxation timescale in the opposite direction without `Γ` [s]
-  ([`τ_reverse_vap_to_q_icl`](@ref)), differing from `τ` for `TemperatureDependent`.
+- `τ`: relaxation timescale in the direction of `S` without `Γ` [s], from
+  [`τ_vap_to_q_icl`](@ref); `Inf` when disabled or when deposition is suppressed in
+  supersaturated air under `TemperatureDependentIceNumber`.
+- `τ_reverse`: relaxation timescale in the opposite direction without `Γ` [s], from
+  [`τ_reverse_vap_to_q_icl`](@ref), differing from `τ` for `TemperatureDependent`.
 - `deposition_blocked`: `Bool` of [`ice_deposition_blocked`](@ref), `true` where vapor
   deposition onto cloud ice is suppressed.
 """

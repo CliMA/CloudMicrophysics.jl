@@ -5,12 +5,17 @@
 """
     ThermodynamicConstraint
 
-Abstract type of the quantities that a microphysics step holds fixed while its phase changes
-change the temperature: [`FixedDensityEnergy`](@ref) or [`FixedPressureEnthalpy`](@ref).
+Abstract type specifying the two thermodynamic state variables held fixed during a
+microphysics cell step while phase changes alter the temperature:
+[`FixedDensityEnergy`](@ref) or [`FixedPressureEnthalpy`](@ref).
 
-The constraint sets the heat capacity and the latent heats of the temperature change
-([`PhaseChangeHeating`](@ref)) and the temperature derivative of the saturation specific
-content in the latent-heat feedback of the vapor-driven phase changes (`_saturation_state`).
+The constraint determines:
+1. The moist heat capacity `c`, heat-capacity shifts `Δc_l`, `Δc_i`, and latent heats
+   `L_vl`, `L_vi` in [`PhaseChangeHeating`](@ref) and [`phase_change_ΔT`](@ref).
+2. The temperature derivative of saturation specific humidity `∂q_sat/∂T` and the resulting
+   psychrometric factors `Γ` and `κ` in the joint vapor relaxation (`_saturation_state`),
+   ensuring that vapor relaxation approaches the post-heating saturation consistent with the
+   host model's conserved variables without overshoot.
 """
 abstract type ThermodynamicConstraint end
 Base.broadcastable(x::ThermodynamicConstraint) = tuple(x)
@@ -18,18 +23,28 @@ Base.broadcastable(x::ThermodynamicConstraint) = tuple(x)
 """
     FixedDensityEnergy <: ThermodynamicConstraint
 
-The step holds the air density and the internal energy fixed, as a grid cell of a model with
-density and total energy as prognostic variables does: the isochoric heat capacity, the
-latent heats of the internal energies, and `dq_sat/dT` at fixed density.
+Thermodynamic constraint holding air density `ρ` and specific internal energy `e` fixed
+(`dρ = 0`, `de = 0`), matching an Eulerian grid cell or EDMF environment cell whose
+prognostic variables are density `ρ` and total energy `ρe`:
+- Moist heat capacity: isochoric `c_vm(q_tot, q_liq, q_ice)`, with phase shifts
+  `Δc_l = c_{v,l} - c_{v,v}` and `Δc_i = c_{v,i} - c_{v,v}`.
+- Latent heats: internal-energy differences `L_vl = e_vap(T) - e_liq(T) = L_v(T) - R_v T`
+  and `L_vi = e_vap(T) - e_ice(T) = L_s(T) - R_v T`.
+- Saturation derivative at fixed density: `(∂q_sat/∂T)_ρ = q_sat (L / (R_v T²) - 1 / T)`.
 """
 struct FixedDensityEnergy <: ThermodynamicConstraint end
 
 """
     FixedPressureEnthalpy <: ThermodynamicConstraint
 
-The step holds the pressure and the enthalpy fixed, as a parcel or a subdomain at the pressure
-of its environment does: the isobaric heat capacity, the latent heats of the enthalpies, and
-`dq_sat/dT` at fixed pressure.
+Thermodynamic constraint holding ambient pressure `p` and specific enthalpy `h` fixed
+(`dp = 0`, `dh = 0`), matching an adiabatic parcel or an EDMF updraft subdomain in pressure
+equilibrium with its environment:
+- Moist heat capacity: isobaric `c_pm(q_tot, q_liq, q_ice)`, with phase shifts
+  `Δc_l = c_{p,l} - c_{p,v}` and `Δc_i = c_{p,i} - c_{p,v}`.
+- Latent heats: enthalpy differences `L_vl = h_vap(T) - h_liq(T) = L_v(T)` and
+  `L_vi = h_vap(T) - h_ice(T) = L_s(T)`.
+- Saturation derivative at fixed pressure: `(∂q_sat/∂T)_p = q_sat L / (R_v T²)`.
 """
 struct FixedPressureEnthalpy <: ThermodynamicConstraint end
 

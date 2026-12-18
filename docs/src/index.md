@@ -20,13 +20,15 @@ The package is tested on Linux, macOS, and Windows.
 The package can be used on both CPUs and GPUs.
 
 Available parameterizations:
- - 0-moment scheme that instantly removes the precipitable cloud condensate,
+ - 0-moment scheme that removes precipitable cloud condensate with optional below-cloud evaporation,
  - [1-moment scheme](Glossary.md#1-moment-scheme)
    for warm rain and mixed-phase clouds (cloud water and ice, rain and snow (aggregate)),
  - [2-moment scheme](Glossary.md#2-moment-scheme)
    for warm rain clouds (cloud water and rain),
  - collection of different 2-moment autoconversion and accretion functions,
- - experimental non-equilibrium cloud formation scheme,
+ - non-equilibrium cloud formation scheme (liquid condensation/evaporation and ice deposition/sublimation),
+ - [coupled microphysics cell solvers](@ref microphysics-solvers) (`MicrophysicsSolvers.coupled_step`)
+   integrating 1-moment and 2-moment warm-rain processes analytically with sedimentation,
  - a collection of logistic functions for smooth transitions at thresholds,
  - [P3 scheme](https://clima.github.io/CloudMicrophysics.jl/dev/P3Scheme/)
    with predicted particle properties for ice,
