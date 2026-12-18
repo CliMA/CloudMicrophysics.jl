@@ -168,7 +168,9 @@ The effective radius is computed assuming a constant cloud droplet number concen
   of 100 or 1000 per cubic centimeter.
 The radar reflectivity is computed assuming a constant rain drop number concentration
   of 10 or 100 per cubic centimeter.
-Note the effect of using the limiters in SB2006 scheme on the radar reflectivity.
+At small rain contents,
+the mean drop mass of the SB2006 rain distribution is at its lower bound `xr_min`,
+which determines the radar reflectivity there.
 
 ```@example
 include("plots/CloudDiagnostics.jl")

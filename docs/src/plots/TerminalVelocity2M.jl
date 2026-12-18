@@ -9,7 +9,6 @@ FT = Float64
 
 const rain = CMP.Rain(FT)
 const SB2006 = CMP.SB2006(FT)
-const SB2006_no_lim = CMP.SB2006(FT; is_limited = false)
 const SB2006Vel = CMP.SB2006VelType(FT)
 
 ρ_air = 1.2
@@ -26,8 +25,6 @@ r_mean =
 # SB2006 terminal velocities for random combinations of q and N
 SB_rain_bN_rm = [CM2.rain_terminal_velocity(SB2006, SB2006Vel, q_rain_random[i], ρ_air, N_rain_random[i])[1] for i in 1:length(q_rain_random)]
 SB_rain_bM_rm = [CM2.rain_terminal_velocity(SB2006, SB2006Vel, q_rain_random[i], ρ_air, N_rain_random[i])[2] for i in 1:length(q_rain_random)]
-SB_rain_bN_rm_nolim = [CM2.rain_terminal_velocity(SB2006_no_lim, SB2006Vel, q_rain_random[i], ρ_air, N_rain_random[i])[1] for i in 1:length(q_rain_random)]
-SB_rain_bM_rm_nolim = [CM2.rain_terminal_velocity(SB2006_no_lim, SB2006Vel, q_rain_random[i], ρ_air, N_rain_random[i])[2] for i in 1:length(q_rain_random)]
 
 #! format: on
 
@@ -39,21 +36,7 @@ ax2 = MK.Axis(fig[1, 2]; xlabel = "r_mean [mm]", ylabel = "terminal velocity [m/
 scatter_style = (; markersize = 3, strokewidth = 0, rasterize = 2)
 legend_marker = (; markersize = 10)
 MK.scatter!(ax1, r_mean ./ 1000, SB_rain_bN_rm; label = "Rain-SB2006 [ND]" => legend_marker, scatter_style...)
-MK.scatter!(
-    ax1,
-    r_mean ./ 1000,
-    SB_rain_bN_rm_nolim;
-    label = "Rain-SB2006 [ND], no lim" => legend_marker,
-    scatter_style...,
-)
 MK.scatter!(ax2, r_mean ./ 1000, SB_rain_bM_rm; label = "Rain-SB2006 [M]" => legend_marker, scatter_style...)
-MK.scatter!(
-    ax2,
-    r_mean ./ 1000,
-    SB_rain_bM_rm_nolim;
-    label = "Rain-SB2006 [M], no lim" => legend_marker,
-    scatter_style...,
-)
 MK.limits!(ax1, 0, 2, 0, 5.5)
 MK.limits!(ax2, 0, 2, 0, 10)
 MK.axislegend(ax1; position = :rb)
