@@ -17,7 +17,7 @@ import ForwardDiff as FD
 
 function test_ad_compatibility(FT)
     tps = TDI.TD.Parameters.ThermodynamicsParameters(FT)
-    mp = CMP.Microphysics2MParams(FT; with_ice = true, is_limited = true)
+    mp = CMP.Microphysics2MParams(FT; with_ice = true)
     p3 = mp.ice.scheme
     quad = mp.ice.integration
     D(v, ∂) = FD.Dual{:ad_test}(FT(v), FT(∂))

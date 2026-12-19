@@ -102,6 +102,9 @@ Microphysics2M.pdf_rain_parameters
 Microphysics2M.pdf_cloud_parameters_mass
 Microphysics2M.pdf_rain_parameters_mass
 Microphysics2M.log_pdf_cloud_parameters_mass
+Microphysics2M.bounded_mean_mass
+Microphysics2M.mean_mass_bounds
+Microphysics2M.bounded_number
 ```
 
 ### Size distributions

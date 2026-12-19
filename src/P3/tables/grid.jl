@@ -51,8 +51,8 @@ The keyword arguments `points` replace the numbers of points of the families of
 [`CMP.Microphysics2MParams`](@ref).
 
 # Arguments
-- `ice_params`: [`CMP.P3IceParams`](@ref) with a [`CMP.CloudParticlePDF_SB2006`](@ref) and a
-  [`CMP.RainParticlePDF_SB2006_limited`](@ref)
+- `ice_params`: [`CMP.P3IceParams`](@ref)
+  with a [`CMP.CloudParticlePDF_SB2006`](@ref) and a [`CMP.RainParticlePDF_SB2006`](@ref)
 
 # Fields
 $(FIELDS)
@@ -202,12 +202,11 @@ end
 
 Return the smallest and largest mean particle mass [kg] of a liquid size distribution the tables support.
 
-For [`CMP.CloudParticlePDF_SB2006`](@ref), these are the mass limits of the distribution. The
-slope of [`CMP.RainParticlePDF_SB2006_limited`](@ref) lies within its limits `λ_min` and `λ_max`,
-so its mean mass `π ρw / λ³` lies within the bounds. Any other distribution throws an
-`ArgumentError`.
+For [`CMP.CloudParticlePDF_SB2006`](@ref) and [`CMP.RainParticlePDF_SB2006`](@ref),
+these are the bounds of the mean particle mass of the distribution.
+Any other distribution throws an `ArgumentError`.
 """
-liquid_mass_bounds((; xc_min, xc_max)::CMP.CloudParticlePDF_SB2006) = (xc_min, xc_max)
-liquid_mass_bounds((; ρw, λ_min, λ_max)::CMP.RainParticlePDF_SB2006_limited) = (π * ρw / λ_max^3, π * ρw / λ_min^3)
+liquid_mass_bounds(pdf::Union{CMP.CloudParticlePDF_SB2006, CMP.RainParticlePDF_SB2006}) =
+    CM2.mean_mass_bounds(pdf)
 liquid_mass_bounds(pdf) =
     throw(ArgumentError("the P3 tables do not support the liquid size distribution $(nameof(typeof(pdf)))"))

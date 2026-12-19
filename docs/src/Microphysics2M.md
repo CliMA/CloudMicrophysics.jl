@@ -46,9 +46,8 @@ Assuming spherical raindrops, the mass ``x`` is related to the drop radius ``r``
 !!! note
     The original [SeifertBeheng2006](@cite) paper uses
     ``x^* = 6.54\times 10^{-11}`` kg (``r^* ≈ 25`` μm).
-    This value, together with the corresponding size distribution limiters,
-    is provided in the `SB2006_limiters.toml` override file and is used
-    in the tests that compare against the paper.
+    This value is provided in the `SB2006_paper.toml` override file,
+    which the tests that compare against the paper use.
 
 ### Assumed size distributions
 
@@ -103,6 +102,12 @@ Then[^2],
 ```
 
 [^2]: c.f. Eq. (80) in [SeifertBeheng2006](@cite)
+
+The mean droplet mass is bounded to
+``\overline{x}_{c, \text{min}} ≤ \overline{x}_c ≤ \overline{x}_{c, \text{max}}``,
+and the number of the distribution is ``N_c = L_c / \overline{x}_c`` with the bounded mean mass,
+so that the distribution holds the cloud liquid water content ``L_c``;
+see [Bounding the mean particle mass](@ref).
 
 ##### Interactions with the P3 scheme
 For interactions (e.g. collisions) with frozen particles, as parameterized in the P3 scheme,
@@ -202,10 +207,13 @@ we find
     \overline{D}_r
       = \left( \frac{\overline{x}_r}{6 k_m} \right)^{1/3}
       = \left( \frac{\overline{x}_r}{π ρ_w} \right)^\frac{1}{3}, \qquad
-    N_0 = \frac{N_r}{\overline{D}_r}.
+    N_0 = \frac{\overline{N}_r}{\overline{D}_r}.
 \end{align}
 ```
-where ``\overline{x}_r = L_r / N_r`` is the mean raindrop mass. This implies a relation between the mean mass and mean diameter
+where ``\overline{x}_r = L_r / N_r`` is the mean raindrop mass,
+bounded as described in [Bounding the mean particle mass](@ref),
+and ``\overline{N}_r = L_r / \overline{x}_r`` is the number of the distribution.
+This implies a relation between the mean mass and mean diameter
 ```math
 \begin{align}
     \overline{x}_r = 6 k_m \overline{D}_r^3 = ρ_w π \overline{D}_r^3.
@@ -223,73 +231,68 @@ where ``\overline{x}_r = L_r / N_r`` is the mean raindrop mass. This implies a r
         &= \frac{N_r k_m^{-1/3}}{3\overline{D}_r} x^{-2/3} \exp\left(- \frac{k_m^{-1/3} x^{1/3}}{\overline{D}_r}\right) \\
     \end{align*}
     ```
-    We identify ``B_r`` by ``B_r = \tfrac{k_m^{-1/3}}{\overline{D}_r} = \left(\tfrac{\overline{x}_r}{6}\right)^{-1/3}``. This implies that ``A_r = \frac{N_r}{3}B_r``.
+    We identify ``B_r`` by
+    ``B_r = \tfrac{k_m^{-1/3}}{\overline{D}_r} = \left(\tfrac{\overline{x}_r}{6}\right)^{-1/3}``.
+    This implies that ``A_r = \frac{\overline{N}_r}{3}B_r``.
 
-In the model code, we provide two options for calculating the raindrop number distribution parameters ``N_0`` and ``\overline{D}_r``. One option is to use the expressions above. The other option, described below, limits the range of ``\overline{x}_r``, ``N_0`` and ``\overline{D}_r`` to avoid numerical artifacts.
+#### Bounding the mean particle mass
 
-##### Limiting the range of D̄ᵣ
+[WackerSeifert2001](@cite) showed that every one- or two-moment scheme
+may experience numerical artifacts, especially as ``N → 0`` and ``L → 0``,
+which results in ``\overline{x}_r = L_r / N_r`` being ill-defined.
+The ill-defined mean mass affects, for example, the bulk rates for sedimentation and evaporation.
+[SeifertBeheng2006](@cite) therefore limit the mean mass ``\overline{x}_r``,
+and then the intercept ``N_0`` and the slope ``λ_r`` of the raindrop distribution,
+each within its own bounds (their Eqs. 94 to 97).
+Where one of the limits on ``N_0`` and ``λ_r`` is active,
+the limited distribution holds a rain water content and a number
+that differ from ``L_r`` and ``N_r``.
+With their default values, these limits also exclude physical rain:
+``λ_r ≤ 10^4`` m``^{-1}`` excludes drizzle
+with a mean drop diameter ``\overline{D}_r = 1 / λ_r`` below 0.1 mm,
+and ``N_0 ≤ 2 \times 10^7`` m``^{-4}`` excludes many small drops at a given rain water content.
 
-!!! todo "Comment on the limiting procedure"
-    Given that each step limits the range of a "problematic" quantity, which is then used in the next limiting step, it is odd that we need to consider additional limits in subsequent steps. We should check whether the subsequent limiting steps are reached, and thus whether those limits are needed at all.
-
-[WackerSeifert2001](@cite) showed that every one- or two-moment scheme may experience numerical artifacts, especially as ``N→0`` and ``L→0``, which results in ``\overline{x}_r = L_r / N_r`` being ill-defined. This manifests, for example, in the bulk rates for sedimentation and evaporation. To avoid this, [SeifertBeheng2006](@cite) proposed limiting the range of ``λ_r ≡ \tfrac{1}{\overline{D}_r}``, ``N_0``, and ``\overline{x}_r`` by a sequence of steps.
-
-First, compute a limited mean mass by
+CloudMicrophysics therefore bounds only the mean mass, for raindrops and cloud droplets alike.
+The bounds exclude only mean masses outside the range of the category:
+for rain, ``\overline{D}_r`` ranges
+from 0.044 mm at the separation mass ``x^*`` between cloud and rain
+to 1.2 mm at the largest mean drop mass ``\overline{x}_{r, \text{max}}``.
+The distribution always holds the mass of the state:
 ```math
 \begin{align}
-    \tilde{x}_r → \overline{x}_{r, \text{min}} ≤ \frac{L_r}{N_r} ≤ \overline{x}_{r, \text{max}}.
+    \overline{x} &= \min\left(\overline{x}_{\text{max}}, \max\left(\overline{x}_{\text{min}}, \frac{L}{N}\right)\right), \\
+    \overline{N} &= \frac{L}{\overline{x}}.
 \end{align}
 ```
-Then, limit ``N_0`` to be consistent with the limited mean mass
+The parameters of the distribution follow from ``\overline{x}``
+and the bounded number ``\overline{N}``,
+so the distribution always holds the water content ``L``.
+Where the mean mass lies within its bounds, ``\overline{N} = N``.
+The shape of the distribution depends only on ``q / n``,
+the specific content over the specific number, and not on the air density.
+For raindrops, ``\overline{D}_r = (\overline{x}_r / (π ρ_w))^{1/3}``
+and ``N_0 = L_r / (\overline{x}_r \overline{D}_r)``.
 
-!!! details "Derivation of the limit on N₀"
-    Substitute the expression ``\overline{D}_r = \left(\tfrac{\overline{x}_r}{ρ_w π}\right)^{1/3}`` into the expression for ``N_0``:
-    ```math
-    N_0 = \frac{N_r}{\overline{D}_r} = N_r \left(\frac{π ρ_w}{\tilde{x}_r}\right)^\frac{1}{3}.
-    ```
-
-The resulting expression is
+The bounded number ``\overline{N}`` scales the distribution,
+and the mass rates of the processes are those of the bounded distribution.
+A number sink of a process is its fractional loss rate on the bounded distribution
+times the number ``N`` of the state,
 ```math
 \begin{align}
-    N_0 → N_{0, \text{min}} ≤ N_r \left(\frac{π ρ_w}{\tilde{x}_r}\right)^\frac{1}{3} ≤ N_{0, \text{max}}.
+    \left. \frac{∂N}{∂t} \right|_p = \frac{N}{\overline{N}} \left. \frac{∂\overline{N}}{∂t} \right|_p,
 \end{align}
 ```
-With the limited ``N_0``, we then limit ``λ_r ≡ \tfrac{1}{\overline{D}_r}``.
+so that a sink removes only particles that exist and vanishes with ``N``.
+Number gains that follow from a mass, such as the new raindrops of autoconversion, are not scaled.
+Raindrop breakup is a multiple of the self-collection rate ([Raindrops breakup](@ref)),
+so it carries the factor ``N / \overline{N}`` of the collisions among the drops of the state,
+also where it adds drops.
 
-!!! details "Derivation of the limit on λᵣ"
-    !!! todo "TODO: Change from limiting λᵣ to limiting D̄ᵣ"
-        The limit on ``λ_r`` is what is proposed in [SeifertBeheng2006](@cite).
-        However, we use ``\overline{D}_r`` in the code, so we should limit ``\overline{D}_r`` instead.
-        This requires a change to the `ClimaParams` parameters.
-
-    Next, limit ``λ_r`` by considering the integral expression for ``L_r``:
-    ```math
-    \begin{align*}
-        L_r &= k_m ∫_0^∞ D^3 n_r(D) dD \\
-            &= k_m N_0 ∫_0^∞ D^3 \exp\left(-λ_r D\right) dD \\
-            &= k_m N_0 \frac{Γ(3+1)}{λ_r^{3+1}}
-             = \frac{6 k_m N_0}{λ_r^4}.
-    \end{align*}
-    ```
-    which implies
-    ```math
-    λ_r = \left( \frac{6 k_m N_0}{L_r} \right)^\frac{1}{4}
-        = \left( \frac{ρ_w π N_0}{L_r} \right)^\frac{1}{4}.
-    ```
-
-The resulting expression is
-```math
-\begin{align}
-    λ_r → λ_{r, \text{min}} ≤ \left( \frac{ρ_w π N_0}{L_r} \right)^\frac{1}{4} ≤ λ_{r, \text{max}}.
-\end{align}
-```
-Finally, we obtain the limited mean mass ``\overline{x}_r`` from the relation ``N_0 = λ_r N_r = λ_r \tfrac{L_r}{\overline{x}_r}``, which is consistent with the limited ``N_0`` and ``λ_r``:
-```math
-\begin{align}
-    \overline{x}_r → \overline{x}_{r, \text{min}} ≤ \frac{λ_r L_r}{N_0} ≤ \overline{x}_{r, \text{max}}.
-\end{align}
-```
-We obtain the limited ``\overline{D}_r`` by ``\overline{D}_r = \tfrac{1}{λ_r}``.
+A species is present where its specific content ``q`` is at least the threshold `ϵ_numerics`,
+whatever its number.
+Mass without number has the bounded number ``\overline{N} = L / \overline{x}_{max}``,
+the particles of the largest mean mass:
+its mass rates are continuous as ``N`` goes to zero, and its number sinks vanish.
 
 ### Autoconversion
 
@@ -315,7 +318,9 @@ where:
   - ``k_{cc}`` is the cloud-cloud collection kernel constant,
   - ``ν`` is the cloud droplet gamma distribution parameter,
   - ``x^*`` is the drop mass separating the cloud and rain categories
-  - ``\overline{x}_c = (q_{lcl} ρ) / N_{lcl}`` is the cloud droplet mean mass with ``N_{lcl}`` denoting the cloud droplet number density. Here, to ensure numerical stability, we limit ``\overline{x}_c`` by the upper bound of ``x^*``.
+  - ``\overline{x}_c`` is the cloud droplet mean mass ``q_{lcl} ρ / N_{lcl}``,
+    with ``N_{lcl}`` the cloud droplet number density,
+    bounded as described in [Bounding the mean particle mass](@ref) and at most ``x^*``.
 
 The function ``ϕ_\text{acnv}(τ)`` is used to correct the autoconversion rate for the undeveloped cloud droplet spectrum and the early stage rain evolution assumptions. This is a universal function which is obtained by fitting to numerical results of the SCE:
 ```math
@@ -348,9 +353,11 @@ and the rate of change of liquid water specific content and cloud droplets numbe
   \left. \frac{∂q_{lcl}}{∂t} \right|_{acnv}
     = - \left. \frac{∂q_{rai}}{∂t} \right|_{acnv},\\
   \left. \frac{∂N_{lcl}}{∂t} \right|_{acnv}
-    = -2 \left. \frac{∂N_{rai}}{∂t} \right|_{acnv}.
+    = -\frac{N_{lcl}}{\overline{N}_{lcl}} \, 2 \left. \frac{∂N_{rai}}{∂t} \right|_{acnv},
 \end{align}
 ```
+where ``\overline{N}_{lcl}`` is the number of the bounded droplet distribution
+([Bounding the mean particle mass](@ref)).
 !!! note
     The Seifert and Beheng parameterization is formulated for the rate of change of liquid water content ``L = ρ q``. Here, we assume constant ``ρ`` and divide the rates by ``ρ`` to derive the equations for the rate of change of specific contents.
 
@@ -395,10 +402,13 @@ The rate of change of raindrops number density by accretion is zero, and the rat
 ``` math
 \begin{align}
   \left. \frac{∂q_{lcl}}{∂t} \right|_\text{accr} = - \left. \frac{∂q_{rai}}{∂t} \right|_\text{accr},\\
-  \left. \frac{∂N_{lcl}}{∂t} \right|_\text{accr} = \frac{ρ}{\overline{x}_c} \left. \frac{∂q_{lcl}}{∂t} \right|_\text{accr},
+  \left. \frac{∂N_{lcl}}{∂t} \right|_\text{accr} = \frac{N_{lcl}}{\overline{N}_{lcl}} \frac{ρ}{\overline{x}_c} \left. \frac{∂q_{lcl}}{∂t} \right|_\text{accr},
 \end{align}
 ```
-where ``\overline{x}_c = \tfrac{q_{lcl} ρ}{N_{lcl}}`` is the cloud droplet mean mass.
+where ``\overline{x}_c`` is the bounded cloud droplet mean mass
+and ``\overline{N}_{lcl} = q_{lcl} ρ / \overline{x}_c`` the number of the bounded distribution,
+so that accretion removes droplets of the state,
+as described in [Bounding the mean particle mass](@ref).
 
 ### Cloud droplet self-collection
 
@@ -416,7 +426,7 @@ Direct evaluation of the integral results in the following approximation of the 
 ``` math
 \begin{equation}
   \left. \frac{∂N_{lcl}}{∂t} \right|_\text{sc}
-    = -k_{cc} \frac{ν + 2}{ν + 1} \frac{ρ_0}{ρ} (q_{lcl} ρ)^2
+    = -\frac{N_{lcl}}{\overline{N}_{lcl}} \, k_{cc} \frac{ν + 2}{ν + 1} \frac{ρ_0}{ρ} (q_{lcl} ρ)^2
     - \left. \frac{∂N_{lcl}}{∂t} \right|_\text{acnv},
 \end{equation}
 ```
@@ -460,7 +470,9 @@ The default constant value is:
     In the paper ``d=-9``, which appears to be a typographical error. Evaluating the integral for deriving the self-collection rate results in ``d=-5``.
 
 !!! note
-    For the same numerical instabilities which in the paper are mentioned for terminal velocity and evaporation, here for rain self-collection, the value of ``\lambda_r`` is bounded within a range. In fact we first compute the bounded ``\lambda_r`` based on drop diameter by the algorithm given in the paper and then convert it to ``\lambda_r`` based on mass (the conversion can be done by multiplying to a constant value).
+    ``\lambda_r`` follows from the mean drop mass,
+    bounded as described in [Bounding the mean particle mass](@ref),
+    and the number sink follows the rule of that section.
 
 ### Raindrops breakup
 
@@ -519,9 +531,14 @@ with temperature ``T``, thermal conductivity ``K_T``, diffucivity of water vapor
 where the superscript ``k`` indicates the moment number, ``k=0`` for number-weighted and ``k=1`` for mass-weighted average. Here in the computation of the evaporation rate, a power-law fall speed is assumed: ``v_r(x) \cong \alpha_r x^{\beta_r} \left(\frac{\rho_0}{\rho}\right)^{\frac{1}{2}}``. Evaluating the integral results in:
 ```math
 \begin{equation}
-  \frac{\partial M_r^k}{\partial t}\bigg|_{eva} = 2 \pi G_{lv}(T, p) S N_{rai} D_r(\overline{x}_r) \overline{F}_{v,\, k}(\overline{x}_r) \overline{x}_r^{k-1},
+  \frac{\partial M_r^k}{\partial t}\bigg|_{eva} = 2 \pi G_{lv}(T, p) S \overline{N}_{rai} D_r(\overline{x}_r) \overline{F}_{v,\, k}(\overline{x}_r) \overline{x}_r^{k-1},
 \end{equation}
 ```
+for the bounded distribution with the number ``\overline{N}_{rai}``.
+The mass rate (``k = 1``) is that of the bounded distribution,
+and the number rate (``k = 0``) applies its loss to the drops of the state:
+it is ``N_{rai} / \overline{N}_{rai}`` times the rate of the bounded distribution,
+which is the expression above with ``N_{rai}`` in place of ``\overline{N}_{rai}``.
 where ``\overline{F}_{v,\, k}`` is an average ventilation factor for the ``k``-th moment:
 ```math
 \begin{equation}
@@ -539,13 +556,8 @@ with
 !!! note
     For ``k = 0`` the integral for computing the mean evaporation rate does not converge. In this case it is reasonable to change the lower bound of the integral to ``x=x^*``. The results remain the same except that the Gamma functions in the equations for ``a_{vent,\, 0}`` and ``b_{vent,\, 0}``, which are ``\Gamma(-1)`` and ``\Gamma(-1/2+3\beta_r/2)``, are replaced by the upper incomplete gamma function ``\Gamma(-1, (6 x^* / \overline{x}_r)^{1/3})`` and ``\Gamma(-1/2+3\beta_r/2, (6 x^* / \overline{x}_r)^{1/3})``, respectively. This issue and the suggested workaround are not mentioned in the paper.
 
-The two-moment parameterization of evaporation suffers from the similar numerical instability issues as the sedimentation scheme. Thus, the same limiting algorithm as the sedimentation scheme is applied here to bound size distribution parameters. These limited parameters are then used to compute the mean raindrop mass by the following equation:
-```math
-\begin{equation}
-  \overline{x}_r = max \left(\overline{x}_{r,\, min} , min \left(\overline{x}_{r,\, max} , \frac{\rho q_{rai} \lambda_r}{N_0}\right)\right).
-\end{equation}
-```
-This mean mass is used for computing the evaporation rate.
+The evaporation rate uses the mean raindrop mass,
+bounded as described in [Bounding the mean particle mass](@ref).
 
 The default free parameter values are:
 
@@ -588,16 +600,18 @@ Evaluating the integral results in
 \label{eq:SBTerminalVelocity}
 \end{equation}
 ```
-where ``\lambda_r`` is the raindrop size distribution parameter (based on diameter): ``\lambda_r = (\pi \rho_w/\overline{x}_r)^{1/3}``. To avoid numerical instabilities, especially when ``N_{rai} \rightarrow 0`` and ``q_{rai} \rightarrow 0``, ``\lambda_r`` is bounded. The limiting algorithm is as follows:
-```math
-\begin{align}
-\widetilde{x}_r &= \max \left[ \overline{x}_{r,\, \min} , \min \left(\overline{x}_{r,\, \max} , \frac{\rho q_{rai}}{N_{rai}}\right)\right] ,\\
-N_0 &= \max \left[ N_{0,\, \min} , \min \left(N_{0,\, \max} , N_{rai}\left(\frac{\pi \rho_w}{\widetilde{x}_r}\right)^{\frac{1}{3}}\right)\right],\\
-\lambda_r &= \max \left[ \lambda_{\min} , \min \left(\lambda_{\max} , \left(\frac{\pi \rho_w N_0}{\rho q_{rai}}\right)^{\frac{1}{4}}\right)\right].
-\end{align}
-```
+where ``\lambda_r`` is the raindrop size distribution parameter (based on diameter):
+``\lambda_r = (\pi \rho_w/\overline{x}_r)^{1/3}``.
+The mean drop mass ``\overline{x}_r`` is bounded
+as described in [Bounding the mean particle mass](@ref).
 
-When the limiting algorithm is not applied, the terminal velocity given by eq. (\ref{eq:SBTerminalVelocity}) can become negative for small mean radius values. This occurs because the equation for the individual particle's terminal velocity may predict negative values for small particles. To avoid negative terminal velocities (or a sudden transition to zero velocity if we return zero instead of negative values), we need to adjust the integration bounds. Specifically, the integrals should be evaluated from the radius at which the individual terminal velocity is zero to infinity. This adjustment leads to the following equation for the terminal velocity:
+The terminal velocity given by eq. (\ref{eq:SBTerminalVelocity}) can become negative
+for small mean radius values.
+The equation for the terminal velocity of a single drop predicts negative values for small drops.
+To avoid negative terminal velocities,
+or a jump to zero velocity where negative values are replaced by zero,
+the integrals run from the radius at which the terminal velocity of a drop is zero to infinity,
+which gives the terminal velocity:
 ```math
 \begin{align}
   \overline{v}_{r,\, k} &= \frac{1}{M_r^k} \int_{r_c}^\infty x^k f_r(x) v(x) dx \nonumber\\
@@ -616,23 +630,14 @@ The default parameter values are:
 |``c_R``                     | ``600 \, m^{-1}``                   |
 |``\overline{x}_{r,\, \min}`` | ``2.6 \times 10^{-10} \, kg``       |
 |``\overline{x}_{r,\, \max}`` | ``5 \times 10^{-6}  \, kg``         |
-|``N_{0,\, \min}``            | ``2.5 \times 10^{5}  \, m^{-4}``    |
-|``N_{0,\, \max}``            | ``2 \times 10^{7}  \, m^{-4}``      |
-|``\lambda_{\min}``           | ``1 \times 10^{3}  \, m^{-1}``      |
-|``\lambda_{\max}``           | ``1 \times 10^{4}  \, m^{-1}``      |
 
 !!! note
-    The `SB2006_limiters.toml` override file (used in tests comparing
-    against [SeifertBeheng2006](@cite)) sets
-    ``\overline{x}_{r,\,\min} = 6.54 \times 10^{-11}`` kg,
-    ``N_{0,\,\min} = 3.5 \times 10^{5}`` m``^{-4}``,
-    ``N_{0,\,\max} = 2 \times 10^{11}`` m``^{-4}``, and
-    ``\lambda_{\max} = 4 \times 10^{4}`` m``^{-1}``.
+    The `SB2006_paper.toml` override file sets ``\overline{x}_{r,\,\min} = 6.54 \times 10^{-11}`` kg,
+    the value of [SeifertBeheng2006](@cite),
+    for the tests that compare against the paper.
 
-Below we compare number-weighted (left) and mass-weighted (right) terminal velocities
-  for the original parameterization of SB2006 [SeifertBeheng2006](@cite)
-  and the modifed parameterzation given by eq. (\ref{eq:SBModifiedTerminalVelocity}),
-  without the limiting distribution shape factor $\lambda_r$.
+Below are the number-weighted (left) and mass-weighted (right) terminal velocities
+  of eq. (\ref{eq:SBModifiedTerminalVelocity}) for random rain contents and numbers.
 ```@example
 include("plots/TerminalVelocity2M.jl")
 ```

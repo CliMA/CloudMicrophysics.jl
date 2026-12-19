@@ -29,7 +29,7 @@ The rates of the 2-moment warm rain processes at a state:
     ∂ₜq_lcl_cond = CMNonEq.conv_q_vap_to_q_lcl(warm_rain.condevap, tps, micro_mock, thermo_mock)
     evap = CM2.rain_evaporation(sb, aps, tps, q_tot, q_lcl, z, q_rai, z, ρ, N_rai, T)
     acnv = CM2.autoconversion(sb.acnv, sb.pdf_c, q_lcl, q_rai, ρ, N_lcl)
-    ∂ₜN_lcl_sc = CM2.cloud_liquid_self_collection(sb.acnv, sb.pdf_c, q_lcl, ρ, acnv.dN_lcl_dt)
+    ∂ₜN_lcl_sc = CM2.cloud_liquid_self_collection(sb.acnv, sb.pdf_c, q_lcl, ρ, N_lcl, acnv.dN_lcl_dt)
     accr = CM2.accretion(sb, q_lcl, q_rai, ρ, N_lcl)
     ∂ₜN_rai_sc = CM2.rain_self_collection(sb.pdf_r, sb.self, q_rai, ρ, N_rai)
     ∂ₜN_rai_br = CM2.rain_breakup(sb.pdf_r, sb.brek, q_rai, ρ, N_rai, ∂ₜN_rai_sc)

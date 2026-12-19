@@ -193,9 +193,8 @@ The package ships three calibrated or literature parameter sets in
 - `CliMA_1M.toml`: calibrated 1-moment rain formation, evaporation and
   terminal velocity coefficients,
 - `ARG2000.toml`: calibrated Abdul-Razzak & Ghan (2000) activation coefficients,
-- `SB2006_limiters.toml`: the raindrop size distribution limiters and minimal
-  raindrop mass from the original Seifert & Beheng (2006) paper, used in the
-  tests that compare against the paper.
+- `SB2006_paper.toml`: the minimal raindrop mass of the original Seifert and Beheng (2006) paper,
+  used in the tests that compare against the paper.
 
 ```julia
 import CloudMicrophysics as CM

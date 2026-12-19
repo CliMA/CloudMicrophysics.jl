@@ -283,27 +283,29 @@ function liquid_freezing_rate(opt::CMP.RainFreezing, pdf, tps, q, ρ, N, T)
     # Bigg (1953) volumetric freezing rate:
     J_bigg = opt(T, T_freeze)  # [m⁻³(water) s⁻¹]
 
-    # Diameter PSD moments via exponential_Mⁿ:
-    #   M_D^k = ∫ D^k n(D) dD
+    # The bounded distribution n̄(D) holds the rain mass with the specific number n̄ [kg⁻¹(air)]
+    n̄ = CM2.bounded_number(pdf, q, ρ, N) / ρ
+
+    # Diameter moments of the bounded distribution via exponential_Mⁿ:
+    #   M_Dᵏ = ∫ Dᵏ n̄(D) dD
     # The freezing probability per unit time for a single drop of diameter D
     # is J_drop(D) = J_bigg * V(D) = J_bigg * (π/6) * D³  [s⁻¹].
+    M_D³ = DT.exponential_Mⁿ(Dr_mean, n̄, 3)  # [m³ · kg⁻¹(air)]
+    M_D⁶ = DT.exponential_Mⁿ(Dr_mean, n̄, 6)  # [m⁶ · kg⁻¹(air)]
 
-    # Number freezing rate per kg air:  ∂n/∂t = ∫ J_drop(D) n(D) dD
-    #                                         = J_bigg * (π/6) * M_D³
-    M_D³ = DT.exponential_Mⁿ(Dr_mean, n, 3)  # [m³ · kg⁻¹(air)]
-
-    # Mass freezing rate per kg air:    ∂q/∂t = ∫ x(D) * J_drop(D) n(D) dD
-    #                                         = J_bigg * ρw * (π/6)² * M_D⁶
-    M_D⁶ = DT.exponential_Mⁿ(Dr_mean, n, 6)  # [m⁶ · kg⁻¹(air)]
-
+    # Mass freezing rate per kg air:
+    #   ∂q/∂t = ∫ x(D) * J_drop(D) n̄(D) dD = J_bigg * ρw * (π/6)² * M_D⁶
+    # Number freezing rate per kg air,
+    # the fractional loss of the bounded distribution applied to the drops of the state:
+    #   ∂n/∂t = (n / n̄) * ∫ J_drop(D) n̄(D) dD = (n / n̄) * J_bigg * (π/6) * M_D³
     V_1 = FT(π) / 6
-    ∂ₜn_frz = J_bigg * V_1 * M_D³         # [kg⁻¹(air) s⁻¹]   — specific
-    ∂ₜq_frz = J_bigg * ρw * V_1^2 * M_D⁶  # [kg(water) kg⁻¹(air) s⁻¹]  — specific
+    ∂ₜq_frz = J_bigg * ρw * V_1^2 * M_D⁶  # [kg(water) kg⁻¹(air) s⁻¹]
+    ∂ₜn_frz = (max(n, zero(n)) / n̄) * J_bigg * V_1 * M_D³  # [kg⁻¹(air) s⁻¹]
 
     # Return the computed rate only if N and L are (essentially) non-zero, and T is colder than -4°C.
     # Otherwise, return zero.
     ϵ = UT.ϵ_numerics(FT)
-    cond = (n > ϵ) & (q > ϵ) & (T < T_freeze - 4)
+    cond = (q > ϵ) & (T < T_freeze - 4)
     ∂ₜn_frz = ifelse(cond, ∂ₜn_frz, zero(FT))
     ∂ₜq_frz = ifelse(cond, ∂ₜq_frz, zero(FT))
 
@@ -326,15 +328,19 @@ The cloud PSD in diameter is
 n(D) = N₀c · D^νcD · exp(-λc · D^μcD)   ,   νcD = 3νc + 2,  μcD = 3μc.
 ```
 
-Bigg's per-drop freezing probability is `J_bigg(T) · (π/6) · D³`. Integrating
-against the PSD gives closed-form number- and mass-freezing rates:
+Bigg's per-drop freezing probability is `J_bigg(T) · (π/6) · D³`.
+Integrating against the bounded distribution, with the specific number `n̄`,
+gives closed-form mass- and number-freezing rates:
 
 ```
-∂ₜn_frz = J_bigg ·      (π/6)  · M_D³(N₀c, λc, νcD, μcD)
-∂ₜq_frz = J_bigg · ρw · (π/6)² · M_D⁶(N₀c, λc, νcD, μcD)
+∂ₜq_frz =           J_bigg · ρw · (π/6)² · M_D⁶
+∂ₜn_frz = (n / n̄) · J_bigg ·      (π/6)  · M_D³
 ```
 
-with `M_Dᵏ` the kth diameter moment computed by `generalized_gamma_Mⁿ`.
+with `M_Dᵏ` the kth diameter moment of the bounded distribution,
+computed by `generalized_gamma_Mⁿ`.
+The number rate is the loss of the bounded distribution
+applied to the droplets of the state, of specific number `n`.
 Volume-weighting → bigger drops freeze first
 
 # Arguments
@@ -364,23 +370,31 @@ function liquid_freezing_rate(
 
     # Solve for the diameter-space PDF parameters.
     (; λc, νcD, μcD) = CM2.pdf_cloud_parameters(pdf, q, ρ, N)
+    # The bounded distribution n̄(D) holds the cloud mass with the specific number n̄ [kg⁻¹(air)]
+    n̄ = CM2.bounded_number(pdf, q, ρ, N) / ρ
 
     # Bigg (1953) volumetric freezing rate per unit drop water volume.
     J_bigg = opt(T, T_freeze)  # [m⁻³(water) s⁻¹]
 
-    # Diameter moments via the closed-form generalized-gamma formula.
+    # Diameter moments of the bounded distribution via the closed-form generalized-gamma formula,
+    #   M_Dᵏ = ∫ Dᵏ n̄(D) dD.
     # When N or L is essentially zero, `pdf_cloud_parameters` returns
     # `λc = Inf`, which makes `B^(-k/μ) → 0`, so the moments vanish
-    M_D³ = DT.generalized_gamma_Mⁿ(νcD, μcD, λc, n, 3)  # [m³ · kg⁻¹(air)]
-    M_D⁶ = DT.generalized_gamma_Mⁿ(νcD, μcD, λc, n, 6)  # [m⁶ · kg⁻¹(air)]
+    M_D³ = DT.generalized_gamma_Mⁿ(νcD, μcD, λc, n̄, 3)  # [m³ · kg⁻¹(air)]
+    M_D⁶ = DT.generalized_gamma_Mⁿ(νcD, μcD, λc, n̄, 6)  # [m⁶ · kg⁻¹(air)]
 
+    # Mass freezing rate per kg air:
+    #   ∂q/∂t = J_bigg * ρw * (π/6)² * M_D⁶
+    # Number freezing rate per kg air,
+    # the fractional loss of the bounded distribution applied to the droplets of the state:
+    #   ∂n/∂t = (n / n̄) * J_bigg * (π/6) * M_D³
     V_1 = FT(π) / 6
-    ∂ₜn_frz = J_bigg * V_1 * M_D³          # [kg⁻¹(air) s⁻¹]
-    ∂ₜq_frz = J_bigg * ρw * V_1^2 * M_D⁶   # [kg(water) kg⁻¹(air) s⁻¹]
+    ∂ₜq_frz = J_bigg * ρw * V_1^2 * M_D⁶     # [kg(water) kg⁻¹(air) s⁻¹]
+    ∂ₜn_frz = (max(n, zero(n)) / n̄) * J_bigg * V_1 * M_D³  # [kg⁻¹(air) s⁻¹]
 
     # Check non-trivial number/mass and that T < -4 °C.
     ϵ = UT.ϵ_numerics(FT)
-    cond = (n > ϵ) & (q > ϵ) & (T < T_freeze - 4)  # TODO: Make a parameter.
+    cond = (q > ϵ) & (T < T_freeze - 4)  # TODO: Make a parameter.
     ∂ₜn_frz = ifelse(cond, ∂ₜn_frz, zero(FT))
     ∂ₜq_frz = ifelse(cond, ∂ₜq_frz, zero(FT))
 

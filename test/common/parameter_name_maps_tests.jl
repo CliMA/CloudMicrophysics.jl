@@ -47,7 +47,7 @@ function test_shipped_override_tomls(FT)
         cases = (
             ("CliMA_1M.toml", td -> CMP.Microphysics1MParams(td; rain_autoconversion = CMP.PrescribedNd())),
             ("ARG2000.toml", td -> CMP.AerosolActivationParameters(td)),
-            ("SB2006_limiters.toml", td -> CMP.SB2006(td)),
+            ("SB2006_paper.toml", td -> CMP.SB2006(td)),
         )
         for (filename, builder) in cases
             override_file = joinpath(toml_dir, filename)

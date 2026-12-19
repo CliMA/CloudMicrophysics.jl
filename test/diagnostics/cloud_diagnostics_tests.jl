@@ -5,6 +5,7 @@ import ClimaParams as CP
 
 import CloudMicrophysics.Parameters as CMP
 import CloudMicrophysics.CloudDiagnostics as CMD
+import CloudMicrophysics.Microphysics2M as CM2
 
 function test_cloud_diagnostics(FT)
 
@@ -14,11 +15,10 @@ function test_cloud_diagnostics(FT)
         "src",
         "parameters",
         "toml",
-        "SB2006_limiters.toml",
+        "SB2006_paper.toml",
     )
     toml_dict = CP.create_toml_dict(FT; override_file)
     SB2006 = CMP.SB2006(toml_dict)
-    SB2006_no_limiters = CMP.SB2006(toml_dict; is_limited = false)
 
     # Water parameters
     wtr = CMP.WaterProperties(FT)
@@ -52,18 +52,30 @@ function test_cloud_diagnostics(FT)
         N_rai = [FT(510859), FT(510859), FT(0), FT(0)]
 
         # reference values
-        rr = [FT(-12.559725319858543), FT(-12.579899), FT(-150), FT(-150)]
-        reff = [FT(2.319383e-5), FT(6.91594e-5), FT(0), FT(0)]
+        # the third cloud has a mean droplet mass below xc_min, so its droplets have that mass,
+        # and its rain without number has drops of the largest mean mass,
+        # a rain content that is below the presence threshold `ϵ_numerics` in Float32
+        rr = [FT(-12.559725319858543), FT(-12.579899), FT == Float32 ? FT(-150) : FT(-79.654236), FT(-150)]
+        reff = [FT(2.3541444e-5), FT(6.91594e-5), FT(1.0559894e-6), FT(0)]
 
         for (qₗ, Nₗ, qᵣ, Nᵣ, rₑ, Z) in zip(q_lcl, N_lcl, q_rai, N_rai, reff, rr)
-            for SB in [SB2006, SB2006_no_limiters]
-                #action
-                Z_val = CMD.radar_reflectivity_2M(SB, qₗ, qᵣ, Nₗ, Nᵣ, ρₐ)
-                rₑ_val = CMD.effective_radius_2M(SB, qₗ, qᵣ, Nₗ, Nᵣ, ρₐ)
-                #test
-                TT.@test rₑ_val ≈ rₑ atol = FT(1e-6)
-                TT.@test Z_val ≈ Z atol = FT(1e-4)
-            end
+            #action
+            Z_val = CMD.radar_reflectivity_2M(SB2006, qₗ, qᵣ, Nₗ, Nᵣ, ρₐ)
+            rₑ_val = CMD.effective_radius_2M(SB2006, qₗ, qᵣ, Nₗ, Nᵣ, ρₐ)
+            #test
+            TT.@test rₑ_val ≈ rₑ atol = FT(1e-6)
+            TT.@test Z_val ≈ Z atol = FT(1e-4)
+        end
+
+        # outside the bounds of the mean mass, the diagnostics integrate the bounded distribution, which holds the
+        # mass of the state: they are those of the bounded number
+        for (qₗ, Nₗ, qᵣ, Nᵣ) in ((FT(1e-3), FT(1e5), FT(1e-4), FT(1e8)), (FT(1e-4), FT(1e12), FT(1e-6), FT(1e-1)))
+            N̄ₗ = CM2.bounded_number(SB2006.pdf_c, qₗ, ρₐ, Nₗ)
+            N̄ᵣ = CM2.bounded_number(SB2006.pdf_r, qᵣ, ρₐ, Nᵣ)
+            TT.@test CMD.radar_reflectivity_2M(SB2006, qₗ, qᵣ, Nₗ, Nᵣ, ρₐ) ≈
+                     CMD.radar_reflectivity_2M(SB2006, qₗ, qᵣ, N̄ₗ, N̄ᵣ, ρₐ) rtol = 1e-5
+            TT.@test CMD.effective_radius_2M(SB2006, qₗ, qᵣ, Nₗ, Nᵣ, ρₐ) ≈
+                     CMD.effective_radius_2M(SB2006, qₗ, qᵣ, N̄ₗ, N̄ᵣ, ρₐ) rtol = 1e-5
         end
 
         # Sub-threshold / tracer-noise underflow guard (`M2 <= ϵ_numerics(Float32)`)
@@ -71,13 +83,11 @@ function test_cloud_diagnostics(FT)
         Nₗ = FT(5.225e-12)
         qᵣ = FT(2.448e-27)
         Nᵣ = FT(5.136e-18)
-        for SB in [SB2006, SB2006_no_limiters]
-            Z_val = CMD.radar_reflectivity_2M(SB, qₗ, qᵣ, Nₗ, Nᵣ, ρₐ)
-            rₑ_val = CMD.effective_radius_2M(SB, qₗ, qᵣ, Nₗ, Nᵣ, ρₐ)
-            TT.@test isfinite(rₑ_val) && rₑ_val >= FT(0)
-            FT == Float32 && TT.@test rₑ_val == FT(0)
-            TT.@test Z_val ≈ FT(-150) atol = FT(1e-4)
-        end
+        Z_val = CMD.radar_reflectivity_2M(SB2006, qₗ, qᵣ, Nₗ, Nᵣ, ρₐ)
+        rₑ_val = CMD.effective_radius_2M(SB2006, qₗ, qᵣ, Nₗ, Nᵣ, ρₐ)
+        TT.@test isfinite(rₑ_val) && rₑ_val >= FT(0)
+        FT == Float32 && TT.@test rₑ_val == FT(0)
+        TT.@test Z_val ≈ FT(-150) atol = FT(1e-4)
     end
 
     TT.@testset "Effective radius - '1/3' power law from Liu and Hallett (1997)" begin

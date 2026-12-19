@@ -579,8 +579,10 @@ A `NamedTuple` of `(; ∂ₜq_c, ∂ₜq_r, ∂ₜN_c, ∂ₜN_r, ∂ₜL_rim, �
     ## Liquid phase
     ∂ₜq_c = (-QCFRZ - QCSHD) / ρₐ
     ∂ₜq_r = (-QRFRZ + QCSHD) / ρₐ
-    ∂ₜN_c = -NCCOL
-    ∂ₜN_r = -NRCOL + NRSHD
+    # The collected droplets and drops are losses of the bounded distributions,
+    # applied to the droplets and drops of the state: ∂N/∂t = -(N / N̄) * NCOL
+    ∂ₜN_c = -NCCOL * max(N_c, zero(N_c)) / CM2.bounded_number(psd_c, L_c / ρₐ, ρₐ, N_c)
+    ∂ₜN_r = -NRCOL * max(N_r, zero(N_r)) / CM2.bounded_number(psd_r, L_r / ρₐ, ρₐ, N_r) + NRSHD
     ## Ice phase
     ∂ₜL_rim = QCFRZ + QRFRZ + QIWET
     ∂ₜL_ice = QCFRZ + QRFRZ

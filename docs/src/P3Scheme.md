@@ -971,7 +971,10 @@ The grids and the evaluation at run time are described in [the lookup tables of 
 The tables are valid only for the parameters they were built from: the mass, area and slope laws, the ice density, the nucleated crystal size, the largest mean particle mass, the terminal velocities, and the cloud and rain size distributions.
 After a change to any of these parameters, build new tables with `with_tables`.
 [`CloudMicrophysics.P3Scheme.tables_are_current`](@ref) returns `false` for parameters that differ from those of the tables, and the constructors of the parameters from a parameter dictionary throw an `ArgumentError` for tables built from other parameters.
-The tables support the cloud size distribution `CloudParticlePDF_SB2006` and the limited rain size distribution `RainParticlePDF_SB2006_limited`, and `with_tables` throws an `ArgumentError` for any other.
+The tables support the cloud size distribution `CloudParticlePDF_SB2006`
+and the rain size distribution `RainParticlePDF_SB2006`,
+and `with_tables` throws an `ArgumentError` for any other.
+The mean mass axis of each liquid species spans the bounds of its mean particle mass.
 
 ### Range and derivatives
 

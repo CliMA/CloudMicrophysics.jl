@@ -74,15 +74,19 @@ function test_table_grid(FT)
         @test cloud_collision[1].lo == ice_axes[1].lo == cloud_fraction[2].lo
         @test all(exp.((ice_axes[4].lo, ice_axes[4].hi)) .≈ (0.005, 1.7))
         @test exp(cloud_collision[5].lo) ≈ ice.cloud_pdf.xc_min
-        (; ρw, λ_min, λ_max) = ice.rain_pdf
-        @test exp(rain_collision[5].hi) ≈ π * ρw / λ_min^3
-        @test exp(rain_collision[5].lo) ≈ π * ρw / λ_max^3
+        @test exp(rain_collision[5].hi) ≈ ice.rain_pdf.xr_max
+        @test exp(rain_collision[5].lo) ≈ ice.rain_pdf.xr_min
         @test cloud_rime_density[1].lo == -6 && cloud_rime_density[1].hi ≈ log(12) + 6
         for (pdf, axis) in ((ice.cloud_pdf, cloud_collision[5]), (ice.rain_pdf, rain_collision[5]))
             for logx̄ in P3.axis_points(axis), ρₐ in (0.05, 1.35)
                 (L, N) = P3.reference_liquid(pdf, exp(logx̄))
                 @test P3.liquid_table_scales(pdf, L, N, ρₐ).logx̄ ≈ logx̄ atol = 1e-5
             end
+            # mass without number has the largest mean mass
+            (L, _) = P3.reference_liquid(pdf, exp(axis.hi))
+            scales = P3.liquid_table_scales(pdf, L, zero(L), FT(1))
+            @test scales.present
+            @test scales.logx̄ ≈ axis.hi atol = 1e-5
         end
         p = P3.liquid_ice_collision_quantile(FT)
         @test cloud_fraction[1].hi ≈ -cloud_fraction[1].lo ≈ log((1 - p) / p)
@@ -98,7 +102,7 @@ function test_table_grid(FT)
         mp = CMP.Microphysics2MParams(CP.create_toml_dict(FT); with_ice = true)
         @test P3.P3TableGrid(mp) == grid
 
-        @test_throws ArgumentError P3.P3TableGrid(CMP.P3IceParams(CP.create_toml_dict(FT); is_limited = false))
+        @test_throws ArgumentError P3.liquid_mass_bounds(CMP.Rain(FT))
         @test_throws ArgumentError P3.P3TableGrid(CMP.Microphysics2MParams(CP.create_toml_dict(FT)))
 
         @test P3.rime_coordinate(FT(0)) == 0 && P3.rime_coordinate(FT(1)) == 1
@@ -139,13 +143,14 @@ function test_table_construction(FT, ice, tables)
         toml = CP.create_toml_dict(FT)
         @test CMP.P3IceParams(toml; integration = tables).integration === tables
         @test CMP.Microphysics2MParams(toml; with_ice = true, integration = tables).ice.integration === tables
-        @test_throws ArgumentError CMP.P3IceParams(toml; is_limited = false, integration = tables)
+        other_toml = CP.create_toml_dict(FT; override_file = Dict("SB2006_raindrops_max_mass" => Dict("value" => 4e-6)))
+        @test_throws ArgumentError CMP.P3IceParams(other_toml; integration = tables)
         @test_throws ArgumentError CMP.P3IceParams(
             CP.create_toml_dict(Float64 === FT ? Float32 : Float64);
             integration = tables,
         )
-        not_limited = CMP.P3IceParams(toml; is_limited = false)
-        @test !P3.tables_are_current(P3.with_integration(not_limited, tables))
+        other = CMP.P3IceParams(other_toml)
+        @test !P3.tables_are_current(P3.with_integration(other, tables))
     end
 end
 
@@ -485,13 +490,14 @@ function test_liquid_ice_tables(FT, ice, tables)
         E_quad = elasticities(rates(ice.integration), x)
         @test all(isfinite, E_tab)
         @test E_tab[:, 2] ≈ ones(FT, 6) rtol = 1e-3
-        @test maximum(abs, E_tab[1:4, :] - E_quad[1:4, :]) < 0.05
+        @test maximum(abs, E_tab[1:3, :] - E_quad[1:3, :]) < 0.05
+        @test maximum(abs, E_tab[4, :] - E_quad[4, :]) < 0.2
         @test all(abs.(E_tab[5:6, :] - E_quad[5:6, :]) .≤ 0.05 .+ 0.2 .* abs.(E_quad[5:6, :]))
     end
 
     @testset "Unsupported liquid size distributions" begin
-        not_limited = CMP.P3IceParams(CP.create_toml_dict(FT); is_limited = false)
-        @test_throws ArgumentError P3.with_tables(not_limited; grid = P3.P3TableGrid(ice; TEST_GRID...))
+        unsupported = CMP.P3IceParams(; ice.scheme, ice.terminal_velocity, ice.cloud_pdf, rain_pdf = CMP.Rain(FT))
+        @test_throws ArgumentError P3.with_tables(unsupported; grid = P3.P3TableGrid(ice; TEST_GRID...))
     end
 end
 

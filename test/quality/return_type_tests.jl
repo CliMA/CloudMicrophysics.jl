@@ -35,15 +35,12 @@ end
 
 @testset "early returns are concretely typed under mixed Dual/plain args" begin
     tps = TDI.TD.Parameters.ThermodynamicsParameters(FT64)
-    mp = CMP.Microphysics2MParams(FT64; with_ice = true, is_limited = true)
-    mpnl = CMP.Microphysics2MParams(FT64; with_ice = true, is_limited = false)
+    mp = CMP.Microphysics2MParams(FT64; with_ice = true)
     sb = mp.warm_rain.seifert_beheng
-    sbnl = mpnl.warm_rain.seifert_beheng
     aps = mp.warm_rain.air_properties
 
     P = typeof
     @test concrete_for_all_mixes(CM2.pdf_rain_parameters, (P(sb.pdf_r),), 3)
-    @test concrete_for_all_mixes(CM2.pdf_rain_parameters, (P(sbnl.pdf_r),), 3)
     @test concrete_for_all_mixes(CM2.pdf_rain_parameters_mass, (P(sb.pdf_r),), 3)
     @test concrete_for_all_mixes(CM2.log_pdf_cloud_parameters_mass, (P(sb.pdf_c),), 3)
     @test concrete_for_all_mixes(CM2.pdf_cloud_parameters_mass, (P(sb.pdf_c),), 3)
@@ -52,7 +49,7 @@ end
     @test concrete_for_all_mixes(CM2.get_size_distribution_bounds, (P(sb.pdf_c),), 3)
     @test concrete_for_all_mixes(CM2.autoconversion, (P(sb.acnv), P(sb.pdf_c)), 4)
     @test concrete_for_all_mixes(CM2.accretion, (P(sb),), 4)
-    @test concrete_for_all_mixes(CM2.cloud_liquid_self_collection, (P(sb.acnv), P(sb.pdf_c)), 3)
+    @test concrete_for_all_mixes(CM2.cloud_liquid_self_collection, (P(sb.acnv), P(sb.pdf_c)), 4)
     @test concrete_for_all_mixes(CM2.rain_self_collection, (P(sb.pdf_r), P(sb.self)), 3)
     @test concrete_for_all_mixes(CM2.rain_breakup, (P(sb.pdf_r), P(sb.brek)), 4)
     @test concrete_for_all_mixes(CM2.rain_self_collection_and_breakup, (P(sb),), 3)
@@ -129,18 +126,17 @@ end
         )
     end
     X2 = MS.WarmRain2M{FT64}
-    for mp2_ms in (mp, mpnl),
-        constraint in (MS.FixedDensityEnergy(), MS.FixedPressureEnthalpy())
+    for constraint in (MS.FixedDensityEnergy(), MS.FixedPressureEnthalpy())
 
         @test concrete_for_all_mixes(
             MS.coupled_step,
-            (P(MS.Microphysics2Moment()), P(constraint), P(mp2_ms), P(tps)), 3;
+            (P(MS.Microphysics2Moment()), P(constraint), P(mp), P(tps)), 3;
             post = (X2, X2, X2, FT64, Int),
         )
         # Dual Δt with plain state arguments
         rts_dt = Base.return_types(
             MS.coupled_step,
-            Tuple{P(MS.Microphysics2Moment()), P(constraint), P(mp2_ms), P(tps), FT64, FT64, FT64, X2, X2, X2, D8, Int},
+            Tuple{P(MS.Microphysics2Moment()), P(constraint), P(mp), P(tps), FT64, FT64, FT64, X2, X2, X2, D8, Int},
         )
         @test length(rts_dt) >= 1 && all(isconcretetype, rts_dt)
     end

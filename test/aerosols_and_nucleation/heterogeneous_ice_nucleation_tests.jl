@@ -416,12 +416,37 @@ function test_heterogeneous_ice_nucleation(FT)
         TT.@test eltype(r_active.∂ₜq_frz) == FT
     end
 
+    TT.@testset "Bigg freezing outside the bounds of the mean mass" begin
+        toml_dict = CP.create_toml_dict(FT)
+        rf = CMP.RainFreezing(toml_dict)
+        T = TDI.TD.Parameters.T_freeze(tps) - FT(20)
+        ρ = FT(1)
+        # rain below xr_min, cloud above xc_max: the mass rate is that of the bounded distribution with the
+        # number N̄, and the number rate is its loss applied to the particles of the state, (N / N̄) ∂ₜN̄
+        for (pdf, q, N) in ((CMP.RainParticlePDF_SB2006(toml_dict), FT(1e-4), FT(1e8)),
+            (CMP.CloudParticlePDF_SB2006(toml_dict), FT(1e-3), FT(1e5)))
+            N̄ = CM.Microphysics2M.bounded_number(pdf, q, ρ, N)
+            TT.@test !isapprox(N / N̄, 1; rtol = 0.1)
+            r = CMI_het.liquid_freezing_rate(rf, pdf, tps, q, ρ, N, T)
+            r_b = CMI_het.liquid_freezing_rate(rf, pdf, tps, q, ρ, N̄, T)
+            TT.@test r.∂ₜq_frz > 0
+            TT.@test r.∂ₜq_frz ≈ r_b.∂ₜq_frz rtol = 1e-5
+            TT.@test r.∂ₜn_frz ≈ N / N̄ * r_b.∂ₜn_frz rtol = 1e-5
+            # without number, the mass freezes as the largest mean mass and no particles are lost
+            r_0 = CMI_het.liquid_freezing_rate(rf, pdf, tps, q, ρ, FT(0), T)
+            r_ϵ = CMI_het.liquid_freezing_rate(rf, pdf, tps, q, ρ, FT(1e-20), T)
+            TT.@test r_0.∂ₜq_frz > 0
+            TT.@test r_0.∂ₜq_frz ≈ r_ϵ.∂ₜq_frz rtol = 1e-5
+            TT.@test r_0.∂ₜn_frz == 0
+        end
+    end
+
     TT.@testset "Cloud-droplet immersion freezing (Bigg + cloud PSD)" begin
 
         toml_dict = CP.create_toml_dict(FT)
         rf = CMP.RainFreezing(toml_dict)
         pdf_c = CMP.CloudParticlePDF_SB2006(toml_dict)
-        pdf_r = CMP.RainParticlePDF_SB2006_limited(toml_dict)
+        pdf_r = CMP.RainParticlePDF_SB2006(toml_dict)
         T_freeze = TDI.TD.Parameters.T_freeze(tps)
 
         ρ = FT(1)
@@ -448,10 +473,11 @@ function test_heterogeneous_ice_nucleation(FT)
         TT.@test r_warm.∂ₜn_frz == FT(0)
         TT.@test r_warm.∂ₜq_frz == FT(0)
 
-        # Zero N or q ⇒ both rates zero
+        # Zero N ⇒ no droplets are lost, and the mass freezes as droplets of the largest mean mass;
+        # zero q ⇒ both rates zero
         r_zero_N = CMI_het.liquid_freezing_rate(rf, pdf_c, tps, q_lcl, ρ, FT(0), T_cold)
         TT.@test r_zero_N.∂ₜn_frz == FT(0)
-        TT.@test r_zero_N.∂ₜq_frz == FT(0)
+        TT.@test r_zero_N.∂ₜq_frz > FT(0)
         r_zero_q = CMI_het.liquid_freezing_rate(rf, pdf_c, tps, FT(0), ρ, N_lcl, T_cold)
         TT.@test r_zero_q.∂ₜn_frz == FT(0)
         TT.@test r_zero_q.∂ₜq_frz == FT(0)

@@ -522,7 +522,6 @@ function test_gpu(FT)
 
     # 2-moment microphysics
     SB2006 = CMP.SB2006(FT)
-    SB2006_no_limiters = CMP.SB2006(FT; is_limited = false)
     KK2000 = CMP.KK2000(FT)
     B1994 = CMP.B1994(FT)
     TC1980 = CMP.TC1980(FT)
@@ -868,58 +867,47 @@ function test_gpu(FT)
             TT.@test S_TC1980 ≈ FT(4.7e-6)
         end
 
-        for SB in [SB2006, SB2006_no_limiters]
-            param_types = typeof.((aps, tps, SB, SB2006Vel))
-            data = ntuple(i -> FT, 7)
-            DT = Core.Compiler.return_type(SB2006_2M_kernel, Tuple{param_types..., data...})
-            (; output, ndrange) = setup_output(10, DT)
+        param_types = typeof.((aps, tps, SB2006, SB2006Vel))
+        data = ntuple(i -> FT, 7)
+        DT = Core.Compiler.return_type(SB2006_2M_kernel, Tuple{param_types..., data...})
+        (; output, ndrange) = setup_output(10, DT)
 
-            T = constant_data(FT(290); ndrange)
-            qt = constant_data(FT(7e-3); ndrange)
-            ql = constant_data(FT(2e-3); ndrange)
-            qr = constant_data(FT(5e-4); ndrange)
-            ρ = constant_data(FT(1.2); ndrange)
-            Nl = constant_data(FT(1e8); ndrange)
-            Nr = constant_data(FT(1e7); ndrange)
+        T = constant_data(FT(290); ndrange)
+        qt = constant_data(FT(7e-3); ndrange)
+        ql = constant_data(FT(2e-3); ndrange)
+        qr = constant_data(FT(5e-4); ndrange)
+        ρ = constant_data(FT(1.2); ndrange)
+        Nl = constant_data(FT(1e8); ndrange)
+        Nr = constant_data(FT(1e7); ndrange)
 
-            kernel! = test_2_moment_SB2006_kernel!(backend, work_groups)
-            kernel!(aps, tps, SB, SB2006Vel, output, qt, ql, qr, Nl, Nr, ρ, T; ndrange)
-            out = Array(output)
-            TT.@test allequal(out)
-            tendencies = out[1]
+        kernel! = test_2_moment_SB2006_kernel!(backend, work_groups)
+        kernel!(aps, tps, SB2006, SB2006Vel, output, qt, ql, qr, Nl, Nr, ρ, T; ndrange)
+        out = Array(output)
+        TT.@test allequal(out)
+        tendencies = out[1]
 
-            (; lcl_aconv_scoll, accr, rain_scoll, rain_vel, rain_evap, num_mass_limit) =
-                tendencies
+        (; lcl_aconv_scoll, accr, rain_scoll, rain_vel, rain_evap, num_mass_limit) =
+            tendencies
 
-            TT.@test isapprox(lcl_aconv_scoll.au.dq_lcl_dt, FT(-5.742569998787898e-7), rtol = 1e-6)
-            TT.@test isapprox(lcl_aconv_scoll.au.dN_lcl_dt, FT(-5300.833845034984), rtol = 1e-6)
-            TT.@test isapprox(lcl_aconv_scoll.au.dq_rai_dt, FT(5.742569998787898e-7), rtol = 1e-6)
-            TT.@test isapprox(lcl_aconv_scoll.au.dN_rai_dt, FT(2650.416922517492), rtol = 1e-6)
-            TT.@test isapprox(lcl_aconv_scoll.sc, FT(-33859.96615496501), rtol = 1e-6)
-            TT.@test isapprox(accr.dq_lcl_dt, FT(-6.358926e-6), rtol = 1e-6)
-            TT.@test isapprox(accr.dN_lcl_dt, FT(-317946.28), rtol = 1e-6)
-            TT.@test isapprox(accr.dq_rai_dt, FT(6.358926e-6), rtol = 1e-6)
-            TT.@test isapprox(accr.dN_rai_dt, FT(0.0), rtol = 1e-6)
-            if SB == SB2006
-                TT.@test isapprox(rain_scoll.sc, FT(-21187.494), rtol = 1e-6)
-                TT.@test isapprox(rain_scoll.br, FT(14154.027), rtol = 1e-6)
-                TT.@test isapprox(rain_vel[1], FT(0.9868878), rtol = 1e-6)
-                TT.@test isapprox(rain_vel[2], FT(4.517734), rtol = 1e-6)
-                TT.@test isapprox(rain_evap.∂ₜρn_rai, FT(-260791.30068415933), rtol = 1e-6)
-                TT.@test isapprox(rain_evap.∂ₜq_rai, FT(-0.003709529301871412), rtol = 1e-6)
-            end
-            if SB == SB2006_no_limiters
-                TT.@test isapprox(rain_scoll.sc, FT(-40447.855), rtol = 1e-6)
-                TT.@test isapprox(rain_scoll.br, FT(0), rtol = 1e-6)
-                TT.@test isapprox(rain_vel[1], FT(2.6429e-3), rtol = 1e-4)
-                TT.@test isapprox(rain_vel[2], FT(0.1149338), rtol = 1e-5)
-                TT.@test isapprox(rain_evap.∂ₜρn_rai, FT(-56716.556198709244), rtol = 1e-6)
-                TT.@test isapprox(rain_evap.∂ₜq_rai, FT(-0.00010034697555076008), rtol = 1e-6)
-            end
-            # combined mass-limit tendency (specific): the x_min bound is active,
-            # equal to the old volumetric decrease divided by ρ = 1.2
-            TT.@test isapprox(num_mass_limit, FT(-7.692307e4 / 1.2), rtol = 1e-5)
-        end
+        TT.@test isapprox(lcl_aconv_scoll.au.dq_lcl_dt, FT(-5.742569998787898e-7), rtol = 1e-6)
+        TT.@test isapprox(lcl_aconv_scoll.au.dN_lcl_dt, FT(-5300.833845034984), rtol = 1e-6)
+        TT.@test isapprox(lcl_aconv_scoll.au.dq_rai_dt, FT(5.742569998787898e-7), rtol = 1e-6)
+        TT.@test isapprox(lcl_aconv_scoll.au.dN_rai_dt, FT(2650.416922517492), rtol = 1e-6)
+        TT.@test isapprox(lcl_aconv_scoll.sc, FT(-33859.96615496501), rtol = 1e-6)
+        TT.@test isapprox(accr.dq_lcl_dt, FT(-6.358926e-6), rtol = 1e-6)
+        TT.@test isapprox(accr.dN_lcl_dt, FT(-317946.28), rtol = 1e-6)
+        TT.@test isapprox(accr.dq_rai_dt, FT(6.358926e-6), rtol = 1e-6)
+        TT.@test isapprox(accr.dN_rai_dt, FT(0.0), rtol = 1e-6)
+        # mean drop mass 6e-11 kg < xr_min
+        TT.@test isapprox(rain_scoll.sc, FT(-38841.729), rtol = 1e-6)
+        TT.@test isapprox(rain_scoll.br, FT(0), rtol = 1e-6)
+        TT.@test isapprox(rain_vel[1], FT(0.020535688), rtol = 1e-5)
+        TT.@test isapprox(rain_vel[2], FT(0.40780485), rtol = 1e-5)
+        TT.@test isapprox(rain_evap.∂ₜρn_rai, FT(-148920.489), rtol = 1e-6)
+        TT.@test isapprox(rain_evap.∂ₜq_rai, FT(-4.3295623e-5), rtol = 1e-6)
+        # combined mass-limit tendency (specific): the x_min bound is active,
+        # equal to the old volumetric decrease divided by ρ = 1.2
+        TT.@test isapprox(num_mass_limit, FT(-7.692307e4 / 1.2), rtol = 1e-5)
     end
 
     TT.@testset "Common Kernels" begin
@@ -1124,7 +1112,7 @@ function test_gpu(FT)
             (; output, ndrange) = setup_output(1, DT)
 
             rf = CMP.RainFreezing(CP.create_toml_dict(FT))
-            pdf_r = CMP.RainParticlePDF_SB2006_limited(CP.create_toml_dict(FT))
+            pdf_r = CMP.RainParticlePDF_SB2006(CP.create_toml_dict(FT))
             T_freeze = TDI.TD.Parameters.T_freeze(tps)
 
             q = ArrayType([FT(1e-4)])

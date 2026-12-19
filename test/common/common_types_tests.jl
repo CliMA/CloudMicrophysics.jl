@@ -50,7 +50,7 @@ function test_common_types_broadcasts(FT)
         CMP.AccrTC1980{FT},
         CMP.LD2004{FT},
         CMP.VarTimescaleAcnv{FT},
-        CMP.RainParticlePDF_SB2006,
+        CMP.RainParticlePDF_SB2006{FT},
         CMP.CloudParticlePDF_SB2006{FT},
         CMP.AcnvSB2006{FT},
         CMP.AccrSB2006{FT},
