@@ -167,9 +167,9 @@ A new table group needs
 2. a point function, and its entry in [`P3Scheme.table_groups`](@ref) with `logs` and `inner`,
 3. a method of the process function for [`P3Scheme.TabulatedP3State`](@ref) that reads the group with [`P3Scheme.lookup`](@ref),
 4. the parameters of the new integrals in `table_fingerprint`, if the existing ones do not cover them,
-5. a test against the quadrature in `test/p3_tables_tests.jl`, and the errors of the new quantities in `test/p3_tables_accuracy.jl`.
+5. a test against the quadrature in `test/microphysics/p3_tables_tests.jl`, and the errors of the new quantities in `test/microphysics/p3_tables_accuracy.jl`.
 
-`test/p3_tables_accuracy.jl` also measures the errors of a proposed grid, which helps to choose the numbers of points.
+`test/microphysics/p3_tables_accuracy.jl` also measures the errors of a proposed grid, which helps to choose the numbers of points.
 
 ### Inverse slope table
 

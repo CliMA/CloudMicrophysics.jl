@@ -52,8 +52,6 @@ function test_H2SO4_soln_saturation_vapor_pressure(FT)
 
         T_warm = FT(225.0)
         T_cold = FT(200.0)
-        T_too_warm = FT(240)
-        T_too_cold = FT(180)
         x_sulph = FT(0.1)
 
         # Note: @assert removed for GPU compatibility - T bounds no longer throw
@@ -212,6 +210,60 @@ function test_volume_sphere(FT)
     end
 end
 
+function test_thermodynamics_interface(FT)
+    tps = TDI.TD.Parameters.ThermodynamicsParameters(FT)
+    TT.@testset "ThermodynamicsInterface helpers" begin
+        T, ρ, p = FT(280), FT(1.1), FT(9e4)
+        q_lcl, q_icl, q_rai, q_sno = FT(4e-4), FT(1e-4), FT(2e-4), FT(1e-4)
+        q_liq, q_ice = q_lcl + q_rai, q_icl + q_sno
+        q_tot = FT(8e-3)
+
+        # Constants, latent heats, and heat capacities
+        TT.@test TDI.grav(tps) > FT(0) && TDI.T_freeze(tps) > FT(270)
+        TT.@test TDI.Rᵥ(tps) > TDI.Rd(tps) > FT(0)
+        TT.@test TDI.Rd_over_Rv(tps) ≈ TDI.Rd(tps) / TDI.Rᵥ(tps)
+        TT.@test TDI.Lₛ(tps, T) ≈ TDI.Lᵥ(tps, T) + TDI.Lf(tps, T)
+        TT.@test TDI.Rₘ(tps, q_tot, q_liq, q_ice) > TDI.Rd(tps)
+        TT.@test TDI.cpₘ(tps, q_tot, q_liq, q_ice) > FT(0)
+        TT.@test TDI.cp_l(tps) >= TDI.cv_l(tps) > FT(0)
+
+        # Internal energies and liquid fraction
+        TT.@test TDI.internal_energy_liquid(tps, T) > TDI.internal_energy_ice(tps, T)
+        TT.@test TDI.liquid_fraction(tps, T, q_lcl, q_icl) ≈ q_lcl / (q_lcl + q_icl)
+
+        # Clamped `q_vap` (3-arg and 5-arg), pressure/density helpers, and RH conversion
+        TT.@test TDI.q_vap(q_tot, q_liq, q_ice) ≈ q_tot - q_liq - q_ice
+        TT.@test TDI.q_vap(q_tot, q_lcl, q_icl, q_rai, q_sno) ≈ q_tot - q_liq - q_ice
+        TT.@test TDI.q_vap(FT(1e-4), q_liq, q_ice) === zero(FT)
+        TT.@test TDI.q_vap(FT(1e-4), q_lcl, q_icl, q_rai, q_sno) === zero(FT)
+        q_v = TDI.q_vap(q_tot, q_liq, q_ice)
+        p_v = TDI.q2p(tps, T, ρ, q_v)
+        TT.@test p_v ≈ q_v * ρ * TDI.Rᵥ(tps) * T
+        TT.@test TDI.air_density(tps, T, p, q_tot, q_liq, q_ice) ≈ p / (TDI.Rₘ(tps, q_tot, q_liq, q_ice) * T)
+        ρ_dry_sat = TDI.air_density(tps, T, p, FT(0), FT(0), FT(0))
+        TT.@test TDI.q_vap_from_RH_over_liquid(tps, p, T, FT(0)) == zero(FT)
+        TT.@test TDI.q_vap_from_RH_over_liquid(tps, p, T, FT(1)) > FT(0)
+        TT.@test ρ_dry_sat > FT(0)
+
+        # `thermo::NamedTuple` saturation overloads with and without precomputed `p_sat_*`
+        th_plain = (; ρ, T)
+        th_cached = (;
+            ρ,
+            T,
+            p_sat_liq = TDI.saturation_vapor_pressure_over_liquid(tps, T),
+            p_sat_ice = TDI.saturation_vapor_pressure_over_ice(tps, T),
+        )
+        TT.@test TDI.saturation_vapor_specific_content_over_liquid(tps, th_plain) ==
+                 TDI.saturation_vapor_specific_content_over_liquid(tps, th_cached) ==
+                 TDI.saturation_vapor_specific_content_over_liquid(tps, T, ρ)
+        TT.@test TDI.saturation_vapor_specific_content_over_ice(tps, th_plain) ==
+                 TDI.saturation_vapor_specific_content_over_ice(tps, th_cached) ==
+                 TDI.saturation_vapor_specific_content_over_ice(tps, T, ρ)
+        TT.@test TDI.supersaturation_over_liquid(tps, FT(1e-5), q_liq, q_ice, ρ, T) == -one(FT)
+        TT.@test TDI.supersaturation_over_ice(tps, FT(1e-5), q_liq, q_ice, ρ, T) == -one(FT)
+    end
+end
+
 TT.@testset "Common Functions Tests ($FT)" for FT in (Float64, Float32)
     test_H2SO4_soln_saturation_vapor_pressure(FT)
     test_a_w_xT(FT)
@@ -219,5 +271,6 @@ TT.@testset "Common Functions Tests ($FT)" for FT in (Float64, Float32)
     test_a_w_ice(FT)
     test_Chen_coefficients(FT)
     test_volume_sphere(FT)
+    test_thermodynamics_interface(FT)
 end
 nothing

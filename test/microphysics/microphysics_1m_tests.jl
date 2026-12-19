@@ -253,9 +253,9 @@ function test_microphysics1M(FT)
         TT.@test q_lcl_threshold == mp.process_params.rain_autoconversion.q_threshold_slow
         TT.@test τ_acnv_rai == mp.process_params.rain_autoconversion.τ_slow
 
-        micro_s = (; q_tot = FT(0), q_lcl = FT(0.5) * q_lcl_threshold,
+        micro_s = (; q_tot = FT(1e-2), q_lcl = FT(0.5) * q_lcl_threshold,
             q_icl = FT(0), q_rai = FT(0), q_sno = FT(0))
-        micro_b = (; q_tot = FT(0), q_lcl = FT(1.5) * q_lcl_threshold,
+        micro_b = (; q_tot = FT(1e-2), q_lcl = FT(1.5) * q_lcl_threshold,
             q_icl = FT(0), q_rai = FT(0), q_sno = FT(0))
         thermo = (; ρ = FT(1), T = FT(280), w = FT(0))
 
@@ -274,7 +274,7 @@ function test_microphysics1M(FT)
         TT.@test τ_slow == τ_fast == FT(1000)
         TT.@test q_threshold_slow == q_threshold_fast == FT(5e-4)
         q_lcl = FT(1.5e-3)
-        micro = (; q_tot = FT(0), q_lcl, q_icl = FT(0), q_rai = FT(0), q_sno = FT(0))
+        micro = (; q_tot = FT(1e-2), q_lcl, q_icl = FT(0), q_rai = FT(0), q_sno = FT(0))
         ref = CMC.logistic_function_integral(q_lcl, q_threshold_fast, k) / τ_fast
         for w in (FT(0), FT(0.5), FT(-2), FT(10))
             TT.@test CM1.conv_q_lcl_to_q_rai(opt, mp_c, tps, micro, (; ρ = FT(1), T = FT(280), w)) == ref
@@ -302,7 +302,7 @@ function test_microphysics1M(FT)
         q_lcl = FT(2e-3)
         N_d = mp_2m.process_params.rain_autoconversion.Nc
         (; τ, α) = mp_2m.process_params.rain_autoconversion
-        micro = (; q_tot = FT(0), q_lcl, q_icl = FT(0), q_rai = FT(0), q_sno = FT(0))
+        micro = (; q_tot = FT(1e-2), q_lcl, q_icl = FT(0), q_rai = FT(0), q_sno = FT(0))
         rate = CM1.conv_q_lcl_to_q_rai(mp_2m.processes.rain_autoconversion, mp_2m, tps, micro, thermo)
         TT.@test rate > FT(0)
         # Rate should match the formula: q_lcl / (τ * (N_d / 1e8)^α)
@@ -493,7 +493,7 @@ function test_microphysics1M(FT)
         TT.@test τ_slow > τ_fast > FT(0)
         TT.@test q_threshold_slow > q_threshold_fast > FT(0)
         th(w) = (; ρ = FT(1), T = FT(280), w = FT(w))
-        mic(q) = (; q_tot = FT(0), q_lcl = FT(q), q_icl = FT(0), q_rai = FT(0), q_sno = FT(0))
+        mic(q) = (; q_tot = max(FT(1e-2), FT(q)), q_lcl = FT(q), q_icl = FT(0), q_rai = FT(0), q_sno = FT(0))
         rate(q, w) = CM1.conv_q_lcl_to_q_rai(opt, mp_vd, tps, mic(q), th(w))
 
         # zero cloud liquid → zero rate for any w
@@ -610,7 +610,7 @@ function test_microphysics1M(FT)
 
         # Below threshold → rate near zero (uses logistic smoothing)
         q_icl_small = FT(0.5) * q_icl_threshold
-        micro_s = (; q_tot = FT(0), q_lcl = FT(0), q_icl = q_icl_small, q_rai = FT(0), q_sno = FT(0))
+        micro_s = (; q_tot = FT(5e-3), q_lcl = FT(0), q_icl = q_icl_small, q_rai = FT(0), q_sno = FT(0))
         thermo_s = (; ρ = FT(1), T = FT(250))
         TT.@test CM1.conv_q_icl_to_q_sno(
             mp.processes.snow_autoconversion, mp, tps, micro_s, thermo_s,
@@ -618,7 +618,7 @@ function test_microphysics1M(FT)
 
         # Above threshold → positive rate
         q_icl_big = FT(1.5) * q_icl_threshold
-        micro_b = (; q_tot = FT(0), q_lcl = FT(0), q_icl = q_icl_big, q_rai = FT(0), q_sno = FT(0))
+        micro_b = (; q_tot = FT(5e-3), q_lcl = FT(0), q_icl = q_icl_big, q_rai = FT(0), q_sno = FT(0))
         TT.@test CM1.conv_q_icl_to_q_sno(
             mp.processes.snow_autoconversion, mp, tps, micro_b, thermo_s,
         ) ≈ FT(0.5) * q_icl_threshold / τ_acnv_sno atol =
@@ -643,7 +643,7 @@ function test_microphysics1M(FT)
         qₗ = FT(2e-3)
         qᵢ = FT(1e-3)
         qₜ = qᵥ + qₗ + qᵢ + qᵣ + qₛ
-        T = T_freeze + FT(30)
+        T = T_freeze + FT(2)
         micro = (; q_tot = qₜ, q_lcl = qₗ, q_icl = qᵢ, q_rai = qᵣ, q_sno = qₛ)
         thermo = (; ρ, T)
         TT.@test CM1.conv_q_icl_to_q_sno(mp_ss.processes.snow_autoconversion, mp_ss, tps, micro, thermo) ==
@@ -819,11 +819,11 @@ function test_microphysics1M(FT)
                  FT(1.4150106417043544e-6)
 
         # CloudIceRainAccretion: scalar, matches internal kernel
-        TT.@test CM1.accretion(mp.processes.cloud_ice_rain_accretion, mp, tps, micro, thermo_warm) ≈
+        TT.@test CM1.accretion(mp.processes.cloud_ice_rain_accretion, mp, tps, micro, thermo_cold) ≈
                  FT(1.768763302130443e-6)
 
         # CloudIceSnowAccretion: scalar, matches internal kernel
-        TT.@test CM1.accretion(mp.processes.cloud_ice_snow_accretion, mp, tps, micro, thermo_warm) ≈
+        TT.@test CM1.accretion(mp.processes.cloud_ice_snow_accretion, mp, tps, micro, thermo_cold) ≈
                  FT(2.453070979562392e-7)
 
         # CloudLiquidSnowAccretion: NamedTuple (; S_accr, S_melt)
@@ -1027,7 +1027,7 @@ function test_microphysics1M(FT)
         T = T_freeze + FT(2)
         ρ = FT(1.2)
         q_sno = FT(1e-4)
-        micro_sno = (; q_tot = FT(0), q_lcl = FT(0), q_icl = FT(0), q_rai = FT(0), q_sno)
+        micro_sno = (; q_tot = FT(1e-2), q_lcl = FT(0), q_icl = FT(0), q_rai = FT(0), q_sno)
         thermo_sno = (; ρ, T)
         (melt_rate) = CM1.conv_q_sno_to_q_rai(CMP.SnowMelt(), mp, tps, micro_sno, thermo_sno)
         TT.@test melt_rate ≈ FT(9.516553267013085e-6)
@@ -1036,7 +1036,7 @@ function test_microphysics1M(FT)
         T = T_freeze + FT(2)
         ρ = FT(1.2)
         q_sno = FT(0)
-        micro_sno = (; q_tot = FT(0), q_lcl = FT(0), q_icl = FT(0), q_rai = FT(0), q_sno)
+        micro_sno = (; q_tot = FT(1e-2), q_lcl = FT(0), q_icl = FT(0), q_rai = FT(0), q_sno)
         thermo_sno = (; ρ, T)
         TT.@test CM1.conv_q_sno_to_q_rai(CMP.SnowMelt(), mp, tps, micro_sno, thermo_sno) ≈
                  FT(0)
@@ -1045,7 +1045,7 @@ function test_microphysics1M(FT)
         T = T_freeze - FT(2)
         ρ = FT(1.2)
         q_sno = FT(1e-4)
-        micro_sno = (; q_tot = FT(0), q_lcl = FT(0), q_icl = FT(0), q_rai = FT(0), q_sno)
+        micro_sno = (; q_tot = FT(1e-2), q_lcl = FT(0), q_icl = FT(0), q_rai = FT(0), q_sno)
         thermo_sno = (; ρ, T)
         TT.@test CM1.conv_q_sno_to_q_rai(CMP.SnowMelt(), mp, tps, micro_sno, thermo_sno) ≈
                  FT(0)
@@ -1062,13 +1062,13 @@ function test_microphysics1M(FT)
         mp_melt = CMP.Microphysics1MParams(FT;
             cloud_ice_melt = CMP.CloudIceMelt(),
         )
-        micro = (; q_tot = FT(0), q_lcl = FT(0), q_icl, q_rai = FT(0), q_sno = FT(0))
+        micro = (; q_tot = FT(1e-2), q_lcl = FT(0), q_icl, q_rai = FT(0), q_sno = FT(0))
         thermo = (; ρ, T)
         melt_rate = CM1.conv_q_icl_to_q_lcl(CMP.CloudIceMelt(), mp_melt, tps, micro, thermo)
         TT.@test melt_rate > 0
 
         # no cloud ice → no melt
-        micro_0 = (; q_tot = FT(0), q_lcl = FT(0), q_icl = FT(0), q_rai = FT(0), q_sno = FT(0))
+        micro_0 = (; q_tot = FT(1e-2), q_lcl = FT(0), q_icl = FT(0), q_rai = FT(0), q_sno = FT(0))
         TT.@test CM1.conv_q_icl_to_q_lcl(CMP.CloudIceMelt(), mp_melt, tps, micro_0, thermo) ≈ FT(0)
 
         # T < T_freeze → no melt
@@ -1077,8 +1077,8 @@ function test_microphysics1M(FT)
 
         # more ice → higher melt rate
         thermo_warm = (; ρ, T = T_freeze + FT(5))
-        micro_s = (; q_tot = FT(0), q_lcl = FT(0), q_icl = FT(1e-5), q_rai = FT(0), q_sno = FT(0))
-        micro_l = (; q_tot = FT(0), q_lcl = FT(0), q_icl = FT(1e-3), q_rai = FT(0), q_sno = FT(0))
+        micro_s = (; q_tot = FT(1e-2), q_lcl = FT(0), q_icl = FT(1e-5), q_rai = FT(0), q_sno = FT(0))
+        micro_l = (; q_tot = FT(1e-2), q_lcl = FT(0), q_icl = FT(1e-3), q_rai = FT(0), q_sno = FT(0))
         rate_small = CM1.conv_q_icl_to_q_lcl(CMP.CloudIceMelt(), mp_melt, tps, micro_s, thermo_warm)
         rate_large = CM1.conv_q_icl_to_q_lcl(CMP.CloudIceMelt(), mp_melt, tps, micro_l, thermo_warm)
         TT.@test rate_large > rate_small

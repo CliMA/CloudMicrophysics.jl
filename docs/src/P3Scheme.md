@@ -983,7 +983,7 @@ The other coordinates keep their derivatives through the interpolation, so the d
 ### Accuracy
 
 On the default grid, the 99th percentile of the relative error against Gauss-Legendre quadrature of order 16 is at most 3% for most rates, and 6% for the rime volume collected from cloud.
-The script `test/p3_tables_accuracy.jl` measures and prints the errors of every rate, for the default grid or for any other grid.
+The script `test/microphysics/p3_tables_accuracy.jl` measures and prints the errors of every rate, for the default grid or for any other grid.
 
 ## Acknowledgments
 

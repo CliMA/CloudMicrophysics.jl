@@ -29,8 +29,7 @@ d_ln_phi_acc_d_ln_τ(
 ) where {FT <: AbstractFloat} = (c * τ0) / (τ + τ0)
 
 
-TT.@testset "precipitation_susceptibility_SB2006" begin
-    FT = Float64
+TT.@testset "precipitation_susceptibility_SB2006 ($FT)" for FT in (Float64, Float32)
     sb2006 = CMP.SB2006(FT)
 
     q_lcl = FT(0.5e-3)
@@ -38,9 +37,9 @@ TT.@testset "precipitation_susceptibility_SB2006" begin
     q_rai = FT(1e-5)
     ρ = FT(1)
 
-    τ = FT(1) - q_lcl / (q_lcl + q_rai)
+    τ = q_rai / (q_lcl + q_rai)
 
-    aut_rates = CMPS.precipitation_susceptibility_autoconversion(
+    aut_rates = TT.@inferred CMPS.precipitation_susceptibility_autoconversion(
         sb2006,
         q_lcl,
         q_rai,
@@ -48,7 +47,7 @@ TT.@testset "precipitation_susceptibility_SB2006" begin
         N_lcl,
     )
 
-    acc_rates = CMPS.precipitation_susceptibility_accretion(
+    acc_rates = TT.@inferred CMPS.precipitation_susceptibility_accretion(
         sb2006,
         q_lcl,
         q_rai,
@@ -56,15 +55,30 @@ TT.@testset "precipitation_susceptibility_SB2006" begin
         N_lcl,
     )
 
-    TT.@test aut_rates.d_ln_pp_d_ln_N_lcl ≈ -2
+    TT.@test aut_rates.d_ln_pp_d_ln_q_lcl isa FT
+    TT.@test acc_rates.d_ln_pp_d_ln_q_lcl isa FT
+    TT.@test aut_rates.d_ln_pp_d_ln_N_lcl ≈ FT(-2)
+    TT.@test aut_rates.d_ln_pp_d_ln_N_rai == zero(FT)
     TT.@test aut_rates.d_ln_pp_d_ln_q_lcl ≈
              4 - (1 - τ) * d_ln_phi_au_d_ln_τ(sb2006.acnv, τ)
     TT.@test aut_rates.d_ln_pp_d_ln_q_rai ≈
              (1 - τ) * d_ln_phi_au_d_ln_τ(sb2006.acnv, τ)
 
+    TT.@test acc_rates.d_ln_pp_d_ln_N_lcl == zero(FT)
+    TT.@test acc_rates.d_ln_pp_d_ln_N_rai == zero(FT)
     TT.@test acc_rates.d_ln_pp_d_ln_q_lcl ≈
              1 - (1 - τ) * d_ln_phi_acc_d_ln_τ(sb2006.accr, τ)
     TT.@test acc_rates.d_ln_pp_d_ln_q_rai ≈
              1 + (1 - τ) * d_ln_phi_acc_d_ln_τ(sb2006.accr, τ)
+
+    # Trace-rain initiation limit (`τ -> 0`, `q_rai << q_lcl`) and saturated mean droplet mass (`ρ q_lcl / N_lcl > x_star`)
+    q_rai_trace = FT(1e-10)
+    N_lcl_sparse = FT(1e6) # ρ q_lcl / N_lcl = 5e-10 > x_star = 2.6e-10 -> xc clamped at x_star
+    τ_trace = q_rai_trace / (q_lcl + q_rai_trace)
+    aut_sat = TT.@inferred CMPS.precipitation_susceptibility_autoconversion(
+        sb2006, q_lcl, q_rai_trace, ρ, N_lcl_sparse,
+    )
+    TT.@test aut_sat.d_ln_pp_d_ln_N_lcl == zero(FT)
+    TT.@test aut_sat.d_ln_pp_d_ln_q_lcl ≈ 2 - (1 - τ_trace) * d_ln_phi_au_d_ln_τ(sb2006.acnv, τ_trace)
 end
 nothing

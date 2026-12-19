@@ -326,7 +326,7 @@ function get_distribution_logλ(particles, ρq_ice, ρn_ice)
 
     # A fixed budget instead of a tolerance bounds the GPU cost. 18 iterations reach the rounding
     # floor of `logLdivN` in both precisions, including the flat stretch and the knee of the
-    # `μ` ramp; `test/p3_tests.jl` asserts the residual.
+    # `μ` ramp; `test/microphysics/p3_tests.jl` asserts the residual.
     maxiters = 18
     sol = RS.find_zero(
         shape_problem,

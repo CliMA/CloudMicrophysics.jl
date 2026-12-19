@@ -11,6 +11,7 @@ import CloudMicrophysics.DistributionTools as DT
 import CloudMicrophysics.P3Scheme as P3
 import CloudMicrophysics.Common as CO
 import CloudMicrophysics.Utilities as UT
+import CloudMicrophysics.Nucleation as HN
 import CloudMicrophysics.ThermodynamicsInterface as TDI
 import ForwardDiff as FD
 
@@ -72,6 +73,8 @@ end
     )
     @test concrete_for_all_mixes(CO.logistic_function_integral, (), 3)
     @test concrete_for_all_mixes(UT._regularised_ratio, (), 3)
+    @test concrete_for_all_mixes(HN.apparent_nucleation_rate, (), 5)
+    @test concrete_for_all_mixes(HN.apparent_nucleation_rate, (), 6)
     @test concrete_for_all_mixes(
         CMNonEq.τ_relax,
         (P(CMP.CloudIce(FT64)), P(CMP.AirProperties(FT64)), P(CMP.Frostenberg2023(FT64))), 3,
@@ -104,11 +107,18 @@ end
         @test n_zero(D8(1e-4)) isa D8  # zero branch, Dual node
     end
 
-    # MicrophysicsSolvers coupled_step across cloud-formation configs and constraints
+    # MicrophysicsSolvers 1M and 2M coupled_step across vapor/limiter configs and constraints
     Q1 = MS.Condensates1M{FT64}
     for mp1_ms in (
             CMP.Microphysics1MParams(FT64),
             CMP.Microphysics1MParams(FT64; cloud_liquid_formation = nothing, cloud_ice_formation = nothing),
+            CMP.Microphysics1MParams(
+                FT64;
+                cloud_liquid_formation = nothing,
+                cloud_ice_formation = nothing,
+                rain_condensation_evaporation = nothing,
+                snow_deposition_sublimation = nothing,
+            ),
         ),
         constraint in (MS.FixedDensityEnergy(), MS.FixedPressureEnthalpy())
 
@@ -117,6 +127,22 @@ end
             (P(MS.Microphysics1Moment()), P(constraint), P(mp1_ms), P(tps)), 4;
             post = (Q1, Q1, Q1, FT64),
         )
+    end
+    X2 = MS.WarmRain2M{FT64}
+    for mp2_ms in (mp, mpnl),
+        constraint in (MS.FixedDensityEnergy(), MS.FixedPressureEnthalpy())
+
+        @test concrete_for_all_mixes(
+            MS.coupled_step,
+            (P(MS.Microphysics2Moment()), P(constraint), P(mp2_ms), P(tps)), 3;
+            post = (X2, X2, X2, FT64, Int),
+        )
+        # Dual Δt with plain state arguments
+        rts_dt = Base.return_types(
+            MS.coupled_step,
+            Tuple{P(MS.Microphysics2Moment()), P(constraint), P(mp2_ms), P(tps), FT64, FT64, FT64, X2, X2, X2, D8, Int},
+        )
+        @test length(rts_dt) >= 1 && all(isconcretetype, rts_dt)
     end
 end
 
@@ -154,4 +180,74 @@ end
     aps = mp1.air_properties
     @test concrete_for_all_mixes(CMNonEq.ice_number_concentration, (P(fit),), 1)
     @test concrete_for_all_mixes(CMNonEq.τ_relax, (P(ice), P(aps), P(fit)), 3)
+end
+
+@testset "MicrophysicsSolvers - inference and broadcast type stability" begin
+    for FT in (Float32, Float64)
+        tps = TDI.TD.Parameters.ThermodynamicsParameters(FT)
+        N = 10
+
+        mp1 = CMP.Microphysics1MParams(FT)
+        mp1_vd = CMP.Microphysics1MParams(
+            CP.create_toml_dict(FT;
+                override_file = Dict(
+                    "rain_autoconversion_timescale_stratiform_scale" =>
+                        Dict("value" => 14.4, "type" => "float"),
+                    "cloud_liquid_water_specific_humidity_autoconversion_threshold_stratiform_scale" =>
+                        Dict("value" => 2.0, "type" => "float"),
+                ),
+            ),
+        )
+        mp1_kk = CMP.Microphysics1MParams(FT;
+            rain_autoconversion = CMP.KK2000Autoconversion(),
+            cloud_liquid_rain_accretion = CMP.KK2000Accretion(),
+        )
+        mp2_warm = CMP.Microphysics2MParams(FT; with_ice = false)
+
+        ρ = fill(FT(1.2), N)
+        T = fill(FT(280), N)
+        w = fill(FT(3), N)
+        q_tot = fill(FT(0.012), N)
+        Δt = FT(60)
+
+        Q = MS.Condensates1M{FT}
+        X = MS.WarmRain2M{FT}
+        q_1M = Q(1e-3, 1e-4, 1e-4, 1e-4)
+        S_in_1M = Q(0, 0, 1e-6, 1e-6)
+        D_sed_1M = Q(1e-4, 1e-4, 4e-3, 1e-3)
+        x_2M = X(1e-3, 1e8, 1e-4, 1e4)
+        S_in_2M = X(0, 0, 1e-6, 15)
+        D_sed_2M = X(1e-4, 1e-4, 4e-3, 3e-3)
+
+        for constraint in (MS.FixedDensityEnergy(), MS.FixedPressureEnthalpy())
+            for mp in (mp1, mp1_vd, mp1_kk)
+                step_1M = @inferred MS.coupled_step(
+                    MS.Microphysics1Moment(), constraint, mp, tps, ρ[1], T[1], w[1], q_tot[1], q_1M, S_in_1M,
+                    D_sed_1M, Δt,
+                )
+                @test step_1M.q_new isa Q && step_1M.q_out isa Q && step_1M.ΔT isa FT
+            end
+            for passes in (1, 2)
+                step_2M = @inferred MS.coupled_step(
+                    MS.Microphysics2Moment(), constraint, mp2_warm, tps, ρ[1], T[1], q_tot[1], x_2M, S_in_2M,
+                    D_sed_2M, Δt, passes,
+                )
+                @test step_2M.x_new isa X && step_2M.x_out isa X && step_2M.ΔT isa FT
+            end
+        end
+
+        steps_1M = MS.coupled_step.(
+            MS.Microphysics1Moment(), MS.FixedDensityEnergy(), Ref(mp1), Ref(tps), ρ, T, w, q_tot,
+            Ref(q_1M), Ref(S_in_1M), Ref(D_sed_1M), Δt,
+        )
+        @test isconcretetype(eltype(steps_1M))
+        @test eltype(map(s -> s.q_new, steps_1M)) === Q
+
+        steps_2M = MS.coupled_step.(
+            MS.Microphysics2Moment(), MS.FixedDensityEnergy(), Ref(mp2_warm), Ref(tps), ρ, T, q_tot,
+            Ref(x_2M), Ref(S_in_2M), Ref(D_sed_2M), Δt, 2,
+        )
+        @test isconcretetype(eltype(steps_2M))
+        @test eltype(map(s -> s.x_new, steps_2M)) === X
+    end
 end

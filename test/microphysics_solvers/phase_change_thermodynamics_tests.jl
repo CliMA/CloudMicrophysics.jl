@@ -4,8 +4,7 @@ import Random
 
 import CloudMicrophysics.MicrophysicsSolvers as MS
 import CloudMicrophysics.ThermodynamicsInterface as TDI
-
-const TD = TDI.TD
+import CloudMicrophysics.ThermodynamicsInterface.TD as TD
 
 # The temperature change of phase changes under the two thermodynamic
 # constraints of a microphysics step, against Thermodynamics.jl at fixed

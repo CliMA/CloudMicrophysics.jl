@@ -113,6 +113,64 @@ function test_direction_dependent_ice_timescale(FT)
                   MS._joint_vapor_transfers(swapped, constraint, tps, ρ, s.T, s.q_tot, q..., FT(60), thermo, q)
         end
     end
+
+    @testset "WBF corner cases, sink_only reversal, and vapor-limiter α_cap ($FT)" begin
+        T = FT(258)
+        q_sl = TDI.saturation_vapor_specific_content_over_liquid(tps, T, ρ)
+        q_si = TDI.saturation_vapor_specific_content_over_ice(tps, T, ρ)
+        @test q_si < q_sl
+
+        # 1. Classic WBF regime (`q_si < q_vap < q_sl`): liquid evaporates while ice and snow deposit
+        mp_wbf = params_1m_vapor_only(FT)
+        q_wbf = MS.Condensates1M{FT}(8e-4, 1e-4, 0, 2e-4)
+        q_vap_mid = (q_si + q_sl) / 2
+        step_wbf = MS.coupled_step(
+            sm, constraint, mp_wbf, tps, ρ, T, zero(FT), q_vap_mid + sum(q_wbf), q_wbf, zero(q_wbf), zero(q_wbf),
+            FT(60),
+        )
+        @test step_wbf.rates.S_phase_change_vap_lcl < 0
+        @test step_wbf.rates.S_phase_change_vap_icl > 0
+        @test step_wbf.rates.S_phase_change_vap_sno > 0
+
+        # 2. Exhausted liquid pool in WBF: tiny `q_lcl` cannot feed sustained ice deposition over a long step;
+        # `_vapor_limiter_α` engages (`α_cap < 1`) so post-step vapor does not drop below ice saturation.
+        q_thin_liq = MS.Condensates1M{FT}(5e-6, 3e-4, 0, 3e-4)
+        q_vap_near_si = q_si + FT(0.05) * (q_sl - q_si)
+        step_cap = MS.coupled_step(
+            sm, constraint, mp_wbf, tps, ρ, T, zero(FT), q_vap_near_si + sum(q_thin_liq), q_thin_liq,
+            zero(q_thin_liq), zero(q_thin_liq), FT(300),
+        )
+        @test zero(FT) < step_cap.limiters.α_cap < one(FT)
+        q_vap_after = q_vap_near_si - sum(step_cap.q_new - q_thin_liq)
+        q_si_after = TDI.saturation_vapor_specific_content_over_ice(tps, T + step_cap.ΔT, ρ)
+        @test q_vap_after >= FT(0.99) * q_si_after
+
+        # 3. `sink_only` snow (`SublimationOnly`) when liquid evaporation lifts `δᵢ < 0` to `δ̄ᵢ > 0`:
+        # snow may not deposit even after the step-averaged excess over ice turns positive.
+        mp_sub =
+            params_1m_vapor_only(FT; snow_deposition_sublimation = CMP.SublimationOnly(), cloud_ice_formation = nothing)
+        q_lcl_sno = MS.Condensates1M{FT}(1e-3, 0, 0, 5e-4)
+        q_vap_below_si = FT(0.98) * q_si
+        step_sub = MS.coupled_step(
+            sm, constraint, mp_sub, tps, ρ, T, zero(FT), q_vap_below_si + sum(q_lcl_sno), q_lcl_sno,
+            zero(q_lcl_sno), zero(q_lcl_sno), FT(120),
+        )
+        @test step_sub.rates.S_phase_change_vap_lcl < 0
+        @test step_sub.rates.S_phase_change_vap_sno == 0
+
+        # 4. Pool-bounded thin-cloud evaporation (`bounded_l` in `_joint_vapor_transfers`):
+        # trace cloud liquid in dry air over `Δt ≪ τ` evaporates at the pool-bounded rate `-q_lcl / τ`
+        # (setting `D_lcl > 0`) rather than at the unbounded vapor-deficit rate `|δₗ| / (τ Γ)`.
+        q_trace = MS.Condensates1M{FT}(1e-6, 0, 0, 0)
+        q_tot_dry = FT(0.3) * q_sl + sum(q_trace)
+        st_dry = MS._source_state(mp_wbf, tps, ρ, T, zero(FT), q_tot_dry, q_trace...)
+        vsrc = MS._vapor_source_terms(mp_wbf, tps, st_dry)
+        jv =
+            MS._joint_vapor_transfers(vsrc, constraint, tps, ρ, T, q_tot_dry, q_trace..., FT(1), st_dry.thermo, q_trace)
+        τ_lcl = mp_wbf.process_params.cloud_liquid_formation.τ_relax
+        @test jv.D_lcl > 0
+        @test -jv.Δq_lcl ≈ q_trace.q_lcl / τ_lcl * FT(1) rtol = FT(0.05)
+    end
 end
 
 @testset "1M joint relaxation: direction-dependent cloud ice timescale" begin
