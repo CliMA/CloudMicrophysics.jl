@@ -23,15 +23,14 @@ q_sat_liq_2m(tps, T, ρ) = TDI.saturation_vapor_specific_content_over_liquid(tps
 
 "Instantaneous 2-moment warm-rain tendencies `(; dq_lcl_dt, dn_lcl_dt, dq_rai_dt, dn_rai_dt)` for ODE reference integration"
 function warm_rain_ode_tendencies_2m(mp, tps, ρ, T, q_tot, x::MS.WarmRain2M)
-    sb = mp.warm_rain.seifert_beheng
     r = MS._warm_rain_rates_2m(mp.warm_rain, tps, T, q_tot, x.q_lcl, x.q_rai, ρ, x.n_lcl, x.n_rai)
-    ∂ₜn_lcl_numadj = CM2.number_tendency_from_mass_limits(MS._mass_limits_lcl(sb), x.q_lcl, x.n_lcl)
-    ∂ₜn_rai_numadj = CM2.number_tendency_from_mass_limits(MS._mass_limits_rai(sb), x.q_rai, x.n_rai)
     dq_lcl_dt = r.∂ₜq_lcl_cond + r.acnv.dq_lcl_dt + r.accr.dq_lcl_dt
     dq_rai_dt = r.evap.∂ₜq_rai + r.acnv.dq_rai_dt + r.accr.dq_rai_dt
-    dn_lcl_dt = r.acnv.dN_lcl_dt / ρ + r.∂ₜN_lcl_sc / ρ + r.accr.dN_lcl_dt / ρ + ∂ₜn_lcl_numadj
+    # cloud evaporation removes droplets at the mean mass of the state
+    dn_cond_dt = ifelse((r.∂ₜq_lcl_cond < 0) & (x.q_lcl > 0), x.n_lcl / x.q_lcl * r.∂ₜq_lcl_cond, zero(T))
+    dn_lcl_dt = r.acnv.dN_lcl_dt / ρ + r.∂ₜN_lcl_sc / ρ + r.accr.dN_lcl_dt / ρ + dn_cond_dt
     dn_rai_dt =
-        r.evap.∂ₜρn_rai / ρ + r.acnv.dN_rai_dt / ρ + r.∂ₜN_rai_sc / ρ + r.∂ₜN_rai_br / ρ + ∂ₜn_rai_numadj
+        r.evap.∂ₜρn_rai / ρ + r.acnv.dN_rai_dt / ρ + r.∂ₜN_rai_sc / ρ + r.∂ₜN_rai_br / ρ
     return (; dq_lcl_dt, dn_lcl_dt, dq_rai_dt, dn_rai_dt)
 end
 
@@ -139,7 +138,7 @@ end
         for constraint in CELL_2M_CONSTRAINTS, passes in (1, 2), _ in 1:1500
             (; ρ, T, q_vap, q_tot, x, S_in, D_sed, Δt) = random_cell_2m(rng, FT, tps, sb, stokes_vel, sb_vel)
             step = @inferred MS.coupled_step(sm, constraint, mp, tps, ρ, T, q_tot, x, S_in, D_sed, Δt, passes)
-            (; x_new, x_out, ΔT, rates, limiters) = step
+            (; x_new, x_out, ΔT, rates, limiters, x_bound) = step
             (; f_lim) = limiters
             supply = x + S_in * Δt
             scale = max(supply.q_lcl, supply.q_rai) + q_vap
@@ -162,9 +161,9 @@ end
             # the temperature change is that of the change of the liquid under the constraint
             heating = MS.PhaseChangeHeating(constraint, tps, T, q_tot, x.q_lcl + x.q_rai, zero(FT))
             @test isapprox(ΔT, MS.phase_change_ΔT(heating, Δq_cond, zero(FT)); atol = 64 * eps(FT) * T)
-            # numbers: the sinks are decays, and the relaxation toward the limits of the mean particle
-            # mass adds at most the number of the largest particles of the mass at the end of the step
-            @test x_new.n_lcl + x_out.n_lcl <= (supply.n_lcl + x_new.q_lcl / sb.pdf_c.xc_max) * (1 + 16 * eps(FT))
+            # numbers: the sinks are decays; these cells are within the bounds
+            @test x_bound == zero(X)
+            @test x_new.n_lcl + x_out.n_lcl <= supply.n_lcl * (1 + 16 * eps(FT))
             # At fixed density, evaporation does not take a subsaturated cell past saturation beyond the
             # linearization of the saturation in the temperature change of the step.
             n_evaporating += rates.evap < 0
@@ -179,6 +178,127 @@ end
         # measured: at most 0.15% of the deficit at the start of the step (Float32; none in Float64)
         @test maximum(overshoot) < 0.02
     end
+end
+
+@noinline function test_2m_start_bounds(::Type{FT}, tps, mp) where {FT}
+    (; pdf_c, pdf_r) = mp.warm_rain.seifert_beheng
+    X = MS.WarmRain2M{FT}
+    sm = MS.Microphysics2Moment()
+    step(constraint, x, RH, Δt; S_in = zero(X), passes = 1) =
+        MS.coupled_step(sm, constraint, mp, tps, ρ, T, RH * q_sat + x.q_lcl + x.q_rai, x, S_in, zero(X), Δt, passes)
+    ρ, T = FT(1), FT(283)
+    q_sat = q_sat_liq_2m(tps, T, ρ)
+    @testset "numbers at the start of the step ($FT)" for constraint in CELL_2M_CONSTRAINTS
+        # Rain mass without number takes the number of the largest mean drop mass and evaporates in dry air.
+        rain = step(constraint, X(0, 0, 1e-4, 0), FT(0.7), FT(60))
+        @test rain.x_bound.n_rai ≈ FT(1e-4) / pdf_r.xr_max rtol = 8 * eps(FT)
+        @test rain.rates.evap < 0 && rain.x_new.n_rai > 0
+        bounds_r = (; x_min = pdf_r.xr_min, x_max = pdf_r.xr_max)
+        rain_bounded = X(0, 0, 1e-4, CM2.number_bounded_by_mass_limits(bounds_r, FT(1e-4), FT(0)))
+        @test rain.x_new == step(constraint, rain_bounded, FT(0.7), FT(60)).x_new
+        # rain with a mean drop mass above and below its bounds
+        for (x, n̄) in ((X(0, 0, 1e-3, 10), 1e-3 / pdf_r.xr_max), (X(0, 0, 1e-6, 1e6), 1e-6 / pdf_r.xr_min))
+            bounded = step(constraint, x, FT(1), FT(60))
+            @test isapprox(bounded.x_bound.n_rai, n̄ - x.n_rai; atol = 16 * eps(FT) * max(n̄, x.n_rai))
+            x̄ = X(x.q_lcl, x.n_lcl, x.q_rai, CM2.number_bounded_by_mass_limits(bounds_r, x.q_rai, x.n_rai))
+            @test bounded.x_new == step(constraint, x̄, FT(1), FT(60)).x_new
+        end
+        # Cloud mass without number takes the number of the largest mean droplet mass and forms rain.
+        cloud = step(constraint, X(1e-3, 0, 0, 0), FT(1), FT(60))
+        @test cloud.x_bound.n_lcl ≈ FT(1e-3) / pdf_c.xc_max rtol = 8 * eps(FT)
+        @test cloud.rates.acnv > 0 && cloud.x_new.n_lcl > 0
+        bounds_c = (; x_min = pdf_c.xc_min, x_max = pdf_c.xc_max)
+        cloud_bounded = X(1e-3, CM2.number_bounded_by_mass_limits(bounds_c, FT(1e-3), FT(0)), 0, 0)
+        @test cloud.x_new == step(constraint, cloud_bounded, FT(1), FT(60)).x_new
+        # Cloud droplets without mass are removed in dry air and kept in supersaturated air, where they condense.
+        droplets = X(0, 1e8, 0, 0)
+        @test step(constraint, droplets, FT(0.7), FT(10)).x_bound.n_lcl == -FT(1e8)
+        @test step(constraint, droplets, FT(0.7), FT(10)).x_new.n_lcl == 0
+        growing = step(constraint, droplets, FT(1.02), FT(10))
+        @test growing.x_bound == zero(X)
+        @test growing.rates.cond > 0
+        @test growing.x_new.n_lcl ≈ FT(1e8) rtol = 1e-6
+        # Activated droplets keep their number in the next step, in which they still have little mass.
+        Δt = FT(1)
+        activated = step(constraint, zero(X), FT(1.0001), Δt; S_in = X(0, 1e8 / Δt, 0, 0)).x_new
+        @test activated.q_lcl / activated.n_lcl < pdf_c.xc_min
+        next = step(constraint, activated, FT(1.0001), Δt)
+        @test next.x_bound == zero(X)
+        @test next.x_new.n_lcl ≈ activated.n_lcl rtol = 1e-6
+        # Too many raindrops are bounded also in supersaturated air.
+        drops = X(0, 0, 1e-6, 1e6)
+        moist_rain = step(constraint, drops, FT(1.02), FT(10))
+        @test isapprox(moist_rain.x_bound.n_rai, FT(1e-6) / pdf_r.xr_min - drops.n_rai; rtol = 16 * eps(FT))
+        # With two passes, the rain that evaporates in dry air, without and with the inflow and fall-out of a deep cell,
+        # has the mass and the number of many small steps within a factor of 2.
+        rain_cells = ((zero(X), zero(X)), (X(0, 0, 1e-6, 15), X(0, 0, 4e-3, 3e-3)))
+        for (S_in, D_sed) in rain_cells, RH in (FT(0.5), FT(0.9)), Δt in (FT(60), FT(300))
+            cell = (; ρ, T, q_tot = RH * q_sat + FT(1e-4), x = X(0, 0, 1e-4, 1e4), S_in, D_sed)
+            one = cell_steps_2m(constraint, mp, tps, cell, Δt, 1, 2)
+            many = cell_steps_2m(constraint, mp, tps, cell, Δt, 1000)
+            @test 1 / 2 < one.x.q_rai / many.x.q_rai < 2
+            @test 1 / 2 < one.x.n_rai / many.x.n_rai < 2
+        end
+        # Evaporation keeps the mean mass of a cloud, also where the cloud evaporates within the step,
+        # with rain that collects the cloud, with an inflow of cloud at the same mean mass,
+        # and with sedimentation of the number at the rate of the mass.
+        evaporating = (
+            (X(1e-5, 1e8, 0, 0), zero(X), zero(X)),
+            (X(2e-5, 2e8, 1e-3, 1e4), zero(X), zero(X)),
+            (X(1e-6, 1e7, 0, 0), X(1e-9, 1e4, 0, 0), zero(X)),
+            (X(1e-6, 1e7, 0, 0), X(1e-9, 1e4, 0, 0), X(1e-3, 1e-3, 0, 0)),
+        )
+        for (cloud, S_in, D_sed) in evaporating, RH in (FT(0.8), FT(0.999)), Δt in (FT(10), FT(300)), passes in (1, 2)
+            q_tot = RH * q_sat + cloud.q_lcl + cloud.q_rai
+            (; x_new) = MS.coupled_step(sm, constraint, mp, tps, ρ, T, q_tot, cloud, S_in, D_sed, Δt, passes)
+            @test x_new.q_lcl < cloud.q_lcl + S_in.q_lcl * Δt
+            @test x_new.q_lcl / x_new.n_lcl ≈ cloud.q_lcl / cloud.n_lcl rtol = 0.02
+        end
+    end
+    # random cells with numbers outside the bounds: too small or too large by up to 10³, zero, or without mass
+    bounds_c = (; x_min = pdf_c.xc_min, x_max = pdf_c.xc_max)
+    bounds_r = (; x_min = pdf_r.xr_min, x_max = pdf_r.xr_max)
+    @testset "random cells outside the bounds ($FT)" begin
+        rng = Random.MersenneTwister(23)
+        perturb(q, n, mode) = (
+            ifelse(mode == 4, zero(q), q),
+            mode == 2 ? n * FT(10)^(6 * rand(rng) - 3) : ifelse(mode == 3, zero(n), n),
+        )
+        n_bounded = 0
+        for constraint in CELL_2M_CONSTRAINTS, passes in (1, 2), _ in 1:500
+            (; ρ, T, q_vap, x, S_in, D_sed, Δt) =
+                random_cell_2m(
+                    rng,
+                    FT,
+                    tps,
+                    mp.warm_rain.seifert_beheng,
+                    CMP.StokesRegimeVelType(FT),
+                    CMP.SB2006VelType(FT),
+                )
+            (q_lcl, n_lcl) = perturb(x.q_lcl, x.n_lcl, rand(rng, 1:4))
+            (q_rai, n_rai) = perturb(x.q_rai, x.n_rai, rand(rng, 1:4))
+            x = X(q_lcl, n_lcl, q_rai, n_rai)
+            q_tot = q_vap + x.q_lcl + x.q_rai
+            (; x_new, x_out, rates, x_bound) =
+                MS.coupled_step(sm, constraint, mp, tps, ρ, T, q_tot, x, S_in, D_sed, Δt, passes)
+            @test all(isfinite, x_new) && all(>=(0), x_new) && all(>=(0), x_out)
+            sat_excess = q_vap - q_sat_liq_2m(tps, T, ρ)
+            n̄_lcl = CM2.number_bounded_by_mass_limits(bounds_c, x.q_lcl, x.n_lcl, sat_excess)
+            n̄_rai = CM2.number_bounded_by_mass_limits(bounds_r, x.q_rai, x.n_rai)
+            @test isapprox(x_bound.n_lcl, n̄_lcl - x.n_lcl; atol = 16 * eps(FT) * max(n̄_lcl, x.n_lcl))
+            @test isapprox(x_bound.n_rai, n̄_rai - x.n_rai; atol = 16 * eps(FT) * max(n̄_rai, x.n_rai))
+            n_bounded += (x_bound.n_lcl != 0) | (x_bound.n_rai != 0)
+            # the masses change by the inflow, the outflow and the rates of the processes,
+            # and the cloud droplets of the bounded state and of the inflow only decay
+            Δx_mp = x_new - x - S_in * Δt + x_out
+            atol = 64 * eps(FT) * (q_tot + x.q_lcl + x.q_rai + (S_in.q_lcl + S_in.q_rai) * Δt)
+            @test isapprox(Δx_mp.q_lcl, (rates.cond - rates.acnv - rates.accr) * Δt; atol)
+            @test isapprox(Δx_mp.q_rai, (rates.acnv + rates.accr + rates.evap) * Δt; atol)
+            @test x_new.n_lcl + x_out.n_lcl <= (x.n_lcl + x_bound.n_lcl + S_in.n_lcl * Δt) * (1 + 16 * eps(FT))
+        end
+        @test n_bounded > 1000
+    end
+
 end
 
 @noinline function test_2m_dry_heavy_stress(::Type{FT}, tps, mp) where {FT}
@@ -402,13 +522,17 @@ end
         @test without.x_new.n_lcl < step.x_new.n_lcl < without.x_new.n_lcl + activation.n_lcl * 300
         @test step.rates.acnv < without.rates.acnv
         # Activation into an empty supersaturated cell nucleates droplets while condensation forms mass;
-        # into an empty subsaturated cell (`q_new.q_lcl == 0`), `_relax_to_mass_limits` decays number by `exp(-Δt / τ)`.
+        # into an empty subsaturated cell, the droplets stay without mass for the step,
+        # and the bound at the start of the next step removes them.
         Δt_act = FT(120)
         act_sup = MS.coupled_step(sm, FDE, mp, tps, ρ, T, FT(1.03) * q_sat, zero(X), activation, zero(X), Δt_act)
         @test act_sup.x_new.q_lcl > 0 && act_sup.x_new.n_lcl > 0
         act_sub = MS.coupled_step(sm, FDE, mp, tps, ρ, T, FT(0.8) * q_sat, zero(X), activation, zero(X), Δt_act)
         @test act_sub.x_new.q_lcl == 0
-        @test act_sub.x_new.n_lcl ≈ activation.n_lcl * Δt_act * exp(-Δt_act / sb.numadj.τ) rtol = 16 * eps(FT)
+        @test act_sub.x_new.n_lcl ≈ activation.n_lcl * Δt_act rtol = 16 * eps(FT)
+        next = MS.coupled_step(sm, FDE, mp, tps, ρ, T, FT(0.8) * q_sat, act_sub.x_new, zero(X), zero(X), Δt_act)
+        @test next.x_bound.n_lcl == -act_sub.x_new.n_lcl
+        @test next.x_new.n_lcl == 0
     end
 end
 
@@ -522,6 +646,7 @@ function test_cell_step_2m(::Type{FT}) where {FT}
     tps = TDI.TD.Parameters.ThermodynamicsParameters(FT)
     mp = CMP.Microphysics2MParams(FT; with_ice = false)
     test_2m_random_budgets(FT, tps, mp)
+    test_2m_start_bounds(FT, tps, mp)
     test_2m_dry_heavy_stress(FT, tps, mp)
     test_2m_entering_rain(FT, tps, mp)
     test_2m_steady_rain_shaft(FT, tps, mp)
@@ -681,29 +806,31 @@ cell_2m_statistics(errors) = (;
 # The largest error of the numbers with one pass is that of the rain drops
 # of a cloud with rain at saturation without sedimentation in a step of 600 s:
 # in the reference, autoconversion raises their number from 3e3 to 4e4 1/kg within 300 s
-# and self-collection lowers it to 2e4 1/kg, while one pass holds the rates of its start.
-# With two passes, the largest errors of the numbers are those of the cloud droplets
-# of a thin cloud that evaporates in air at 80% within a step of 60 s (shallow cell),
-# whose number the reference lowers by 16%.
+# and self-collection lowers it to 2e4 1/kg, while one pass holds the rates of its start;
+# with two passes, the error of this case is 1.08.
+# With four steps, the largest errors of the numbers are those of the cloud droplets
+# of a cloud with rain in air at 95% without sedimentation:
+# the evaporation removes droplets at the mean mass of the cloud,
+# and the reference lowers their number from 8e7 to 3e7 1/kg within 300 s.
 const CELL_2M_ERRORS = (
     (;
         FixedDensityEnergy = (;
             masses = (; median = (0.0133, 0.00428), mean = (0.0804, 0.0307), max = (0.854, 0.628)),
-            numbers = (; median = (0.0578, 0.0160), mean = (0.282, 0.0572), max = (5.67, 0.466)),
+            numbers = (; median = (0.0465, 0.0101), mean = (0.239, 0.0481), max = (5.67, 0.571)),
         ),
         FixedPressureEnthalpy = (;
             masses = (; median = (0.0248, 0.00503), mean = (0.0829, 0.0316), max = (0.854, 0.628)),
-            numbers = (; median = (0.0566, 0.0161), mean = (0.273, 0.0565), max = (5.67, 0.418)),
+            numbers = (; median = (0.0427, 0.0106), mean = (0.223, 0.0463), max = (5.67, 0.440)),
         ),
     ),
     (;
         FixedDensityEnergy = (;
-            masses = (; median = (0.00501, 0.000508), mean = (0.0298, 0.00507), max = (0.676, 0.219)),
-            numbers = (; median = (0.0153, 0.00155), mean = (0.0859, 0.0140), max = (1.57, 0.255)),
+            masses = (; median = (0.00501, 0.000507), mean = (0.0298, 0.00507), max = (0.676, 0.219)),
+            numbers = (; median = (0.0105, 0.00119), mean = (0.0630, 0.00918), max = (1.08, 0.171)),
         ),
         FixedPressureEnthalpy = (;
-            masses = (; median = (0.00567, 0.000812), mean = (0.0332, 0.00524), max = (0.676, 0.219)),
-            numbers = (; median = (0.0153, 0.00176), mean = (0.0858, 0.0141), max = (1.58, 0.258)),
+            masses = (; median = (0.00567, 0.000811), mean = (0.0332, 0.00524), max = (0.676, 0.219)),
+            numbers = (; median = (0.00943, 0.00126), mean = (0.0609, 0.00882), max = (1.08, 0.123)),
         ),
     ),
 )
@@ -717,7 +844,7 @@ function test_cell_step_2m_accuracy()
             # the reference with steps of half the width (measured 8.9e-7)
             halved = reference_2m(constraint, mp, tps, cell, 60.0, 0.025)
             @test maximum(cell_step_error_2m(halved, reference, cell.x)) < 5e-6
-            # 1000 steps of 0.06 s (measured 6.5e-4)
+            # 1000 steps of 0.06 s (measured 5.7e-4)
             many = cell_steps_2m(constraint, mp, tps, cell, 60.0, 1000)
             @test maximum(cell_step_error_2m(many, reference, cell.x)) < 2e-3
         end

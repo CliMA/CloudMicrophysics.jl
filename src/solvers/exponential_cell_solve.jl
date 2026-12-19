@@ -3,10 +3,12 @@
 
 The solution in time of the donor-based linearization `lin` of the `terms` over a step of
 width `Δt`, with the sources `S_in` [kg/kg/s] and the decay rates `D_sed` [1/s] of the
-sedimentation into and out of a cell. Returns `(; q2, q_mean, rates, α_cap, f_lim)`: the
-species at the end of the step, the means over the step that the transfers within a phase
-act on (the species leave the cell at the rate `D_sed q_mean`), the rate of each term
-[kg/kg/s], and the factors of the vapor limiter and of the phase changes.
+sedimentation into and out of a cell. Returns `(; q2, q_mean, rates, α_cap, f_lim, sink_fraction)`:
+- the species at the end of the step,
+- the means over the step that the transfers within a phase act on (the species leave the cell at the rate `D_sed q_mean`),
+- the rate of each term [kg/kg/s],
+- the factors of the vapor limiter and of the phase changes, and
+- the fraction of the loss of each species to the vapor that lies within its bound [-].
 
 The limiters exploit the linearity of [`exponential_solve`](@ref) in the sources and initial
 species and act on the microphysical change of the species,
@@ -67,7 +69,7 @@ and `sf` the saturation quantities of the vapor limiter (`_vapor_terms`).
     q_phase = f_lim * q_α_mean
     q_vapor = sink_fraction .* q_phase
     rates = donor_rates(terms, pools, q_mean, q_phase, q_vapor, α_cap * f_lim, q_min, Δt)
-    return (; q2, q_mean, rates, α_cap, f_lim)
+    return (; q2, q_mean, rates, α_cap, f_lim, sink_fraction)
 end
 
 """

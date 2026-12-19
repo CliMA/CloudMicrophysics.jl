@@ -291,9 +291,6 @@ name_map(::Type{EvaporationSB2006}) = (;
     :SB2006_rain_evaporation_coeff_beta => :β,
     :SB2006_reference_air_density => :ρ0,
 )
-name_map(::Type{NumberAdjustmentHorn2012}) = (;
-    :Horn2012_number_concentration_adjustment_timescale => :τ,
-)
 name_map(::Type{CondEvap2M}) = (; :condensation_evaporation_timescale => :τ_relax)
 name_map(::Type{SubDep2M}) = (; :sublimation_deposition_timescale => :τ_relax)
 
@@ -671,7 +668,6 @@ const PLAIN_PARAMETER_TYPES = (
     AccrSB2006,
     SelfColSB2006,
     BreakupSB2006,
-    NumberAdjustmentHorn2012,
     CondEvap2M,
     SubDep2M,
     SlopePowerLaw,
@@ -862,7 +858,6 @@ parameter_groups() = (
         SelfColSB2006,
         BreakupSB2006,
         EvaporationSB2006,
-        NumberAdjustmentHorn2012,
         CondEvap2M,
         SubDep2M,
         AccrB1994,
