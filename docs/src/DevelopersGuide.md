@@ -158,7 +158,8 @@ The index page will be saved in `docs/build` folder.
 ### Unit Tests
 
 Unit tests aim to ensure that parameterizations make physical sense.
-They can be found in the `test` folder under files named after corresponding source files.
+They are organized into domain subdirectories under `test/` (`aerosols_and_nucleation/`,
+  `microphysics/`, `microphysics_solvers/`, `diagnostics/`, `common/`, `quality/`, and `gpu/`).
 If you create a new function, please also create a new test that checks it.
 If creating a new file for unit tests, make sure you import `Test` and any other necessary libraries.
 There is some boilerplate code needed to create the sets with free parameters
@@ -178,7 +179,8 @@ You can run the tests locally: `julia --project=test test/runtests.jl`.
 
 Performance tests check the memory allocations (typically there should be none)
   and execution times of some of the functions.
-They are found in the `test` folder under a single file named `performance_tests.jl`.
+They are found in `test/quality/performance_tests.jl` (with return-type and inference checks
+  in `test/quality/return_type_tests.jl`).
 
 You can add performance tests for your new functions in the `benchmark_test(FT)` function.
 Parameters are listed at the start of the function.
@@ -200,7 +202,7 @@ Graphic Processing Unit (GPU) tests check that `CloudMicrophysics.jl` functions 
 They are as simple as checking that a certain input returns a known value.
 Right now, we do not test the whole library on the GPUs,
   so the support is limited.
-GPU tests can be found in the `test` folder under a single file named `gpu_tests.jl`.
+GPU tests can be found in `test/gpu/gpu_tests.jl` (and `test/gpu/gpu_clima_core_tests.jl`).
 There are two things to add: a kernel for your function and the actual test.
 
 Kernels are added at the top half of the file using

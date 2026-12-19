@@ -3,10 +3,24 @@
 
 Coupled cell solvers for bulk microphysics schemes with sedimentation.
 
-Provides [`coupled_step`](@ref), a cell solver that integrates the donor-linearized
-microphysical processes and sedimentation together over a step `Δt` under a
-[`ThermodynamicConstraint`](@ref) ([`FixedDensityEnergy`](@ref) or
-[`FixedPressureEnthalpy`](@ref)).
+Provides [`coupled_step`](@ref), a cell solver that integrates donor-linearized
+microphysical conversions, joint `Γ`-consistent vapor relaxation, melting/freezing, and
+sedimentation inflow (`S_in`) and fallout decay (`D_sed`) analytically over a step `Δt`
+under a [`ThermodynamicConstraint`](@ref):
+
+- [`FixedDensityEnergy`](@ref) — holds air density `ρ` and specific internal energy `e`
+  fixed (isochoric moist heat capacity `c_vm`, internal-energy latent heats, and
+  `(∂q_sat/∂T)_ρ`), matching an Eulerian grid cell or EDMF environment with prognostic
+  `ρ` and `ρe`. All active processes and sedimentation are solved jointly.
+- [`FixedPressureEnthalpy`](@ref) — holds ambient pressure `p` and specific enthalpy `h`
+  fixed (isobaric moist heat capacity `c_pm`, enthalpy latent heats `L_v`, `L_s`, and
+  `(∂q_sat/∂T)_p`), matching an adiabatic parcel or an EDMF updraft subdomain at the
+  pressure of its environment. When a host already couples cloud condensation and ice
+  deposition into its updraft scalar transport solve, setting
+  `cloud_liquid_formation = nothing` and `cloud_ice_formation = nothing` in
+  `Microphysics1MParams` lets `coupled_step` advance precipitation conversions, collisions,
+  rain/snow vapor exchange, melting/freezing, and sedimentation without double-counting
+  cloud vapor relaxation.
 
 # Usage
 
