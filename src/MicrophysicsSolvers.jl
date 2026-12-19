@@ -49,6 +49,9 @@ export MicrophysicsScheme,
     FixedPressureEnthalpy,
     Condensates1M,
     WarmRain2M,
+    CloudConversionCoefficients,
+    prepare_cloud_conversion,
+    realize_cloud_conversion,
     coupled_step
 
 #####
@@ -103,6 +106,7 @@ include(joinpath("solvers", "donor_linearization.jl"))
 include(joinpath("solvers", "joint_relaxation.jl"))
 include(joinpath("solvers", "exponential_cell_solve.jl"))
 include(joinpath("solvers", "scheme_1m.jl"))
+include(joinpath("solvers", "cloud_conversion_1m.jl"))
 include(joinpath("solvers", "scheme_2m.jl"))
 
 end # module MicrophysicsSolvers

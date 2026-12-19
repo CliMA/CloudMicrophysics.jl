@@ -137,6 +137,12 @@ mp.processes.rain_autoconversion       # PrescribedNd()
 mp.process_params.rain_autoconversion  # VarTimescaleAcnv{Float64}(τ = ..., α = ..., Nc = ...)
 ```
 
+When a transport solver handles some processes, use
+[`without_processes`](@ref CloudMicrophysics.Parameters.without_processes)
+to omit them from the cell step without changing the original parameters.
+For example, `CMP.without_processes(mp, Val((:rain_autoconversion,)))` disables
+rain autoconversion in both the options and their parameter data.
+
 Process functions dispatch on the option and read their parameters from the
   matching `process_params` slot, e.g.
   `conv_q_lcl_to_q_rai(mp.processes.rain_autoconversion, mp, tps, micro, thermo)`.

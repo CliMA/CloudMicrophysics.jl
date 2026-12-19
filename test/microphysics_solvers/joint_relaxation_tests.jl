@@ -178,4 +178,138 @@ end
         test_direction_dependent_ice_timescale(FT)
     end
 end
+
+@testset "Schur complement, β feedback, and bounded sinks ($FT)" for FT in (Float32, Float64)
+    z = zero(FT)
+    tol = FT == Float64 ? FT(1e-12) : FT(1e-5)
+    Δt = FT(90)
+    Γ = FT(2.4)
+    c_c = FT(0.08)
+    c_p = FT(0.03)
+    q0 = FT(8e-4)
+    q_max = FT(0.02)
+
+    # (a) With `c_p = r_s = 0`, the coefficients are those of the cloud
+    # relaxation alone.
+    s0 = @inferred MS._cloud_schur(
+        q0, z, FT(3e-4), Γ, q_max, c_c, z, z, z, z, Δt,
+    )
+    @test s0.r_tot ≈ c_c * Γ atol = tol rtol = tol
+    @test s0.q_eq_eff ≈ clamp(q0 + FT(3e-4) / Γ, z, q_max) atol = tol rtol = tol
+
+    # (b) A saturated cell (`δ_tr = 0`) with strong conversion has no net
+    # condensation.
+    r_acnv = FT(1 / 210)
+    q_thr = FT(3.2e-4)
+    r_other = FT(0.01)
+    s_sat = MS._cloud_schur(
+        q0, z, z, Γ, q_max, c_c, c_p, r_acnv, q_thr, r_other, Δt,
+    )
+    q_new = (q0 + Δt * s_sat.r_tot * s_sat.q_eq_eff) / (one(FT) + Δt * s_sat.r_tot)
+    r_s = r_acnv + r_other
+    β = one(FT) + Δt * r_s
+    D = one(FT) + Δt * Γ * c_p
+    δ_next = -Γ * (β * q_new - q0 - Δt * r_acnv * q_thr) / D
+    Δq_cond = Δt * c_c * δ_next
+    @test abs(δ_next) <= tol
+    @test abs(Δq_cond) <= tol
+
+    # (c) A supersaturated cell satisfies both backward-Euler equations of
+    # the condensate-vapor system, and the vapor it takes up stays bounded
+    # by the initial excess as `Δt` grows.
+    δ_sup = FT(1.5e-3)
+    s_sup = MS._cloud_schur(
+        q0, z, δ_sup, Γ, q_max, c_c, c_p, z, z, r_other, Δt,
+    )
+    q_sup = (q0 + Δt * s_sup.r_tot * s_sup.q_eq_eff) / (one(FT) + Δt * s_sup.r_tot)
+    δ_sup_next = (δ_sup - Γ * ((one(FT) + Δt * r_other) * q_sup - q0)) / D
+    dq_cond_sup = Δt * c_c * δ_sup_next
+    dq_p_sup = Δt * c_p * δ_sup_next
+    res_q = (q_sup - q0) - (dq_cond_sup - Δt * r_other * q_sup)
+    res_δ = (δ_sup_next - δ_sup) + Γ * (dq_cond_sup + dq_p_sup)
+    @test abs(res_q) <= tol
+    @test abs(res_δ) <= tol
+
+    s_stiff = MS._cloud_schur(
+        q0, z, δ_sup, Γ, q_max, c_c, c_p, z, z, z, FT(1e5),
+    )
+    q_stiff =
+        (q0 + FT(1e5) * s_stiff.r_tot * s_stiff.q_eq_eff) /
+        (one(FT) + FT(1e5) * s_stiff.r_tot)
+    D_stiff = one(FT) + FT(1e5) * Γ * c_p
+    δ_stiff_next = (δ_sup - Γ * (q_stiff - q0)) / D_stiff
+    @test (q_stiff - q0) + FT(1e5) * c_p * δ_stiff_next <= δ_sup / Γ + tol
+
+    # (d) Zero condensate with default `q_min = 0` stays finite under WBF.
+    s_zero_wbf = @inferred MS._cloud_schur(
+        z, z, -FT(1e-3), Γ, q_max, c_c, z, z, z, z, Δt, FT(1e-2), -FT(2e-3),
+    )
+    @test isfinite(s_zero_wbf.r_tot) && isfinite(s_zero_wbf.q_eq_eff)
+
+end
+
+@testset "Pointwise cloud conversion ($FT)" for FT in (Float32, Float64)
+    z = zero(FT)
+    ρ = FT(0.9)
+    constraint = MS.FixedPressureEnthalpy()
+    tps = TDI.TD.Parameters.ThermodynamicsParameters(FT)
+    mp = params_1m_vapor_only(FT)
+    Δt = FT(90)
+
+    @testset "One donor bound, including the stiff dry limit" begin
+        for liquid in (true, false), pool in FT[0, 1e-8, 1e-5]
+            T = liquid ? FT(290) : FT(255)
+            q = liquid ? MS.Condensates1M(z, z, pool, z) : MS.Condensates1M(z, z, z, pool)
+            dt = FT(1e7)
+            v = @inferred MS.prepare_cloud_conversion(Val(liquid), constraint, mp, tps, ρ, T, z, pool, q, z, dt)
+            @test v isa MS.CloudConversionCoefficients{FT}
+            @test all(isfinite, values(v))
+            @test v.r_tot == v.r_acnv == z
+            x = @inferred MS.realize_cloud_conversion(v, false, z, z, dt)
+            @test x.Δq_freeze == z
+            @test -pool <= x.Δq_precip <= z
+            @test -x.Δq_precip ≈ pool rtol = 8 * eps(FT)
+            δ_new = v.δ_eff - v.Γ_cm * x.Δq_precip
+            @test x.Δq_precip ≈ dt * v.c_p * δ_new rtol = 8 * eps(FT)
+        end
+    end
+
+    @testset "Cloud rates and vapor feedback use distinct saturation derivatives" begin
+        T = FT(255)
+        q = MS.Condensates1M{FT}(2e-4, 1e-5, 0, 5e-4)
+        qt = sum(q) + FT(1.05) * TDI.saturation_vapor_specific_content_over_liquid(tps, T, ρ)
+        v = @inferred MS.prepare_cloud_conversion(Val(true), constraint, mp, tps, ρ, T, z, qt, q, z, Δt)
+        state = MS._source_state(mp, tps, ρ, T, z, qt, q...)
+        sat = MS._saturation_state(constraint, tps, ρ, T, qt, q..., state.thermo)
+        vapor = MS._vapor_source_terms(mp, tps, state)
+        τ = vapor.S_phase_change_vap_lcl.τ
+        @test v.Γ_cm == sat.Γₗ > sat.Γₗ_rate
+        @test v.wbf_rate > z
+        @test v.wbf_rate ≈ sat.κ_il * vapor.S_phase_change_vap_sno.S / (sat.qᵥ - sat.q_si)
+        @test v.k_c ≈ sat.Γₗ / (τ * sat.Γₗ_rate * (one(FT) + Δt * v.wbf_rate))
+        @test v.δ_eff ≈ sat.qᵥ - sat.q_sl - Δt * v.wbf_rate * (sat.q_sl - sat.q_si)
+        ice = @inferred MS.prepare_cloud_conversion(Val(false), constraint, mp, tps, ρ, T, z, qt, q, z, Δt)
+        @test ice.Γ_cm == sat.Γᵢ > sat.Γᵢ_rate
+        @test ice.wbf_rate == z
+        @test ice.c_p_dep > z
+        # Transport can leave less vapor for deposition than the predictor.
+        x = MS.realize_cloud_conversion(ice, false, q.q_icl, q.q_icl, Δt)
+        @test x.Δq_precip == z
+    end
+
+    @testset "Candidate threshold sink even for an empty transported donor" begin
+        params = CMP.Microphysics1MParams(CP.create_toml_dict(FT))
+        q = MS.Condensates1M(z, z, z, z)
+        for liquid in (true, false)
+            v = @inferred MS.prepare_cloud_conversion(Val(liquid), constraint, params, tps, ρ, FT(260), z, z, q, z, Δt)
+            @test MS.prepare_cloud_conversion(Val(liquid), constraint, params, tps, ρ, FT(260), z, z, q, 0, 90) === v
+            @test MS.realize_cloud_conversion(v, false, z, 0, 90).Δq_precip isa FT
+            @test v.q_thr > v.q_0 == z
+            @test v.r_tot == v.r_acnv > z
+            @test v.q_eq_eff ≈ v.q_thr
+            @test MS.realize_cloud_conversion(v, false, z, z, Δt).Δq_precip == z
+            @test MS.realize_cloud_conversion(v, true, 2 * v.q_thr, z, Δt).Δq_precip ≈ Δt * v.r_acnv * v.q_thr
+        end
+    end
+end
 nothing

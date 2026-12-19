@@ -1,4 +1,4 @@
-export Microphysics1MParams, CloudPhaseParams1M, PrecipPhaseParams1M
+export Microphysics1MParams, CloudPhaseParams1M, PrecipPhaseParams1M, without_processes
 
 """
     CloudPhaseParams1M{LCL, ICL}
@@ -154,4 +154,33 @@ function _validated_max_latent_heating_rate(rate)
         ),
     )
     return rate
+end
+
+"""
+    without_processes(mp::Microphysics1MParams, ::Val{names})
+
+Return 1-moment parameters with the processes in the tuple of symbols `names`
+disabled. The corresponding fields of both `processes` and `process_params`
+become `nothing`. All other settings and calibrated values are preserved.
+The mask is static so the result has a concrete type before kernel launch.
+
+For example, `without_processes(mp, Val((:rain_autoconversion, :snow_melt)))`
+omits those two processes from a cell step.
+"""
+function without_processes(mp::Microphysics1MParams, ::Val{names}) where {names}
+    opts = mp.processes
+    fields = fieldnames(typeof(opts))
+    all(name -> name in fields, names) || throw(ArgumentError("Unknown 1M process"))
+    disabled = NamedTuple{names}(ntuple(_ -> nothing, Val(length(names))))
+    options = NamedTuple{fields}(ntuple(i -> getfield(opts, i), Val(length(fields))))
+    return Microphysics1MParams(;
+        processes = Microphysics1MOptions(; options..., disabled...),
+        process_params = merge(mp.process_params, disabled),
+        mp.cloud,
+        mp.precip,
+        mp.air_properties,
+        mp.terminal_velocity,
+        mp.max_latent_heating_rate,
+        mp.temperature_rain_collision_snow,
+    )
 end
