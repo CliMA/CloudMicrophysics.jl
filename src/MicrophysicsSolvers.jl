@@ -52,6 +52,10 @@ export MicrophysicsScheme,
     CloudConversionCoefficients,
     prepare_cloud_conversion,
     realize_cloud_conversion,
+    has_cloud_conversion,
+    without_cloud_conversion,
+    cloud_formation_only,
+    without_cloud_formation,
     coupled_step
 
 #####

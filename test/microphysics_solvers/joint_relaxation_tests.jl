@@ -194,8 +194,9 @@ end
     s0 = @inferred MS._cloud_schur(
         q0, z, FT(3e-4), Γ, q_max, c_c, z, z, z, z, Δt,
     )
-    @test s0.r_tot ≈ c_c * Γ atol = tol rtol = tol
-    @test s0.q_eq_eff ≈ clamp(q0 + FT(3e-4) / Γ, z, q_max) atol = tol rtol = tol
+    @test s0.rate ≈ c_c * Γ atol = tol rtol = tol
+    @test s0.source ≈ s0.rate * clamp(q0 + FT(3e-4) / Γ, z, q_max) atol = tol rtol = tol
+    @test s0.rate_inactive == s0.rate && s0.source_inactive == s0.source
 
     # (b) A saturated cell (`δ_tr = 0`) with strong conversion has no net
     # condensation.
@@ -205,7 +206,7 @@ end
     s_sat = MS._cloud_schur(
         q0, z, z, Γ, q_max, c_c, c_p, r_acnv, q_thr, r_other, Δt,
     )
-    q_new = (q0 + Δt * s_sat.r_tot * s_sat.q_eq_eff) / (one(FT) + Δt * s_sat.r_tot)
+    q_new = (q0 + Δt * s_sat.source) / (one(FT) + Δt * s_sat.rate)
     r_s = r_acnv + r_other
     β = one(FT) + Δt * r_s
     D = one(FT) + Δt * Γ * c_p
@@ -214,6 +215,19 @@ end
     @test abs(δ_next) <= tol
     @test abs(Δq_cond) <= tol
 
+    # The inactive source is the Schur source without autoconversion, and the
+    # two differ by the candidate sink with its vapor feedback.
+    s_off = MS._cloud_schur(
+        q0, z, z, Γ, q_max, c_c, c_p, z, z, r_other, Δt,
+    )
+    @test s_sat.rate_inactive == s_off.rate == s_off.rate_inactive
+    @test s_sat.source_inactive == s_off.source == s_off.source_inactive
+    k_c = c_c * Γ / D
+    q_test = FT(1e-4)
+    @test (s_sat.source - s_sat.rate * q_test) -
+          (s_sat.source_inactive - s_sat.rate_inactive * q_test) ≈
+          (one(FT) + Δt * k_c) * r_acnv * (q_thr - q_test) rtol = FT == Float64 ? 1e-10 : 1.0f-3
+
     # (c) A supersaturated cell satisfies both backward-Euler equations of
     # the condensate-vapor system, and the vapor it takes up stays bounded
     # by the initial excess as `Δt` grows.
@@ -221,7 +235,7 @@ end
     s_sup = MS._cloud_schur(
         q0, z, δ_sup, Γ, q_max, c_c, c_p, z, z, r_other, Δt,
     )
-    q_sup = (q0 + Δt * s_sup.r_tot * s_sup.q_eq_eff) / (one(FT) + Δt * s_sup.r_tot)
+    q_sup = (q0 + Δt * s_sup.source) / (one(FT) + Δt * s_sup.rate)
     δ_sup_next = (δ_sup - Γ * ((one(FT) + Δt * r_other) * q_sup - q0)) / D
     dq_cond_sup = Δt * c_c * δ_sup_next
     dq_p_sup = Δt * c_p * δ_sup_next
@@ -233,9 +247,7 @@ end
     s_stiff = MS._cloud_schur(
         q0, z, δ_sup, Γ, q_max, c_c, c_p, z, z, z, FT(1e5),
     )
-    q_stiff =
-        (q0 + FT(1e5) * s_stiff.r_tot * s_stiff.q_eq_eff) /
-        (one(FT) + FT(1e5) * s_stiff.r_tot)
+    q_stiff = (q0 + FT(1e5) * s_stiff.source) / (one(FT) + FT(1e5) * s_stiff.rate)
     D_stiff = one(FT) + FT(1e5) * Γ * c_p
     δ_stiff_next = (δ_sup - Γ * (q_stiff - q0)) / D_stiff
     @test (q_stiff - q0) + FT(1e5) * c_p * δ_stiff_next <= δ_sup / Γ + tol
@@ -244,7 +256,7 @@ end
     s_zero_wbf = @inferred MS._cloud_schur(
         z, z, -FT(1e-3), Γ, q_max, c_c, z, z, z, z, Δt, FT(1e-2), -FT(2e-3),
     )
-    @test isfinite(s_zero_wbf.r_tot) && isfinite(s_zero_wbf.q_eq_eff)
+    @test all(isfinite, values(s_zero_wbf))
 
 end
 
@@ -264,7 +276,8 @@ end
             v = @inferred MS.prepare_cloud_conversion(Val(liquid), constraint, mp, tps, ρ, T, z, pool, q, z, dt)
             @test v isa MS.CloudConversionCoefficients{FT}
             @test all(isfinite, values(v))
-            @test v.r_tot == v.r_acnv == z
+            @test v.rate == v.source == v.r_acnv == z
+            @test MS.has_cloud_conversion(v) == (pool > z)
             x = @inferred MS.realize_cloud_conversion(v, false, z, z, dt)
             @test x.Δq_freeze == z
             @test -pool <= x.Δq_precip <= z
@@ -286,7 +299,9 @@ end
         @test v.Γ_cm == sat.Γₗ > sat.Γₗ_rate
         @test v.wbf_rate > z
         @test v.wbf_rate ≈ sat.κ_il * vapor.S_phase_change_vap_sno.S / (sat.qᵥ - sat.q_si)
-        @test v.k_c ≈ sat.Γₗ / (τ * sat.Γₗ_rate * (one(FT) + Δt * v.wbf_rate))
+        k_c = sat.Γₗ / (τ * sat.Γₗ_rate * (one(FT) + Δt * v.wbf_rate))
+        @test v.rate == v.rate_inactive >= k_c * (one(FT) - 8 * eps(FT))
+        @test v.source ≈ k_c * clamp(q.q_lcl + v.δ_eff / v.Γ_cm, z, q.q_lcl + sat.qᵥ)
         @test v.δ_eff ≈ sat.qᵥ - sat.q_sl - Δt * v.wbf_rate * (sat.q_sl - sat.q_si)
         ice = @inferred MS.prepare_cloud_conversion(Val(false), constraint, mp, tps, ρ, T, z, qt, q, z, Δt)
         @test ice.Γ_cm == sat.Γᵢ > sat.Γᵢ_rate
@@ -305,10 +320,49 @@ end
             @test MS.prepare_cloud_conversion(Val(liquid), constraint, params, tps, ρ, FT(260), z, z, q, 0, 90) === v
             @test MS.realize_cloud_conversion(v, false, z, 0, 90).Δq_precip isa FT
             @test v.q_thr > v.q_0 == z
-            @test v.r_tot == v.r_acnv > z
-            @test v.q_eq_eff ≈ v.q_thr
+            @test v.rate == v.r_acnv > z
+            @test v.source ≈ v.rate * v.q_thr
+            @test v.rate_inactive == v.source_inactive == z
+            @test MS.has_cloud_conversion(v)
             @test MS.realize_cloud_conversion(v, false, z, z, Δt).Δq_precip == z
             @test MS.realize_cloud_conversion(v, true, 2 * v.q_thr, z, Δt).Δq_precip ≈ Δt * v.r_acnv * v.q_thr
+            # The exchange of rain is sink-only, so the liquid pass does not
+            # depend on the available water.
+            liquid && @test MS.realize_cloud_conversion(v, true, 2 * v.q_thr, FT(1), Δt) ===
+                  MS.realize_cloud_conversion(v, true, 2 * v.q_thr, z, Δt)
+        end
+    end
+
+    @testset "Process partition of the split" begin
+        params = CMP.Microphysics1MParams(CP.create_toml_dict(FT))
+        disabled(mp) = filter(n -> isnothing(getfield(mp.processes, n)), fieldnames(typeof(mp.processes)))
+        base = disabled(params)
+        sweep = @inferred MS.without_cloud_conversion(params)
+        formation = @inferred MS.cloud_formation_only(params)
+        rest = @inferred MS.without_cloud_formation(params)
+        off(mp) = setdiff(disabled(mp), base)
+        @test length(off(sweep)) == 9
+        @test isempty(intersect(off(formation), off(rest)))
+        @test Set(union(off(formation), off(rest))) == Set(off(sweep))
+        @test Set(off(rest)) == Set((:cloud_liquid_formation, :cloud_ice_formation))
+        @test MS.without_cloud_formation(formation) === MS.cloud_formation_only(rest) === sweep
+
+        # Formation alone has no autoconversion candidate and no increments.
+        T = FT(270)
+        q = MS.Condensates1M{FT}(3e-4, 1e-5, 2e-4, 1e-4)
+        qt = sum(q) + FT(1.02) * TDI.saturation_vapor_specific_content_over_liquid(tps, T, ρ)
+        for liquid in (true, false)
+            v = @inferred MS.prepare_cloud_conversion(Val(liquid), constraint, formation, tps, ρ, T, z, qt, q, z, Δt)
+            @test v.rate == v.rate_inactive > z
+            @test v.source == v.source_inactive
+            @test v.r_acnv == v.r_precip_same == v.r_cloud_other == v.c_p == z
+            q_new = (v.q_0 + Δt * v.source) / (one(FT) + Δt * v.rate)
+            x = MS.realize_cloud_conversion(v, true, q_new, qt, Δt)
+            @test x.Δq_precip == z && x.Δq_freeze == z
+            # The split leaves nothing of these sources to the masked sweep.
+            none = MS.prepare_cloud_conversion(Val(liquid), constraint, sweep, tps, ρ, T, z, qt, q, z, Δt)
+            @test !MS.has_cloud_conversion(none)
+            @test MS.realize_cloud_conversion(none, true, v.q_0, qt, Δt) == (; Δq_precip = z, Δq_freeze = z)
         end
     end
 end

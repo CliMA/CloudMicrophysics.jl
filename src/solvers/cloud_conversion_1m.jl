@@ -2,25 +2,77 @@
     CloudConversionCoefficients{FT}
 
 Named tuple returned by [`prepare_cloud_conversion`](@ref). Specific contents
-are in kg/kg and rates in 1/s. The cloud source is `r_tot * (q_eq_eff - q)`.
-`r_acnv` and `q_thr` describe the candidate autoconversion sink;
-`r_precip_same` and `r_cloud_other` are rates of same-phase accretion and
-freezing. `k_c` and `q_eq_c` are the relaxation rate and equilibrium after
-eliminating vapor excess. `q_0` includes any incoming frozen cloud liquid.
-`δ_eff` is the vapor excess adjusted for deposition on snow (`wbf_rate`),
-`Γ_cm` the dimensionless isobaric latent-heat factor, and `q_pool_0` the
-precipitation pool. `c_p` is the precipitation exchange rate per unit excess;
-`c_p_dep` is its value for positive excess (zero for a sink-only process).
+are in kg/kg and rates in 1/s.
+
+A transport solve reads the cloud source in affine form: `source - rate * q`
+[kg/kg/s] with the candidate autoconversion sink, and
+`source_inactive - rate_inactive * q` without it. `r_acnv` and `q_thr` are the
+rate and threshold of that sink.
+
+The remaining entries belong to [`realize_cloud_conversion`](@ref):
+`r_precip_same` and `r_cloud_other` are the rates of same-phase accretion and
+freezing, `q_0` the transported cloud content including any incoming frozen
+cloud liquid, `δ_eff` the vapor excess adjusted for deposition on snow
+(`wbf_rate`), `Γ_cm` the dimensionless isobaric latent-heat factor, and
+`q_pool_0` the precipitation pool. `c_p` is the precipitation exchange rate per
+unit excess; `c_p_dep` is its value for positive excess (zero for a sink-only
+process).
 """
 const CloudConversionCoefficients{FT} = NamedTuple{
     (
-        :r_tot, :q_eq_eff, :r_acnv, :q_thr,
-        :r_precip_same, :r_cloud_other, :c_p,
-        :k_c, :q_eq_c, :q_0, :δ_eff,
-        :Γ_cm, :q_pool_0, :wbf_rate, :c_p_dep,
+        :rate, :source, :rate_inactive, :source_inactive,
+        :r_acnv, :q_thr, :r_precip_same, :r_cloud_other, :c_p,
+        :q_0, :δ_eff, :Γ_cm, :q_pool_0, :wbf_rate, :c_p_dep,
     ),
     NTuple{15, FT},
 }
+
+const _CLOUD_FORMATION_PROCESSES = (:cloud_liquid_formation, :cloud_ice_formation)
+const _CLOUD_TRANSFER_PROCESSES = (
+    :rain_autoconversion,
+    :snow_autoconversion,
+    :cloud_liquid_rain_accretion,
+    :cloud_ice_snow_accretion,
+    :cloud_liquid_freezing,
+    :snow_deposition_sublimation,
+    :rain_condensation_evaporation,
+)
+const _CLOUD_CONVERSION_PROCESSES =
+    (_CLOUD_FORMATION_PROCESSES..., _CLOUD_TRANSFER_PROCESSES...)
+
+"""
+    without_cloud_conversion(mp)
+
+Return the 1-moment parameters `mp` without the processes that
+[`prepare_cloud_conversion`](@ref) covers: vapor exchange with all four
+species, both autoconversions, same-phase accretion and cloud liquid freezing.
+Pass the result to [`coupled_step`](@ref) when a transport solve handles those
+processes with the full `mp`.
+"""
+without_cloud_conversion(mp::CMP.Microphysics1MParams) =
+    CMP.without_processes(mp, Val(_CLOUD_CONVERSION_PROCESSES))
+
+"""
+    cloud_formation_only(mp)
+
+Return the 1-moment parameters `mp` restricted, among the processes that
+[`prepare_cloud_conversion`](@ref) covers, to the formation of cloud liquid and
+cloud ice from vapor. With these parameters, the prepared source has no
+autoconversion candidate and the realized increments vanish. Pass
+[`without_cloud_formation`](@ref) of the same `mp` to [`coupled_step`](@ref).
+"""
+cloud_formation_only(mp::CMP.Microphysics1MParams) =
+    CMP.without_processes(mp, Val(_CLOUD_TRANSFER_PROCESSES))
+
+"""
+    without_cloud_formation(mp)
+
+Return the 1-moment parameters `mp` without the formation of cloud liquid and
+cloud ice from vapor, the complement of [`cloud_formation_only`](@ref) within
+the processes that [`prepare_cloud_conversion`](@ref) covers.
+"""
+without_cloud_formation(mp::CMP.Microphysics1MParams) =
+    CMP.without_processes(mp, Val(_CLOUD_FORMATION_PROCESSES))
 
 @inline function _cloud_donor_rate(S, q, q_min)
     z = zero(q)
@@ -60,14 +112,16 @@ end
     return ifelse(pool <= z, z, ifelse(residual > z, min(c, limited), c))
 end
 
-# Coefficients `(; r_tot, q_eq_eff, k_c, q_eq_c)` of the implicit cloud
-# condensate source `r_tot * (q_eq_eff - q)` [1/s, kg/kg] that couples the
-# relaxation toward saturation with the conversion sinks
-# `r_acnv * (q - q_thr) + r_other * q` and the input `Δq_in` over `Δt`. Here
-# `q_0` already includes `Δq_in` (so `Δq_in` is absent from the `δ⁺` balance),
-# while `Δq_in / Δt` enters the RHS because the transport solve starts from the
-# pre-freezing state `q_0 - Δq_in`. The vapor excess at the end of the step is
-# eliminated (Schur complement) from its backward Euler balance
+# Affine coefficients `(; rate, source, rate_inactive, source_inactive)` of the
+# implicit cloud condensate source [1/s, kg/kg/s] that couples the relaxation
+# toward saturation with the conversion sinks
+# `r_acnv * (q - q_thr) + r_other * q` and the input `Δq_in` over `Δt`. The
+# source is `source - rate * q` with the threshold sink and
+# `source_inactive - rate_inactive * q` without it. Here `q_0` already includes
+# `Δq_in` (so `Δq_in` is absent from the `δ⁺` balance), while `Δq_in / Δt`
+# enters the source because the transport solve starts from the pre-freezing
+# state `q_0 - Δq_in`. The vapor excess at the end of the step is eliminated
+# (Schur complement) from its backward Euler balance
 #
 #     δ⁺ = δ_eff - Γ_cm * (β * q⁺ - q_0 - Δt * r_acnv * q_thr)
 #          - Δt * (Γ_cm * c_p + wbf_rate) * δ⁺,
@@ -79,6 +133,9 @@ end
 # equilibrium, clamped to `[0, q_avail_max]`. Where deposition on snow
 # (`wbf_rate > 0`) pulls the equilibrium below zero, the excess evaporation
 # enters as a sink linear in `q`, bounded by the relaxation rate `c_c * Γ_cm`.
+# The threshold sink and its vapor feedback add
+# `(1 + Δt * k_c) * r_acnv * (q_thr - q)` to the inactive source, so the two
+# rates differ by a nonnegative term that vanishes with `r_acnv`.
 @inline function _cloud_schur(
     q_0::FT,
     Δq_in::FT,
@@ -97,8 +154,6 @@ end
 ) where {FT}
     z = zero(FT)
     o = one(FT)
-    r_s = r_acnv + r_other
-    β = o + Δt * r_s
     k_c = c_c * Γ_cm / (o + Δt * (Γ_cm * c_p + wbf_rate))
     q_eq_raw = q_0 + δ_eff / Γ_cm
     q_eq_c = clamp(q_eq_raw, z, q_avail_max)
@@ -107,10 +162,12 @@ end
         min(c_c * Γ_cm - k_c, k_c * (-q_eq_raw) / max(q_0, q_min, floatmin(FT))),
         z,
     )
-    r_tot = k_c * β + r_s + r_wbf
-    b_rhs = k_c * (q_eq_c + Δt * r_acnv * q_thr) + Δq_in / Δt + r_acnv * q_thr
-    q_eq_eff = ifelse(r_tot > z, b_rhs / max(r_tot, floatmin(FT)), q_0)
-    return (; r_tot, q_eq_eff, k_c, q_eq_c)
+    rate_inactive = k_c * (o + Δt * r_other) + r_other + r_wbf
+    source_inactive = k_c * q_eq_c + Δq_in / Δt
+    r_candidate = (o + Δt * k_c) * r_acnv
+    rate = rate_inactive + r_candidate
+    source = source_inactive + r_candidate * q_thr
+    return (; rate, source, rate_inactive, source_inactive)
 end
 
 """
@@ -127,17 +184,23 @@ Use the same precision for the thermodynamic state, condensates and parameters.
 The incoming increment and step width are converted to that precision.
 
 Returns [`CloudConversionCoefficients`](@ref) for a positive step `Δt` [s].
-The implicit source is `r_tot * (q_eq_eff - q_new)`, plus `Δq_in / Δt` when
-`r_tot == 0`. The hard thresholds approximating the smooth Kessler1M and
-NoSupersaturation laws start active. Where `q_new < q_thr`, remove the
-candidate source `(1 + Δt * k_c) * r_acnv * (q_thr - q_new)` and solve again
-until the active set is consistent. Other laws use frozen donor rates.
+The implicit source is `source - rate * q_new` [kg/kg/s]. The hard thresholds
+approximating the smooth Kessler1M and NoSupersaturation laws start active.
+Where `r_acnv > 0` and `q_new < q_thr`, switch the cell to
+`source_inactive - rate_inactive * q_new` and solve again until the active set
+is consistent. The inactive source is the smaller one for every
+`q_new < q_thr`, so with a monotone transport matrix a cell that leaves the
+active set stays out. Other laws use frozen donor rates (`q_thr = 0`).
 Pass the solved state to [`realize_cloud_conversion`](@ref).
+[`has_cloud_conversion`](@ref) identifies the cells with a source.
 
 This split owns vapor exchange with all four species, both autoconversions,
 same-phase accretion and cloud liquid freezing. Leave melting, cross-phase
-collisions and sedimentation to [`coupled_step`](@ref). A finite latent
-heating cap requires the full coupled step in place of this split.
+collisions and sedimentation to [`coupled_step`](@ref) with the parameters of
+[`without_cloud_conversion`](@ref). The latent heating cap of `coupled_step`
+does not see the sources of this split. With a finite cap, restrict the split
+to cloud formation ([`cloud_formation_only`](@ref)) or use the full coupled
+step.
 """
 @inline function prepare_cloud_conversion(
     ::Val{IsLiquid}, constraint::FixedPressureEnthalpy, mp::CMP.Microphysics1MParams, tps,
@@ -194,12 +257,22 @@ heating cap requires the full coupled step in place of this split.
         r_precip_same + r_cloud_other, Δt, wbf_rate, δ_eff, q_min,
     )
     return (;
-        sch.r_tot, sch.q_eq_eff, r_acnv, q_thr,
-        r_precip_same, r_cloud_other, c_p,
-        sch.k_c, sch.q_eq_c, q_0, δ_eff,
-        Γ_cm, q_pool_0, wbf_rate, c_p_dep,
+        sch.rate, sch.source, sch.rate_inactive, sch.source_inactive,
+        r_acnv, q_thr, r_precip_same, r_cloud_other, c_p,
+        q_0, δ_eff, Γ_cm, q_pool_0, wbf_rate, c_p_dep,
     )
 end
+
+"""
+    has_cloud_conversion(v)
+
+Whether the coefficients `v` of [`prepare_cloud_conversion`](@ref) describe any
+conversion. Where this is `false`, the cloud source vanishes for either state
+of the autoconversion candidate, and [`realize_cloud_conversion`](@ref)
+returns zero increments.
+"""
+@inline has_cloud_conversion(v) =
+    (v.rate > zero(v.rate)) | (v.source > zero(v.source)) | (v.c_p > zero(v.c_p))
 
 """
     realize_cloud_conversion(v, active, q_new, q_available, Δt)
@@ -209,8 +282,9 @@ content `q_new`, using the coefficients `v` of [`prepare_cloud_conversion`](@ref
 and the same `Δt` [s]. `active` selects the candidate autoconversion sink.
 `q_available` [kg/kg] is the water available to the solved cloud phase and
 vapor before conversion (total water less precipitation and the other cloud
-phase). Only ice uses it to bound deposition. The precipitation increment
-is signed (rain for liquid, snow for ice); freezing feeds the ice pass.
+phase). It bounds deposition; the sink-only exchange of rain is independent
+of it, so the liquid pass can pass zero. The precipitation increment is signed
+(rain for liquid, snow for ice); freezing feeds the ice pass.
 """
 @inline function realize_cloud_conversion(v, active, q_new, q_available, Δt)
     Δt = oftype(q_new, Δt)
