@@ -629,6 +629,88 @@ thermodynamics of `constraint`. The step is taken once per call.
 
 ---
 
+## Cloud conversion for implicit transport solves
+
+A host that transports cloud condensate implicitly, such as an updraft equation with entrainment
+and vertical advection, can include the fast sources of the cloud condensate in that solve.
+`prepare_cloud_conversion` returns the source of one cloud phase in one cell as an affine function
+of the cloud content $q$ at the end of the step, and `realize_cloud_conversion` returns the
+increments of the precipitation and of the frozen cloud liquid that the solved content implies.
+The split covers the exchange of vapor with all four species, both autoconversions, the accretion
+of cloud liquid by rain and of cloud ice by snow, and the freezing of cloud liquid. Melting, the
+collisions across phases, and sedimentation stay in the cell step, which takes the parameters of
+`without_cloud_conversion`.
+
+Let $q_0$ be the cloud content after transport alone, and $\delta$ the vapor excess of that state
+over the saturation of the phase. Over a step, the cloud phase gains the condensation
+$\Delta t\,c_{\mathrm{cloud}}\,\delta^+$ at the excess $\delta^+$ of the end of the step, and loses to
+autoconversion at the rate $r_a\,(q - q_{\mathrm{thr}})$ and to accretion and freezing at the rate
+$r_o\,q$. With the condensation measured from the transported state, the excess at fixed pressure
+and enthalpy satisfies the backward Euler balance
+
+```math
+\delta^+ = \delta_{\mathrm{eff}} - \Gamma \left(\beta\,q - q_0 - \Delta t\,r_a\,q_{\mathrm{thr}}\right)
+           - \Delta t \left(\Gamma\,c_{\mathrm{precip}} + r_w\right) \delta^+ , \qquad
+\beta = 1 + \Delta t\,(r_a + r_o) ,
+```
+
+where $c_{\mathrm{precip}}$ is the coefficient of the exchange of the precipitation of the same phase with the
+vapor. In the liquid pass at or below freezing, the deposition on cloud ice and snow draws on the
+same vapor, as in the joint relaxation above (the Wegener-Bergeron-Findeisen process). With the
+coefficients $c_{\mathrm{icl}}$ and $c_{\mathrm{sno}}$ of the two depositions per unit excess over
+ice, the deposition takes up $\Delta t\,(c_{\mathrm{icl}} + c_{\mathrm{sno}})\,(\delta^+ + \Delta s)$
+and acts on the saturation over liquid through $\Gamma_{il}$, which gives
+
+```math
+r_w = \Gamma_{il}\,(c_{\mathrm{icl}} + c_{\mathrm{sno}}) , \qquad
+\delta_{\mathrm{eff}} = \delta - \Delta t\,r_w\,\Delta s .
+```
+
+The ice pass solves the deposition itself and returns its increments; there, $r_w = 0$ and
+$\delta_{\mathrm{eff}} = \delta$. Eliminating $\delta^+$ gives the source of the cloud content,
+
+```math
+S(q) = s - r\,q , \qquad
+r = k\,(1 + \Delta t\,r_o) + r_o + (1 + \Delta t\,k)\,r_a , \qquad
+s = k\,q_{\mathrm{eq}} + \frac{\Delta q_{\mathrm{in}}}{\Delta t} + (1 + \Delta t\,k)\,r_a\,q_{\mathrm{thr}} ,
+```
+
+with the relaxation rate
+$k = c_{\mathrm{cloud}}\,\Gamma / (1 + \Delta t\,(\Gamma\,c_{\mathrm{precip}} + r_w))$ and the equilibrium
+$q_{\mathrm{eq}} = q_0 + \delta_{\mathrm{eff}}/\Gamma$, limited to the water available to the phase.
+Where the vapor deficit exceeds the cloud content ($q_{\mathrm{eq}} < 0$ before the limit), the
+limit at zero removes the sink $k\,|q_{\mathrm{eq}}|$. It enters $r$ as the rate
+$\min(c_{\mathrm{cloud}}\,\Gamma - k,\; k\,|q_{\mathrm{eq}}| / q_0)$, which reproduces that sink at
+$q = q_0$ and keeps the decay of the cloud within the relaxation rate $c_{\mathrm{cloud}}\,\Gamma$.
+The rate vanishes where neither the precipitation nor the deposition shares the vapor
+($k = c_{\mathrm{cloud}}\,\Gamma$). In the ice pass,
+$\Delta q_{\mathrm{in}}$ is the cloud liquid that froze in the liquid pass. The fields `source` and
+`rate` of the result are $s$ and $r$.
+
+The thresholds of the `Kessler1M` and `NoSupersaturation` autoconversion laws make $r_a$ a
+candidate: it applies where the solved content reaches the threshold. The fields `source_inactive`
+and `rate_inactive` are $s$ and $r$ with $r_a = 0$. The two sources differ by
+$(1 + \Delta t\,k)\,r_a\,(q_{\mathrm{thr}} - q)$, so the inactive source is the smaller one below
+the threshold. A solve starts with every candidate active, switches the cells that end below their
+threshold to the inactive source, and repeats. With a monotone transport matrix, each switch lowers
+the solution, so a switched cell stays below its threshold and the iteration ends after at most as
+many passes as there are cells. Other autoconversion laws enter with the rate of their donor at the
+transported state and no threshold.
+
+`realize_cloud_conversion` substitutes the solved $q$ into the balance of $\delta^+$ and returns the
+increment of the precipitation of the same phase,
+$\Delta t\,[r_a \max(0, q - q_{\mathrm{thr}}) + r_p\,q] + \Delta t\,c_{\mathrm{precip}}\,\delta^+$
+with the accretion rate $r_p$, in which the exchange with the vapor is limited to the vapor present
+(rain only evaporates) and the sum to the precipitation present, and the frozen cloud liquid
+$\Delta t\,r_f\,q$ with the freezing rate $r_f$ ($r_o = r_p + r_f$). Liquid is solved first; its
+increments update the state of the ice pass.
+
+The latent heating limiter of the cell step does not see these sources. A host with a finite limit
+restricts the split to the formation of cloud liquid and ice (`cloud_formation_only`) and passes
+`without_cloud_formation` to the cell step, which then limits the other sources together.
+
+---
+
 ## Average 2-moment warm rain tendencies
 
 !!! warning "Experimental"

@@ -159,22 +159,34 @@ end
 """
     without_processes(mp::Microphysics1MParams, ::Val{names})
 
-Return 1-moment parameters with the processes in the tuple of symbols `names`
-disabled. The corresponding fields of both `processes` and `process_params`
-become `nothing`. All other settings and calibrated values are preserved.
-The mask is static so the result has a concrete type before kernel launch.
+Return 1-moment parameters with the processes `names` disabled.
 
-For example, `without_processes(mp, Val((:rain_autoconversion, :snow_melt)))`
-omits those two processes from a cell step.
+The fields `names` of both `mp.processes` and `mp.process_params` become `nothing`. All other
+settings and calibrated values are kept. The mask is a `Val`, so the result has a concrete type
+before a kernel launch.
+
+# Arguments
+- `mp`: 1-moment parameters.
+- `Val(names)`: Tuple of the names of the processes to disable, each a field of
+  [`Microphysics1MOptions`](@ref). An unknown name throws an `ArgumentError`.
+
+# Examples
+```julia
+import CloudMicrophysics.Parameters as CMP
+
+mp_cell = CMP.without_processes(mp, Val((:rain_autoconversion, :snow_melt)))
+isnothing(mp_cell.processes.snow_melt)  # true
+```
 """
 function without_processes(mp::Microphysics1MParams, ::Val{names}) where {names}
-    opts = mp.processes
-    fields = fieldnames(typeof(opts))
-    all(name -> name in fields, names) || throw(ArgumentError("Unknown 1M process"))
+    processes = mp.processes
+    fields = fieldnames(typeof(processes))
+    all(name -> name in fields, names) ||
+        throw(ArgumentError("The 1-moment processes are $fields; cannot disable $names."))
     disabled = NamedTuple{names}(ntuple(_ -> nothing, Val(length(names))))
-    options = NamedTuple{fields}(ntuple(i -> getfield(opts, i), Val(length(fields))))
+    enabled = NamedTuple{fields}(ntuple(i -> getfield(processes, i), Val(length(fields))))
     return Microphysics1MParams(;
-        processes = Microphysics1MOptions(; options..., disabled...),
+        processes = Microphysics1MOptions(; enabled..., disabled...),
         process_params = merge(mp.process_params, disabled),
         mp.cloud,
         mp.precip,
