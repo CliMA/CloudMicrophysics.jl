@@ -265,26 +265,51 @@ struct RainSnowAccretion <: MicrophysicsOption end
 # Snow deposition/sublimation variants
 # ═══════════════════════════════════════════════════════════════════
 
-"""Only sublimation (S < 0 over ice); deposition handled separately by non-equilibrium."""
+"""
+    SublimationOnly <: SnowDepositionSublimation
+
+Only sublimation (`S < 0` over ice); deposition handled separately by non-equilibrium.
+"""
 struct SublimationOnly <: SnowDepositionSublimation end
 
-"""Both sublimation (S < 0) and deposition (S > 0) in the Marshall-Palmer integral."""
+"""
+    DepositionAndSublimation <: SnowDepositionSublimation
+
+Both sublimation (`S < 0`) and deposition (`S > 0`) in the Marshall-Palmer integral.
+"""
 struct DepositionAndSublimation <: SnowDepositionSublimation end
 
-"""As `DepositionAndSublimation`, but only allowing deposition where cloud liquid or cloud ice are not present."""
+"""
+    DepositionWithoutCloudCondensate <: SnowDepositionSublimation
+
+As [`DepositionAndSublimation`](@ref), but only allowing deposition where cloud liquid or
+cloud ice are not present.
+"""
 struct DepositionWithoutCloudCondensate <: SnowDepositionSublimation end
 
 # ═══════════════════════════════════════════════════════════════════
 # Single-variant on/off processes (concrete type = process name)
 # ═══════════════════════════════════════════════════════════════════
 
-"""Rain evaporation (sub-saturated conditions over liquid)."""
+"""
+    RainEvaporation <: MicrophysicsOption
+
+Rain evaporation in air sub-saturated over liquid.
+"""
 struct RainEvaporation <: MicrophysicsOption end
 
-"""Cloud ice melts to cloud liquid above freezing."""
+"""
+    CloudIceMelt <: MicrophysicsOption
+
+Cloud ice melts to cloud liquid above freezing.
+"""
 struct CloudIceMelt <: MicrophysicsOption end
 
-"""Snow melts to rain above freezing."""
+"""
+    SnowMelt <: MicrophysicsOption
+
+Snow melts to rain above freezing.
+"""
 struct SnowMelt <: MicrophysicsOption end
 
 """
@@ -325,10 +350,17 @@ Set any field to `nothing` to disable that process entirely.
 
 # Example
 ```julia
-using CloudMicrophysics.Parameters as CMP
+import CloudMicrophysics.Parameters as CMP
 
 # Default options
 opts = CMP.Microphysics1MOptions()
+
+# Disable cloud liquid and ice formation (e.g., for an EDMF updraft where cloud
+# condensation/deposition is already solved along the updraft transport sweep):
+opts = CMP.Microphysics1MOptions(;
+    cloud_liquid_formation = nothing,
+    cloud_ice_formation = nothing,
+)
 
 # Disable cloud ice melt and snow melt:
 opts = CMP.Microphysics1MOptions(;

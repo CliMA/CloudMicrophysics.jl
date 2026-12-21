@@ -908,15 +908,14 @@ droplet number concentration ``N_0`` defines the mean droplet volume:
 \end{equation}
 ```
 
-## Derivative of the tendency
+## Coupled cell time integration
 
-For implicit time integration, the process rates are linearized with respect
-  to the water categories using a donor-based approximation
-  ``\partial S / \partial q \approx S / q``,
-  where ``S`` is the tendency and ``q`` is the specific content of the
-  category the process depletes.
-This linearization is implemented in the bulk tendencies module;
-  see the Bulk tendencies documentation page for details.
+For stable time integration at large host time steps alongside vertical hydrometeor
+  sedimentation, the 1-moment process rates are linearized with respect to their donor
+  species (``D \approx S / q_{\mathrm{donor}}``), coupled with joint ``\Gamma``-consistent
+  vapor relaxation, and integrated analytically over a step ``\Delta t`` in
+  `MicrophysicsSolvers.coupled_step`; see [Microphysics Solvers](@ref microphysics-solvers)
+  for the full mathematical formulation and host-model coupling modes.
 
 ## Example figures
 
