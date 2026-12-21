@@ -125,6 +125,39 @@ end
             post = (Q1, Q1, Q1, FT64),
         )
     end
+    # 1M cloud conversion split: every single-Dual and the all-Dual signature of
+    # (ρ, T, w, q_tot, q, Δq_in, Δt), and of (coefficients, q_new, q_available, Δt)
+    number(is_dual) = is_dual ? D8 : FT64
+    for mp1_ms in (
+            CMP.Microphysics1MParams(FT64),
+            CMP.Microphysics1MParams(
+                FT64;
+                rain_autoconversion = CMP.PrescribedNd(),
+                snow_autoconversion = CMP.WithSupersaturation(),
+            ),
+            CMP.Microphysics1MParams(FT64; cloud_liquid_formation = nothing, cloud_ice_formation = nothing),
+        ),
+        phase in (Val(true), Val(false))
+
+        pre = (P(phase), P(MS.FixedPressureEnthalpy()), P(mp1_ms), P(tps))
+        for i in 0:7  # 0 = all-Dual; i >= 1 = Dual only in slot i
+            (ρ, T, w, q_tot, q, Δq_in, Δt) = ntuple(j -> number(i == 0 || i == j), 7)
+            signature = Tuple{pre..., ρ, T, w, q_tot, MS.Condensates1M{q}, Δq_in, Δt}
+            @test only(Base.return_types(MS.prepare_cloud_conversion, signature)) === MS.CloudConversionCoefficients{D8}
+        end
+        # plain state with an integer Δq_in and Δt
+        signature = Tuple{pre..., FT64, FT64, FT64, FT64, Q1, Int, Int}
+        @test only(Base.return_types(MS.prepare_cloud_conversion, signature)) === MS.CloudConversionCoefficients{FT64}
+    end
+    for i in 0:4
+        (coefficients, q_new, q_available, Δt) = ntuple(j -> number(i == 0 || i == j), 4)
+        signature = Tuple{MS.CloudConversionCoefficients{coefficients}, Bool, q_new, q_available, Δt}
+        @test only(Base.return_types(MS.realize_cloud_conversion, signature)) ===
+              @NamedTuple{Δq_precip::D8, Δq_freeze::D8}
+    end
+    signature = Tuple{MS.CloudConversionCoefficients{FT64}, Bool, FT64, Int, Int}
+    @test only(Base.return_types(MS.realize_cloud_conversion, signature)) ===
+          @NamedTuple{Δq_precip::FT64, Δq_freeze::FT64}
     X2 = MS.WarmRain2M{FT64}
     for constraint in (MS.FixedDensityEnergy(), MS.FixedPressureEnthalpy())
 

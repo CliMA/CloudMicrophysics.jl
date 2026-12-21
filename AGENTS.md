@@ -25,7 +25,7 @@ Before making changes that are externally visible or scientifically consequentia
 | `src/Microphysics2M.jl` | 2-moment bulk microphysics |
 | `src/MicrophysicsNonEq.jl` | Non-equilibrium condensation/evaporation and cloud terminal velocities |
 | `src/MicrophysicsSolvers.jl` | Module entrypoint and dispatch types for coupled microphysics cell solvers |
-| `src/solvers/` | Process term assembly, thermodynamic constraints, joint vapor relaxation, donor linearization, and coupled cell solvers (`1M` and `2M`) |
+| `src/solvers/` | Process term assembly, thermodynamic constraints, joint vapor relaxation, donor linearization, coupled cell solvers (`1M` and `2M`), and the `1M` cloud conversion split for implicit transport solves |
 | `src/P3.jl`, `src/P3_*.jl` | P3 ice microphysics scheme (properties, size distribution, processes, velocity) |
 | `src/P3/processes/` | P3 liquid-ice collisions and ice self-collection |
 | `src/P3/tables/` | P3 lookup tables of the size-distribution integrals and the slope solve |

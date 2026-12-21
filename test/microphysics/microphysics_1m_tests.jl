@@ -23,6 +23,23 @@ function test_microphysics1M(FT)
     Ch2022 = CMP.Chen2022VelType(FT)
     blk1mvel = CMP.Blk1MVelType(FT)
 
+    TT.@testset "Mask selected processes without rebuilding parameter data" begin
+        mask = Val((:rain_autoconversion, :cloud_ice_formation))
+        masked = TT.@inferred CMP.without_processes(mp, mask)
+        TT.@test CMP.without_processes(masked, mask) === masked
+        TT.@test CMP.without_processes(mp, Val(())) === mp
+        TT.@test masked.terminal_velocity === mp.terminal_velocity
+        TT.@test masked.max_latent_heating_rate === mp.max_latent_heating_rate
+        for name in propertynames(mp.process_params)
+            disabled = name in (:rain_autoconversion, :cloud_ice_formation)
+            for group in (:processes, :process_params)
+                original = getproperty(getproperty(mp, group), name)
+                TT.@test getproperty(getproperty(masked, group), name) === (disabled ? nothing : original)
+            end
+        end
+        TT.@test_throws ArgumentError CMP.without_processes(mp, Val((:unknown,)))
+    end
+
     TT.@testset "1M_microphysics RainFallSpeed" begin
         # eq. 5d in [Grabowski1996](@cite)
         function terminal_velocity_empir(

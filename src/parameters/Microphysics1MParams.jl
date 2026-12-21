@@ -1,4 +1,4 @@
-export Microphysics1MParams, CloudPhaseParams1M, PrecipPhaseParams1M
+export Microphysics1MParams, CloudPhaseParams1M, PrecipPhaseParams1M, without_processes
 
 """
     CloudPhaseParams1M{LCL, ICL}
@@ -154,4 +154,45 @@ function _validated_max_latent_heating_rate(rate)
         ),
     )
     return rate
+end
+
+"""
+    without_processes(mp::Microphysics1MParams, ::Val{names})
+
+Return 1-moment parameters with the processes `names` disabled.
+
+The fields `names` of both `mp.processes` and `mp.process_params` become `nothing`. All other
+settings and calibrated values are kept. The mask is a `Val`, so the result has a concrete type
+before a kernel launch.
+
+# Arguments
+- `mp`: 1-moment parameters.
+- `Val(names)`: Tuple of the names of the processes to disable, each a field of
+  [`Microphysics1MOptions`](@ref). An unknown name throws an `ArgumentError`.
+
+# Examples
+```julia
+import CloudMicrophysics.Parameters as CMP
+
+mp_cell = CMP.without_processes(mp, Val((:rain_autoconversion, :snow_melt)))
+isnothing(mp_cell.processes.snow_melt)  # true
+```
+"""
+function without_processes(mp::Microphysics1MParams, ::Val{names}) where {names}
+    processes = mp.processes
+    fields = fieldnames(typeof(processes))
+    all(name -> name in fields, names) ||
+        throw(ArgumentError("The 1-moment processes are $fields; cannot disable $names."))
+    disabled = NamedTuple{names}(ntuple(_ -> nothing, Val(length(names))))
+    enabled = NamedTuple{fields}(ntuple(i -> getfield(processes, i), Val(length(fields))))
+    return Microphysics1MParams(;
+        processes = Microphysics1MOptions(; enabled..., disabled...),
+        process_params = merge(mp.process_params, disabled),
+        mp.cloud,
+        mp.precip,
+        mp.air_properties,
+        mp.terminal_velocity,
+        mp.max_latent_heating_rate,
+        mp.temperature_rain_collision_snow,
+    )
 end
