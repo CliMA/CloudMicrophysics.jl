@@ -28,6 +28,28 @@ TT.@testset "logistic_function_integral unit tests" begin
     TT.@test CO.logistic_function_integral(1.0, 0.0, 2.0) == 1.0
     TT.@test CO.logistic_function_integral(0.0, 0.0, 2.0) == 0.0
 
+    # the integral against its exact value, also far below the threshold and for a steep transition
+    exact(x, x_0, k) = (t = -log1p(-exp(-big(k))) / k; x_0 * (log1p(exp(k * (big(x) / x_0 - 1 + t))) / k - t))
+    for FT in (Float32, Float64),
+        k in FT.((2, 10, 100)),
+        r in (1e-30, 1e-12, 1e-3, 0.1, 0.5, 0.9, 0.999, 1, 1.001, 2, 10)
+
+        x_0 = FT(5e-4)
+        x = FT(r) * x_0
+        TT.@test CO.logistic_function_integral(x, x_0, k) ≈ exact(x, x_0, k) rtol = 64 * eps(FT) atol =
+            max(4 * eps(FT) * x_0 * max(r - 1, 0), floatmin(FT) / eps(FT))
+    end
+    TT.@test isfinite(CO.logistic_function_integral(0.999f0, 1.0f0, 100.0f0))
+
+    # the derivative is the logistic function, continuous across the threshold, where `k x / x_0` can round to `k`
+    for FT in (Float32, Float64), k in FT.((2, 10, 100)), x_0 in FT.((1e-7, 5e-4, 1))
+        slope(x) = FD.derivative(y -> CO.logistic_function_integral(y, x_0, k), x)
+        for x in (prevfloat(x_0, 2), prevfloat(x_0), x_0, nextfloat(x_0))
+            TT.@test slope(x) ≈ inv(1 + exp(-k * CO.logistic_translation(k))) rtol = 8 * k * eps(FT)
+        end
+        TT.@test slope(FT(1e4) * x_0) ≈ 1
+    end
+
     # the type follows every argument, also the translation
     trnslt = FD.Dual{Nothing}(CO.logistic_translation(2.0), 1.0)
     TT.@test TT.@inferred(CO.logistic_function_integral(1.0, 1.0, 2.0, trnslt)) isa typeof(trnslt)

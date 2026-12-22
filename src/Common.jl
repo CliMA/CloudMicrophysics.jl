@@ -166,17 +166,22 @@ This curve smoothly transitions from y = 0 for 0 < x < x_0 to y = x - x_0 for x_
 """
 @inline function logistic_function_integral(x, x_0, k, trnslt = logistic_translation(k))
     FT = UT.promote_typeof(x, x_0, k, trnslt)
-    # Branchless GPU-compatible implementation
     x = max(FT(0), x)
-    x_safe = max(x, UT.ϵ_numerics(FT))
     x_0_safe = max(x_0, UT.ϵ_numerics(FT))
-
-    kt = k * (x_safe / x_0_safe - 1 + trnslt)
-    # log1pexp handles all kt values correctly
-    result = (LEF.log1pexp(kt) / k - trnslt) * x_0_safe
-
-    # Handle edge cases: if x ≈ 0, return 0; if x_0 ≈ 0, return x
-    return ifelse(x < UT.ϵ_numerics(FT), FT(0), ifelse(x_0 < UT.ϵ_numerics(FT), x, result))
+    # The translation makes the integral zero at x = 0, log1pexp(k (trnslt - 1)) = k trnslt.
+    # Below the threshold, `below` is the integral as its difference from x = 0,
+    #     x_0 / k log1p(y),    y = σ expm1(k x / x_0),    σ = logistic(k (trnslt - 1)),
+    # which is proportional to x for small x. For k x / x_0 ≥ 1, `y` is exp(k x / x_0 + log σ) - σ,
+    # whose exponent is at most zero below the threshold. At and above the threshold, `above` is the definition.
+    kx = k * x / x_0_safe
+    log_σ = LEF.loglogistic(k * (trnslt - 1))
+    # The limits on `kx` act only where `y` is not used; `k + 1` is above every `kx` below the threshold, also after rounding.
+    y = ifelse(kx < 1, expm1(min(kx, 1)) * exp(log_σ), exp(min(kx, k + 1) + log_σ) - exp(log_σ))
+    below = x_0_safe / k * log1p(y)
+    above = (LEF.log1pexp(kx + k * (trnslt - 1)) / k - trnslt) * x_0_safe
+    result = ifelse(x < x_0_safe, below, above)
+    # without a threshold, the integral is x
+    return ifelse(x_0 < UT.ϵ_numerics(FT), x, result)
 end
 
 # The translation of the curve of `logistic_function_integral` in x and y that

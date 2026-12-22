@@ -123,65 +123,60 @@ end
 end
 
 """
-    _matched_decay(Δq, pool::SedimentingPool, q_min, Δt)
+    _matched_decay(Δq, pool::SedimentingPool, Δt)
 
-Decay rate [1/s] matched to the transfer `-Δq ≥ 0` out of a [`SedimentingPool`](@ref) over a
-step of width `Δt`:
+Return the decay rate [1/s] matched to the transfer `-Δq ≥ 0` out of a [`SedimentingPool`](@ref) over a step of width `Δt`:
 
-    D Δt = (q_total / q_mean) log(1 + r),    r = -Δq / q_left,
+    D Δt = -(q_total / q_mean) log(1 - f),    f = min(-Δq / q_total, 1 - ε),
 
-with `q_left = max(q_total + Δq, q_min)` the pool left. `log(1 + r)` is the decay that
-removes the transfer from a box that holds `q_total` (the `q_min` floor keeps it finite when
-the transfer is the whole pool). `q_total / q_mean ≥ 1` accounts for the sedimentation: on
-average over the step, the cell holds `q_mean` of the pool. Without sedimentation, the factor
-is 1. For a transfer that is small against the pool, the decay is `-Δq / (q_mean Δt)`, that of
-the rate `-Δq / Δt` at the mean `q_mean`.
-
-When acting alone with the sedimentation, the decay removes at most the transfer. The mass
-`F(x)` that a decay with `x = D Δt` does not remove (it is in the cell at the end of the step
-or has left by sedimentation) is `q_total` times the mean of `exp(-x s)` over the mass, with
-`s` the fraction of the step that a parcel of it spends in the cell. `log F` is convex in `x`
-with the slope `-q_mean / q_total` at `x = 0`, so `F(x) ≥ q_total exp(-x q_mean / q_total)`,
-which for this decay is `q_total / (1 + r)`, the mass that the transfer leaves. The mass
-removed is above 0.88 of the transfer for transfers up to 0.3 of the pool and above 0.77 of
-it for all transfers (measured for sedimentation decays of up to 10⁶ per step and inflows of
-up to 40 times the start content); the difference falls with the transfer.
+with the machine epsilon `ε` and the factor `q_total / q_mean ≥ 1` of the sedimentation, which is 1 without it.
+An empty pool has no decay.
 """
-@inline function _matched_decay(Δq, (; total, mean)::SedimentingPool, q_min, Δt)
-    removed = max(zero(Δq), -Δq)
-    # The product with `q_total` precedes the division by `q_mean`: at `q_total = q_mean = 0`, the box decay and
-    # `q_total` both vanish, so their product has a zero derivative, whereas the derivative of
-    # `q_total / floatmin` overflows, and its product with the zero box decay is NaN.
-    return total * log1p(removed / max(total - removed, q_min)) / (max(mean, floatmin(typeof(mean))) * Δt)
+@inline function _matched_decay(Δq, (; total, mean)::SedimentingPool, Δt)
+    f = min(_ratio_to_content(max(0, -Δq), total), 1 - eps(typeof(total)))
+    return _ratio_to_content(total, mean, 1) * -log1p(-f) / Δt
+end
+
+"""
+    _ratio_to_content(a, q, empty = 0)
+
+Return the ratio `a / q` of a quantity `a` to a content `q ≥ 0`.
+
+- `q ≥ floatmin / eps` of the number type (about 1e-31 in `Float32`, 1e-292 in `Float64`): `a / q`, at most `floatmax`.
+- `q < floatmin / eps`: `empty`, because the ratio can overflow.
+
+The limit only keeps the ratio in the range of the numbers. It is far below `ϵ_numerics`,
+below which the process rates treat a species as absent, so that such a small content still decays.
+"""
+@inline function _ratio_to_content(a, q, empty = 0)
+    T = UT.promote_typeof(a, q)
+    FT = UT.real_float_type(T)
+    q_present = ifelse(q < floatmin(FT) / eps(FT), zero(q), q)
+    return min(UT.guarded_quotient(a, q_present, T(empty)), floatmax(FT))
 end
 
 # source and matched decay of a transfer `Δq` over the step out of `pool`
-@inline function _transfer_coefficients(Δq, pool::SedimentingPool, q_min, Δt)
-    D = ifelse(Δq < zero(Δq), _matched_decay(Δq, pool, q_min, Δt), zero(Δq))
-    return (max(zero(Δq), Δq) / Δt, D)
-end
+@inline _transfer_coefficients(Δq, pool::SedimentingPool, Δt) = (max(0, Δq) / Δt, _matched_decay(Δq, pool, Δt))
 
 """
-    donor_coefficients(term, pools::LinearizationPools, q_min, Δt)
+    donor_coefficients(term, pools::LinearizationPools, Δt)
 
-Return the donor-based linearization `(s, D)` of `term` at the [`LinearizationPools`](@ref)
-`pools` of a cell step of width `Δt`.
+Return the source `s` [kg/kg/s] and the decay `D` [1/s] by which `term` changes its donor, as `s - D q_donor`,
+at the [`LinearizationPools`](@ref) `pools` of a cell step of width `Δt`.
 
-The term changes its donor, the species that loses mass, by `s - D q_donor`,
-with the source `s` [kg/kg/s] and the decay `D` [1/s]:
-- `Transfer(:Donor => :Receiver, S)`: `s = 0` and `D = S / max(q_min, pools.rate[Donor])`.
-- `JointVaporTransfer(:Condensate, Δq, D_max)`: `s = Δq / Δt` and `D = 0` if `Δq ≥ 0`, and
-  otherwise `s = 0` and `D` is the matched decay of [`_matched_decay`](@ref) on the
-  [`SedimentingPool`](@ref) of `Condensate` (bounded by `D_max` when `D_max > 0`).
+- `Transfer(:Donor => :Receiver, S)`: `s = 0` and `D = S / pools.rate[Donor]`, zero for an empty donor.
+- `JointVaporTransfer(:Condensate, Δq, D_max)` with `Δq ≥ 0`: `s = Δq / Δt` and `D = 0`.
+- `JointVaporTransfer(:Condensate, Δq, D_max)` with `Δq < 0`: `s = 0` and `D` the [`_matched_decay`](@ref)
+  of the transfer on the [`SedimentingPool`](@ref) of `Condensate`, at most `D_max` when `D_max > 0`.
 """
-@inline donor_coefficients(t::Transfer{Donor}, pools::LinearizationPools, q_min, Δt) where {Donor} =
-    (zero(t.S), t.S / max(q_min, pools.rate[Donor]))
+@inline donor_coefficients(t::Transfer{Donor}, pools::LinearizationPools, Δt) where {Donor} =
+    (zero(t.S), _ratio_to_content(t.S, pools.rate[Donor]))
 @inline function donor_coefficients(
-    t::JointVaporTransfer{Condensate}, pools::LinearizationPools, q_min, Δt,
+    t::JointVaporTransfer{Condensate}, pools::LinearizationPools, Δt,
 ) where {Condensate}
-    # The decay matched to the transfer depends on `q_min` where the transfer is the whole pool;
+    # The decay matched to a transfer of the whole pool removes it to rounding;
     # bound it by the largest decay `t.D` of the sink.
-    (s, D) = _transfer_coefficients(t.Δq, _sedimenting_pool(pools, Val(Condensate)), q_min, Δt)
+    (s, D) = _transfer_coefficients(t.Δq, _sedimenting_pool(pools, Val(Condensate)), Δt)
     return (s, ifelse(t.D > zero(t.D), min(D, t.D), D))
 end
 
@@ -189,25 +184,24 @@ end
     lin,
     t::Transfer{Donor, Receiver},
     pools::LinearizationPools,
-    q_min,
     Δt,
 ) where {Donor, Receiver}
-    (_, D) = donor_coefficients(t, pools, q_min, Δt)
+    (_, D) = donor_coefficients(t, pools, Δt)
     lin[Donor, Donor] -= D
     lin[Receiver, Donor] += D
     return nothing
 end
 @inline function _add_donor_term!(
-    lin, t::JointVaporTransfer{Condensate}, pools::LinearizationPools, q_min, Δt,
+    lin, t::JointVaporTransfer{Condensate}, pools::LinearizationPools, Δt,
 ) where {Condensate}
-    (s, D) = donor_coefficients(t, pools, q_min, Δt)
+    (s, D) = donor_coefficients(t, pools, Δt)
     lin[Condensate] += s
     lin[Condensate, Condensate] -= D
     return nothing
 end
 
 """
-    donor_linearization(terms, pools::LinearizationPools, q_min, Δt)
+    donor_linearization(terms, pools::LinearizationPools, Δt)
 
 Return the donor-based [`LinearizedTendency`](@ref) of `terms` at `pools`.
 
@@ -218,17 +212,16 @@ one of the species, and `s` to the entry of `e` of its receiver.
 # Arguments
 - `terms`: `NamedTuple` of process terms.
 - `pools`: [`LinearizationPools`](@ref) of the cell step.
-- `q_min`: lower bound of the donor in the decay coefficients [kg/kg].
 - `Δt`: width of the step [s].
 """
-@inline function donor_linearization(terms, pools::LinearizationPools{Q}, q_min, Δt) where {Q}
+@inline function donor_linearization(terms, pools::LinearizationPools{Q}, Δt) where {Q}
     lin = LinearizedTendency(Q)
-    UU.unrolled_foreach(t -> (@inline; _add_donor_term!(lin, t, pools, q_min, Δt)), values(terms))
+    UU.unrolled_foreach(t -> (@inline; _add_donor_term!(lin, t, pools, Δt)), values(terms))
     return lin
 end
 
 """
-    donor_rates(terms, pools::LinearizationPools, q_within, q_phase, q_vapor, α, q_min, Δt)
+    donor_rates(terms, pools::LinearizationPools, q_within, q_phase, q_vapor, α, Δt)
 
 Return the rate of each term over an exponential cell step of width `Δt` at `pools`.
 
@@ -245,19 +238,19 @@ Summing these rates by species (`-rate` for a transfer's donor, `+rate` for its 
 vapor-exchange condensate) equals the microphysical change of the species over the step
 divided by `Δt`.
 """
-@inline donor_rates(terms, pools::LinearizationPools, q_within, q_phase, q_vapor, α, q_min, Δt) =
-    UU.unrolled_map(t -> _donor_rate(t, pools, q_within, q_phase, q_vapor, α, q_min, Δt), terms)
+@inline donor_rates(terms, pools::LinearizationPools, q_within, q_phase, q_vapor, α, Δt) =
+    UU.unrolled_map(t -> _donor_rate(t, pools, q_within, q_phase, q_vapor, α, Δt), terms)
 
 @inline function _donor_rate(
-    t::Transfer{Donor}, pools::LinearizationPools, q_within, q_phase, _, _, q_min, Δt,
+    t::Transfer{Donor}, pools::LinearizationPools, q_within, q_phase, _, _, Δt,
 ) where {Donor}
-    (_, D) = donor_coefficients(t, pools, q_min, Δt)
+    (_, D) = donor_coefficients(t, pools, Δt)
     return D * ifelse(_changes_phase(t), q_phase[Donor], q_within[Donor])
 end
 @inline function _donor_rate(
-    t::JointVaporTransfer{Condensate}, pools::LinearizationPools, _, _, q_vapor, α, q_min, Δt,
+    t::JointVaporTransfer{Condensate}, pools::LinearizationPools, _, _, q_vapor, α, Δt,
 ) where {Condensate}
-    (s, D) = donor_coefficients(t, pools, q_min, Δt)
+    (s, D) = donor_coefficients(t, pools, Δt)
     return α * s - D * q_vapor[Condensate]
 end
 

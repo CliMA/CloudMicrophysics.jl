@@ -108,8 +108,8 @@ with the opposite sign.
 @inline phase_change_ΔT(heating::PhaseChangeHeating, Δq::Condensates1M) =
     phase_change_ΔT(heating, Δq.q_lcl + Δq.q_rai, Δq.q_icl + Δq.q_sno)
 
-# Fraction of `x` within the bound `x_max ≥ 0`; 1 if `x ≤ x_max`.
-@inline _bounded_fraction(x, x_max) = ifelse(x > x_max, x_max / max(x, floatmin(typeof(x))), one(x))
+# Fraction of `x` within the bound `x_max ≥ 0`; 1 if `x ≤ x_max` or if `x` counts as an empty content.
+@inline _bounded_fraction(x, x_max) = ifelse(x > x_max, _ratio_to_content(x_max, x, 1), one(x))
 
 """
     _heating_factor(heating, Δq, ΔT_max)

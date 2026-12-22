@@ -251,7 +251,6 @@ end
 # `coupled_step` for 1-moment microphysics with non-negative species, inflows and decays of one number type
 @inline function _coupled_step_1m(constraint, mp, tps, ρ, T, w, q_tot_start, q::Q, S_in::Q, D_sed::Q, Δt) where {Q}
     FT = eltype(q)
-    q_min = TDI.TD.Parameters.q_min(tps)
     q_vap = max(q_tot_start - sum(q), zero(FT))
     q_tot = q_vap + sum(q)
 
@@ -268,13 +267,13 @@ end
     terms = _foldl_source_terms(merge, (;), mp, tps, state, vapor)
 
     heating = PhaseChangeHeating(constraint, tps, T, q_tot, q.q_lcl + q.q_rai, q.q_icl + q.q_sno)
-    (terms, f_melt, melt_max) = _bound_melt(heating, tps, terms, vapor_rates, T, q_rate, q_min, Δt)
+    (terms, f_melt, melt_max) = _bound_melt(heating, tps, terms, vapor_rates, T, q_rate, Δt)
 
     pools = LinearizationPools(q_rate, q, inflow)
-    lin = donor_linearization(terms, pools, q_min, Δt)
+    lin = donor_linearization(terms, pools, Δt)
     ΔT_max = mp.max_latent_heating_rate * Δt
     (; q2, q_mean, rates, α_cap, f_lim) =
-        _exponential_cell_solve(heating, ΔT_max, melt_max, lin, terms, q, pools, S_in, D_sed, sf, q_vap, q_min, Δt)
+        _exponential_cell_solve(heating, ΔT_max, melt_max, lin, terms, q, pools, S_in, D_sed, sf, q_vap, Δt)
     q_new = max.(q2, zero(FT))  # the sums of the solve can leave a species negative by rounding
     q_out = max.(D_sed .* q_mean * Δt, zero(FT))
     ΔT = phase_change_ΔT(heating, q_new - q - inflow + q_out)
@@ -283,7 +282,7 @@ end
 end
 
 """
-    _bound_melt(heating, tps, terms, vapor_rates, T, q, q_min, Δt)
+    _bound_melt(heating, tps, terms, vapor_rates, T, q, Δt)
 
 Scale the rates of the transfers from an ice species to a liquid species (melting of cloud ice
 and of snow, and the melting in collisions) so that the melting of a step of width `Δt` ends
@@ -319,7 +318,7 @@ each ice species is replaced by `-log(1 - f_melt (1 - exp(-D Δt))) / Δt`, whic
 fraction `f_melt = melt_max / P` of that melted mass. The solve bounds the melted mass by
 `melt_max` also where the ice species gain mass within the step (`_exponential_cell_solve`).
 """
-@inline function _bound_melt(heating::PhaseChangeHeating, tps, terms, vapor_rates, T, q::Q, q_min, Δt) where {Q}
+@inline function _bound_melt(heating::PhaseChangeHeating, tps, terms, vapor_rates, T, q::Q, Δt) where {Q}
     FT = eltype(q)
     S_melt = UU.unrolled_reduce(_add_melt_rate, values(terms), zero(Q))  # melt rate of each ice species
     θ = max(T - TDI.T_freeze(tps), zero(FT))
@@ -355,7 +354,7 @@ fraction `f_melt = melt_max / P` of that melted mass. The solve bounds the melte
     melt_max = _melt_mass(heating, ifelse(is_warm, ΔT_first + ΔT_rest, zero(FT)))
 
     # mass that the melt decays remove from the ice species, and the decays that remove the fraction f_melt of it
-    x_k = S_melt ./ max.(q, q_min) * Δt
+    x_k = _ratio_to_content.(S_melt, q) * Δt
     removed = x_k .* EI.phi1_neg.(x_k)  # 1 - exp(-x_k)
     pooled = sum(q .* removed)
     is_bounded = pooled > melt_max
@@ -363,7 +362,7 @@ fraction `f_melt = melt_max / P` of that melted mass. The solve bounds the melte
     has_melt = x_k .> zero(FT)
     active_melt = is_bounded .& has_melt
     # Mask untaken lanes before `log1p` so unarrested complete melt (`f_melt == 1`, `removed == 1`) does not evaluate `log1p(-1) == -Inf`.
-    bounded_removed = min.(ifelse.(active_melt, f_melt .* removed, zero(FT)), prevfloat(one(q_min)))
+    bounded_removed = min.(ifelse.(active_melt, f_melt .* removed, zero(FT)), prevfloat(one(UT.real_float_type(FT))))
     scale = ifelse.(
         active_melt, -log1p.(-bounded_removed) ./ ifelse.(active_melt, x_k, one(FT)), one(FT),
     )

@@ -293,7 +293,6 @@ function test_cell_step(FT)
     end
 
     @testset "decay matched to a transfer under sedimentation ($FT)" begin
-        q_min = TD.Parameters.q_min(tps)
         Δt = FT(60)
         # mass that the decay number `x` removes from the start content `q` and the inflow `I`
         # when acting alone with the sedimentation `z`
@@ -305,11 +304,11 @@ function test_cell_step(FT)
             total = q + I
             Δq = -u * total
             pool = MS.SedimentingPool(total, MS._residence_mean(z, q, I))
-            (s, D) = MS._transfer_coefficients(Δq, pool, q_min, Δt)
+            (s, D) = MS._transfer_coefficients(Δq, pool, Δt)
             @test s == 0 && D > 0
             # in a box that holds the pool, the decay equals `_box_matched_decay`, to rounding
             z == 0 && I == 0 &&
-                @test D ≈ MS._box_matched_decay(Δq, total, q_min, Δt) rtol = 4 * eps(FT)
+                @test D ≈ MS._box_matched_decay(Δq, total, Δt) rtol = 4 * eps(FT)
             # the decay removes at most the transfer (to the rounding of the mean of the species)
             ratio = removed(D * Δt, z, q, I) / -Δq
             @test ratio <= 1 + 8 * eps(FT)
@@ -319,9 +318,9 @@ function test_cell_step(FT)
         @test FT(0.77) < lowest < FT(0.8)  # measured 0.775: sedimentation of 40 per step, 0.9 of the pool
         # a source has no decay, and an empty pool a finite one
         pool = MS.SedimentingPool(FT(1e-3), FT(2e-4))
-        @test MS._transfer_coefficients(FT(1e-4), pool, q_min, Δt) == (FT(1e-4) / Δt, FT(0))
-        @test MS._transfer_coefficients(FT(0), pool, q_min, Δt) == (FT(0), FT(0))
-        @test MS._transfer_coefficients(FT(0), MS.SedimentingPool(FT(0), FT(0)), q_min, Δt) == (FT(0), FT(0))
+        @test MS._transfer_coefficients(FT(1e-4), pool, Δt) == (FT(1e-4) / Δt, FT(0))
+        @test MS._transfer_coefficients(FT(0), pool, Δt) == (FT(0), FT(0))
+        @test MS._transfer_coefficients(FT(0), MS.SedimentingPool(FT(0), FT(0)), Δt) == (FT(0), FT(0))
     end
 
     @testset "steady rain shaft ($FT)" begin
@@ -684,7 +683,6 @@ function test_cell_step(FT)
         T_cold = T_snow - FT(5)
         T_mid = (T_snow + T_freeze) / 2
         T_warm = T_freeze + FT(4)
-        q_min = TD.Parameters.q_min(tps)
         (c_idx, p_idx) = MS._cloud_and_precip_indices(Q)
 
         function raw_terms_and_lin(T_val)
@@ -697,7 +695,7 @@ function test_cell_step(FT)
                 q_all,
             )
             tms = MS._foldl_source_terms(merge, (;), mp, tps, st, vap)
-            lin = MS.donor_linearization(tms, MS.LinearizationPools(q_all, q_all, zero(Q)), q_min, FT(10))
+            lin = MS.donor_linearization(tms, MS.LinearizationPools(q_all, q_all, zero(Q)), FT(10))
             return (tms, lin, q_tot_val)
         end
 
@@ -942,9 +940,61 @@ function test_cell_step_accuracy()
     end
 end
 
+function test_cell_step_thin_pools(FT)
+    tps = TD.Parameters.ThermodynamicsParameters(FT)
+    mp = CMP.Microphysics1MParams(FT)
+    (Q, sm, constraint) = (MS.Condensates1M{FT}, MS.Microphysics1Moment(), MS.FixedDensityEnergy())
+    (ρ, Δt) = (FT(1), FT(60))
+    q_sat_liq(T) = TDI.saturation_vapor_specific_content_over_liquid(tps, T, ρ)
+    q_sat_ice(T) = TDI.saturation_vapor_specific_content_over_ice(tps, T, ρ)
+    step(k, T, q_vap, q) = MS.coupled_step(
+        sm,
+        constraint,
+        mp,
+        tps,
+        ρ,
+        T,
+        zero(FT),
+        q_vap + q,
+        Base.setindex(zero(Q), q, k),
+        zero(Q),
+        zero(Q),
+        Δt,
+    )
+    @testset "thin pools in dry air ($FT)" begin
+        # cloud liquid and cloud ice lose the same fraction per step at any content
+        for (k, T, q_sat) in ((1, FT(283), q_sat_liq), (2, FT(253), q_sat_ice))
+            kept(q) = step(k, T, q_sat(T) / 2, q).q_new[k] / q
+            reference = kept(FT(1e-15))
+            @test reference < 1
+            for q in FT.((1e-20, 1e-25, 1e-30))
+                @test kept(q) ≈ reference rtol = FT === Float64 ? 1e-9 : 1e-4
+            end
+        end
+        # rain, snow and melting snow lose mass in dry air, at every content where their rates act
+        # (in Float32, the rates of rain and snow are zero below cbrt(floatmin))
+        for (k, T, q_sat) in ((3, FT(283), q_sat_liq), (4, FT(253), q_sat_ice), (4, FT(276), q_sat_liq))
+            for q in FT.((1e-6, 1e-12, 1e-20, 1e-30))
+                r = step(k, T, q_sat(T) / 2, q)
+                @test all(isfinite, r.q_new) && isfinite(r.ΔT) && all(>=(0), r.q_new)
+                @test sum(r.q_new) <= q
+                (FT === Float64 || q > cbrt(floatmin(FT))) && @test r.q_new[k] < q
+            end
+        end
+        # the Jacobian of a cell with an empty or a subnormal cloud in dry air is finite
+        for q in (zero(FT), floatmin(FT) / 2^20, floatmin(FT))
+            cell(y) = (
+                r = MS.coupled_step(sm, constraint, mp, tps, ρ, FT(283), zero(FT), q_sat_liq(FT(283)) / 2 + q,
+                    MS.Condensates1M(y[1], y[2], y[3], y[4]), zero(Q), zero(Q), Δt); vcat(r.q_new, SA.SVector(r.ΔT)))
+            @test all(isfinite, FD.jacobian(cell, SA.SVector(q, zero(FT), zero(FT), zero(FT))))
+        end
+    end
+end
+
 @testset "1M cell step" begin
     for FT in (Float64, Float32)
         test_cell_step(FT)
+        test_cell_step_thin_pools(FT)
     end
     test_cell_step_accuracy()
 end

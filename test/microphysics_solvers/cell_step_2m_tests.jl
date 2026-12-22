@@ -430,6 +430,49 @@ end
     end
 end
 
+@noinline function test_2m_thin_cloud(::Type{FT}, tps, mp) where {FT}
+    X = MS.WarmRain2M{FT}
+    sm = MS.Microphysics2Moment()
+    @testset "thin cloud evaporates as a thick one ($FT)" begin
+        ρ, T = FT(1), FT(283)
+        q_sat = q_sat_liq_2m(tps, T, ρ)
+        constraint = MS.FixedDensityEnergy()
+        for Δt in FT.((1, 60))
+            kept(q) = begin
+                x = X(q, FT(1e8), 0, 0)
+                step = MS.coupled_step(sm, constraint, mp, tps, ρ, T, q_sat / 2 + q, x, zero(X), zero(X), Δt, 1)
+                step.x_new.q_lcl / q
+            end
+            reference = kept(FT(1e-15))
+            @test reference < 1
+            @test kept(FT(1e-9)) ≈ reference rtol = 1e-4
+            for q in FT.((1e-20, 1e-25, 1e-30))
+                @test kept(q) ≈ reference rtol = FT === Float64 ? 1e-9 : 1e-4
+            end
+        end
+        # the Jacobian of a cell with an empty or a subnormal cloud in dry air is finite
+        for q in (zero(FT), floatmin(FT) / 2^20, floatmin(FT))
+            cell(y) = vcat(
+                MS.coupled_step(
+                    sm,
+                    constraint,
+                    mp,
+                    tps,
+                    ρ,
+                    T,
+                    q_sat / 2 + q,
+                    MS.WarmRain2M(y[1], y[2], y[3], y[4]),
+                    zero(X),
+                    zero(X),
+                    FT(60),
+                    1,
+                ).x_new,
+            )
+            @test all(isfinite, FD.jacobian(cell, SA.SVector(q, FT(1e8), zero(FT), zero(FT))))
+        end
+    end
+end
+
 # Elementwise comparison of two 2M cell-step outputs within `rtol` (an out-of-line `@inferred`
 # call and an inlined call can differ by 1-3 ULPs under FMA contraction on x86_64).
 function steps_approx_2m(a, b; rtol = 8 * eps(eltype(a.x_new)))
@@ -528,6 +571,7 @@ function test_cell_step_2m(::Type{FT}) where {FT}
     test_2m_second_pass(FT, tps, mp)
     test_2m_numbers_follow_masses(FT, tps, mp)
     test_2m_subnormals(FT, tps, mp)
+    test_2m_thin_cloud(FT, tps, mp)
     test_2m_inference_allocs_ad(FT, tps, mp)
 end
 
