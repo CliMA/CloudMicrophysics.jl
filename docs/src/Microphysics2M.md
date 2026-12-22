@@ -908,32 +908,89 @@ and the default free parameter values are:
 |------------|---------------------------|
 |``A``       | ``4.7``                   |
 
-## Number concentration adjustment (Horn 2012)
-To ensure that the number concentration ``N`` remains physically consistent with the mass mixing ratio ``q``, the `Microphysics2M.jl` module provides a pair of relaxation tendencies that bound the implied mean particle mass ``x = \rho q / N`` within user-defined limits ``[x_{min}, x_{max}]``. This is useful in two-moment schemes to prevent unphysical droplet masses and improve numerical stability.
+## Numbers outside the limits of the mean mass
 
-The tendencies are applied over a relaxation timescale ``\tau``, following the method described in [Horn2012](@cite). The total tendency can be written as:
-```math
-\frac{\partial N}{\partial t} = \frac{1}{\tau}\left[max\left(0, \frac{\rho q}{x_{max}}-N\right) + min\left(0, \frac{\rho q}{x_{min}}-N\right)\right].
-```
-This correction increases ``N`` when droplets are too heavy (i.e., ``x > x_{max}``) and decreases ``N`` when they are too light (``x < x_{min}``), while applying no correction when ``x`` lies within bounds.
+[`CloudMicrophysics.Microphysics2M.number_bounded_by_mass_limits`](@ref)
+bounds the specific number ``n`` of a species with the specific content ``q``
+by the limits ``[x_{min}, x_{max}]`` of its mean particle mass.
+The 2-moment cell step applies it to the state at the start of the step
+([2-moment cell step with sedimentation](@ref)),
+without an upper limit and with the vapor excess over liquid saturation for cloud droplets,
+and with both limits for raindrops.
+A species with a content below [`ϵ_numerics`](@ref CloudMicrophysics.Utilities.ϵ_numerics),
+about ``2 \times 10^{-13}`` kg/kg in `Float32`, counts as without mass, as in the rates:
 
-This formulation is implemented in `number_tendency_from_mass_limits`, which relaxes
-the mean mass ``x = q / n`` towards the nearest bound: it increases ``N`` when
-particles are too heavy (``x > x_{max}``), decreases ``N`` when they are too light
-(``x < x_{min}``), and applies no correction when ``x`` lies within bounds. The
-default parameter value is
+| State | Cloud droplets | Raindrops |
+|:------|:---------------|:----------|
+| mass with fewer particles than ``q / x_{max}``, also without number | ``n = q / x_{c, max}`` | ``n = q / x_{r, max}`` |
+| more particles than ``q / x_{min}`` | ``n`` kept | ``n = q / x_{r, min}`` |
+| number without mass | ``n`` kept in supersaturated air, else ``0`` | ``0`` |
 
-|   symbol   | default value                       |
-|------------|-------------------------------------|
-|``\tau``    | ``100 \, s``                        |
+This bound changes the number of the state.
+It differs from the number ``\overline{N}`` of the distribution in [Bounding the mean particle mass](@ref),
+which the rates use and which leaves the state unchanged:
+the two agree for a species with mass,
+except for cloud droplets with more particles than ``q / x_{c, min}``,
+whose state number has no upper limit while the distribution keeps its mean mass at least ``x_{c, min}``.
 
-The function returns only the number concentration tendency
-  ``\partial N / \partial t``; the host model is responsible for any
-  compensating adjustment of other budgets (for example a background
-  reservoir of cloud condensation nuclei).
+The bounded number is continuous where the number goes to zero:
+mass without number takes ``q / x_{max}``, the limit of the bounded number as the number goes to zero.
+Where the mass falls below `ϵ_numerics`, it is continuous for cloud droplets in supersaturated air,
+which keep their number with and without mass.
+Below saturation, cloud droplets without mass are removed, while droplets with a small mass keep their number.
+Raindrops without mass are removed as well, at most ``ϵ / x_{r, min}`` of them, about ``10^{-3}`` per kg of air in `Float32`.
 
-!!! note
-    In the reference paper, this approach is given for the number concentration of cloud droplets; however, the same formulation can also be used for raindrops.
+The rule has the following reasons.
+
+- Mass without number takes the fewest particles that the distribution admits.
+  The rates already read mass without number as particles of the largest mean mass
+  ([Bounding the mean particle mass](@ref)),
+  and the bound gives the state the number that the rates assume,
+  so that the number sinks of the step act on these particles.
+- Cloud droplets with less than the smallest mean mass are a population that activation forms
+  and evaporation removes.
+  Activation forms droplets with little or no mass,
+  and transport can separate the droplets of a cloud base from their mass.
+  At a cloud base, where the vapor varies around saturation,
+  an upper limit of the number would remove such droplets in one step,
+  only for activation to form them again from the same aerosol.
+  Evaporation removes them with their mass instead, at the rate that the vapor deficit sets.
+- Cloud droplets without mass are kept in supersaturated air, where they gain mass,
+  and removed below saturation, where evaporation has no mass to remove them with.
+- For raindrops, the upper limit holds the mean mass of the distribution
+  within the range that its rates represent.
+  The number rates grow with ``n / q``,
+  so a number far above the mass can overflow them in single precision.
+
+The scheme does not relax the numbers toward the limits, unlike [Horn2012](@cite).
+The relaxation was a regularization with a free timescale:
+it left droplets without mass after evaporation for the length of that timescale,
+which suppresses activation where a cloud forms again.
+Autoconversion, rain breakup and sedimentation limit the mean mass of a heavy population.
+The bound at the start of each step brings a state outside the limits back within them.
+
+The end state of a step can lie outside the limits:
+self-collection raises the mean mass of a cloud whose mean mass is close to ``x_{c, max}``,
+and rain evaporation, which removes drops and mass at different relative rates,
+moves the mean drop mass across a limit:
+above ``x_{r, max}`` where it removes large drops faster than their mass,
+or below ``x_{r, min}`` where it removes small drops more slowly than their mass.
+The bound at the start of the next step then changes the number,
+by an amount that depends on the step width.
+
+The rule has the following consequences for applications:
+
+- The bound creates particles where transport separates mass from number,
+  and where the processes of the previous step left the mean mass at a limit.
+  Where the mean mass is not at a limit,
+  a number created by the bound that is large compared with activation or autoconversion
+  points to a transport defect of the host.
+- The cloud droplet number is not bounded from above by the mass,
+  so droplets with less than the smallest mean mass persist until their mass evaporates.
+  The relaxation toward saturation has a fixed timescale,
+  so it does not evaporate small droplets faster than large ones.
+- Rain mass without number evaporates as the largest drops, slowly,
+  and so lingers longer in dry air than rain with a typical number.
 
 ## Example figures
 
