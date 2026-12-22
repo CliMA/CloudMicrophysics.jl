@@ -34,7 +34,6 @@ rate_contribution_dl(::MS.JointVaporTransfer{C}, r, ::Type{Q}) where {C, Q} = Ba
 
 function test_donor_linearization_blocks(::Type{FT}) where {FT}
     tps = TDI.TD.Parameters.ThermodynamicsParameters(FT)
-    q_min = TDI.TD.Parameters.q_min(tps)
     Q = MS.Condensates1M{FT}
     X = MS.WarmRain2M{FT}
 
@@ -64,30 +63,30 @@ function test_donor_linearization_blocks(::Type{FT}) where {FT}
         q_rate = Q(4e-4, 0, 2.5e-4, 3e-4)
         pools = MS.LinearizationPools(q_rate, q_start, inflow)
 
-        # Transfer uses `max(q_min, pools.rate[Donor])`, conserving mass between donor and receiver
+        # Transfer uses `S / pools.rate[Donor]`, conserving mass between donor and receiver; an empty donor has no decay
         t_acnv = MS.Transfer(:q_lcl => :q_rai, FT(2e-6))
         t_empty_donor = MS.Transfer(:q_icl => :q_sno, FT(1e-8))
-        (s_acnv, D_acnv) = @inferred MS.donor_coefficients(t_acnv, pools, q_min, Δt)
+        (s_acnv, D_acnv) = @inferred MS.donor_coefficients(t_acnv, pools, Δt)
         @test s_acnv == 0 && D_acnv ≈ FT(2e-6) / q_rate.q_lcl
-        (_, D_empty) = @inferred MS.donor_coefficients(t_empty_donor, pools, q_min, Δt)
-        @test isfinite(D_empty) && D_empty ≈ FT(1e-8) / q_min
+        (_, D_empty) = @inferred MS.donor_coefficients(t_empty_donor, pools, Δt)
+        @test D_empty === zero(FT)
 
         # JointVaporTransfer: positive is pure source `Δq / Δt`; negative is matched decay bounded by `D`
         t_cond = MS.JointVaporTransfer(:q_lcl, FT(1.2e-4))
         t_evap_unbounded = MS.JointVaporTransfer(:q_rai, FT(-6e-5))
         t_evap_capped = MS.JointVaporTransfer(:q_sno, FT(-3e-4), FT(1e-3))
-        @test MS.donor_coefficients(t_cond, pools, q_min, Δt) == (FT(1.2e-4) / Δt, zero(FT))
-        (s_eu, D_eu) = MS.donor_coefficients(t_evap_unbounded, pools, q_min, Δt)
+        @test MS.donor_coefficients(t_cond, pools, Δt) == (FT(1.2e-4) / Δt, zero(FT))
+        (s_eu, D_eu) = MS.donor_coefficients(t_evap_unbounded, pools, Δt)
         @test s_eu == 0 && D_eu > 0
-        (s_ec, D_ec) = MS.donor_coefficients(t_evap_capped, pools, q_min, Δt)
+        (s_ec, D_ec) = MS.donor_coefficients(t_evap_capped, pools, Δt)
         @test s_ec == 0 && D_ec == FT(1e-3)
 
         # AD derivative of `_matched_decay` at an empty pool (`total = mean = 0`) is finite (no 0 * Inf NaN)
-        d_zero = FD.derivative(u -> MS._matched_decay(-u, MS.SedimentingPool(u, u), q_min, Δt), zero(FT))
+        d_zero = FD.derivative(u -> MS._matched_decay(-u, MS.SedimentingPool(u, u), Δt), zero(FT))
         @test isfinite(d_zero)
 
         terms = (; t_cond, t_acnv, t_empty_donor, t_evap_unbounded, t_evap_capped)
-        lin = MS.donor_linearization(terms, pools, q_min, Δt)
+        lin = MS.donor_linearization(terms, pools, Δt)
         @test lin[:q_lcl] ≈ FT(1.2e-4) / Δt && lin[:q_rai] == 0
         @test lin[:q_lcl, :q_lcl] ≈ -D_acnv && lin[:q_rai, :q_lcl] ≈ D_acnv
         @test lin[:q_icl, :q_icl] ≈ -D_empty && lin[:q_sno, :q_icl] ≈ D_empty
@@ -196,10 +195,10 @@ function test_donor_linearization_blocks(::Type{FT}) where {FT}
             evap_rai = MS.JointVaporTransfer(:q_rai, FT(-9.9e-6)),     # nearly empties initial rain pool -> fast decay
             frz = MS.Transfer(:q_lcl => :q_icl, FT(3e-6)),             # cross-phase transfer
         )
-        lin = MS.donor_linearization(terms, pools, q_min, Δt)
+        lin = MS.donor_linearization(terms, pools, Δt)
         sf_bind = (; q_smin = FT(8e-4), λ_min = FT(1e-4), Γ_min = FT(1.3), q_tol = eps(FT) * FT(1e-3))
         res = @inferred MS._exponential_cell_solve(
-            heating, FT(0.08), FT(Inf), lin, terms, q_start, pools, S_in, D_sed, sf_bind, FT(9e-4), q_min, Δt,
+            heating, FT(0.08), FT(Inf), lin, terms, q_start, pools, S_in, D_sed, sf_bind, FT(9e-4), Δt,
         )
         @test zero(FT) < res.α_cap < one(FT)
         @test zero(FT) < res.f_lim < one(FT)
@@ -208,6 +207,37 @@ function test_donor_linearization_blocks(::Type{FT}) where {FT}
         Δq_mp = res.q2 - q_start - S_in * Δt + D_sed .* res.q_mean * Δt
         summed = sum(map((t, r) -> rate_contribution_dl(t, r, Q), values(terms), values(res.rates))) * Δt
         @test isapprox(summed, Δq_mp; atol = 64 * eps(FT) * sum(q_start))
+    end
+
+    @testset "decays independent of the size of the pool ($FT)" begin
+        Δt = FT(60)
+        pool = MS.SedimentingPool(FT(2e-4), FT(1.5e-4))
+        D_part = MS._matched_decay(FT(-1e-4), pool, Δt)
+        @test D_part ≈ (pool.total / pool.mean) * log(2) / Δt rtol = 8 * eps(FT)
+        D_whole = MS._matched_decay(FT(-2e-4), pool, Δt)
+        @test D_whole ≈ -(pool.total / pool.mean) * log(eps(FT)) / Δt rtol = 8 * eps(FT)
+        q_rate = Q(4e-4, 0, 2.5e-4, 3e-4)
+        D_acnv = FT(2e-6) / q_rate.q_lcl
+        for scale in FT.((1, 1e-10, 1e-20, 1e-25))
+            small = MS.SedimentingPool(scale * pool.total, scale * pool.mean)
+            @test MS._matched_decay(-scale * FT(1e-4), small, Δt) ≈ D_part rtol = 8 * eps(FT)
+            @test MS._matched_decay(-scale * FT(2e-4), small, Δt) ≈ D_whole rtol = 8 * eps(FT)
+            pools = MS.LinearizationPools(scale * q_rate, scale * q_rate, zero(Q))
+            t_acnv = MS.Transfer(:q_lcl => :q_rai, scale * FT(2e-6))
+            @test last(MS.donor_coefficients(t_acnv, pools, Δt)) ≈ D_acnv rtol = 8 * eps(FT)
+        end
+        empty = MS.SedimentingPool(zero(FT), zero(FT))
+        @test MS._matched_decay(zero(FT), empty, Δt) === zero(FT)
+        @test FD.derivative(u -> MS._matched_decay(-u, MS.SedimentingPool(u, u), Δt), zero(FT)) == 0
+        @test FD.derivative(u -> MS._ratio_to_content(u, u), zero(FT)) == 0
+        # a content below floatmin / eps counts as empty, and a ratio that overflows is the largest finite number
+        @test MS._ratio_to_content(one(FT), floatmin(FT)) === zero(FT)
+        @test MS._ratio_to_content(one(FT), 2 * floatmin(FT) / eps(FT)) === eps(FT) / (2 * floatmin(FT))
+        @test MS._ratio_to_content(floatmax(FT), one(FT) / 2) === floatmax(FT)
+        # an exceedance by less than the smallest content does not limit the phase changes of the cell
+        @test MS._bounded_fraction(2 * floatmin(FT), floatmin(FT)) === one(FT)
+        @test MS._bounded_fraction(2 * floatmin(FT), zero(FT)) === one(FT)
+        @test MS._bounded_fraction(FT(4e-3), FT(1e-3)) === FT(1 / 4)
     end
 end
 

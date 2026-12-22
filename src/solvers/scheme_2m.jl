@@ -227,7 +227,6 @@ end
 ) where {X}
     FT = eltype(x)
     sb = warm_rain.seifert_beheng
-    q_min = TDI.TD.Parameters.q_min(tps)
     (q, S_q, D_q) = (_liquid_masses(x), _liquid_masses(S_in), _liquid_masses(D_sed))
     q_tot = q_vap + sum(q)
 
@@ -242,11 +241,11 @@ end
     # The liquid species share one saturation, which the joint relaxation approaches.
     sf = _inactive_vapor_limiter(FT)
     pools = LinearizationPools(q_rate, q, inflow)
-    lin = donor_linearization(terms, pools, q_min, Δt)
+    lin = donor_linearization(terms, pools, Δt)
     heating = PhaseChangeHeating(constraint, tps, T, q_tot, sum(q), zero(FT))
     # the 2-moment parameters have no bound on the heating, and the step has no melt
     (; q2, q_mean, rates, f_lim) =
-        _exponential_cell_solve(heating, FT(Inf), FT(Inf), lin, terms, q, pools, S_q, D_q, sf, q_vap, q_min, Δt)
+        _exponential_cell_solve(heating, FT(Inf), FT(Inf), lin, terms, q, pools, S_q, D_q, sf, q_vap, Δt)
     q_new = max.(q2, zero(FT))  # the sums of the solve can leave a species negative by rounding
     q_out = max.(D_q .* q_mean * Δt, zero(FT))
     ΔT = phase_change_ΔT(heating, q_new - q - inflow + q_out)

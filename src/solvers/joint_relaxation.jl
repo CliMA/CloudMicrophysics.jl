@@ -219,12 +219,11 @@ corresponding `Γ_min`, and the round-off tolerance `q_tol` used for the excesse
     # `q_rai` and `q_sno`. The pool-bounded rate `S = -q/τ` held at `S δ̄/δ` is the decay `(δ̄/δ)/τ`; a cloud sink
     # that the scheme does not bound by the pool has none. The rates of rain and snow fall more slowly than their
     # mass. The decay matched to their transfer exceeds the rate per unit mass by up to 16% in a cell of a steady
-    # rain shaft (steps of up to 40 times the residence time), and it depends on `q_min` where the transfer is the
-    # whole pool: 5/4 of the rate per unit mass bounds it.
-    q_min = TDI.TD.Parameters.q_min(tps)
-    D_lcl = ifelse(bounded_l, max(-c_l * δ̄ₗ, zero(FT)) / max(q_lcl, q_min), zero(FT))
-    D_icl = ifelse(bounded_i, max(-c_i * δ̄ᵢ, zero(FT)) / max(q_icl, q_min), zero(FT))
-    D_rai = FT(5 / 4) * max(-c_r * δ̄ₗ, zero(FT)) / max(q_rai, q_min)
-    D_sno = FT(5 / 4) * max(-c_s * δ̄ᵢ, zero(FT)) / max(q_sno, q_min)
+    # rain shaft (steps of up to 40 times the residence time), and is large where the transfer is the whole pool;
+    # 5/4 of the rate per unit mass bounds it.
+    D_lcl = ifelse(bounded_l, _ratio_to_content(max(-c_l * δ̄ₗ, 0), q_lcl), zero(FT))
+    D_icl = ifelse(bounded_i, _ratio_to_content(max(-c_i * δ̄ᵢ, 0), q_icl), zero(FT))
+    D_rai = _ratio_to_content(FT(5 / 4) * max(-c_r * δ̄ₗ, 0), q_rai)
+    D_sno = _ratio_to_content(FT(5 / 4) * max(-c_s * δ̄ᵢ, 0), q_sno)
     return (; Δq_lcl, Δq_rai, Δq_icl, Δq_sno, D_lcl, D_rai, D_icl, D_sno, q_smin, λ_min, Γ_min, q_tol)
 end

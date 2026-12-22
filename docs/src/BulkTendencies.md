@@ -70,7 +70,7 @@ The 1-moment processes are of three kinds.
   ```
   and its donor is $q_{\text{donor}}$, with
   ```math
-  D = \frac{S}{\max(q_{\min}, q_{\text{donor}})}.
+  D = \frac{S}{q_{\text{donor}}}.
   ```
 
 - Exchanges between the vapor and a condensate species $q_{\text{cond}}$ in either direction, such as rain evaporation and snow deposition and sublimation.
@@ -78,7 +78,7 @@ The 1-moment processes are of three kinds.
   A gain ($S \ge 0$) has the vapor as its donor and adds $S$ to $e_{\text{cond}}$.
   A loss has $q_{\text{cond}}$ as its donor, with
   ```math
-  D = \frac{-S}{\max(q_{\min}, q_{\text{cond}})}.
+  D = \frac{-S}{q_{\text{cond}}}.
   ```
 
 - Relaxations of the cloud condensate toward equilibrium: the condensation and evaporation of cloud liquid, and the deposition and sublimation of cloud ice.
@@ -86,7 +86,7 @@ The 1-moment processes are of three kinds.
 
 In the linearized substep the four exchanges with the vapor (the two relaxations, rain evaporation and snow deposition or sublimation) are replaced by their transfers over the substep, computed together by the joint relaxation of the section after next, or one process at a time with the option described there.
 
-Here $q_{\min}$ is a small positive floor that keeps $D$ finite for a vanishing donor.
+A donor with a content below `floatmin / eps` of its number type has $D = 0$, which keeps the division in the range of the numbers: the smallest quantity that the step derives from a content is the fraction $\epsilon$ of it, so above this limit no mean, transfer or residue of the step is a subnormal number. $D$ is at most the largest finite number.
 
 ### Relaxation of the cloud condensate
 
@@ -106,10 +106,10 @@ A gain ($\Delta q \ge 0$) adds $\Delta q / \Delta t$ to $e_{\text{cond}}$.
 A loss ($\Delta q < 0$) adds $-D$ to $M_{\text{cond},\text{cond}}$, with
 
 ```math
-D = \frac{|\Delta q|}{\max(q_{\text{cond}} + \Delta q, q_{\min})\,\Delta t}.
+D\,\Delta t = -\ln\left(1 - \min\left(\frac{|\Delta q|}{q_{\text{cond}}},\ 1 - \epsilon\right)\right),
 ```
 
-This decay removes exactly $|\Delta q|$ when acting alone (the $q_{\min}$ floor keeps $D$ finite when the whole pool sublimates), keeps $q \ge 0$ when combined with the other sinks, and, unlike a plain $S/q$ decay, does not remove all the condensate when $\tau \ll \Delta t$.
+with the machine epsilon $\epsilon$. This decay removes exactly $|\Delta q|$ when acting alone (a transfer of the whole pool leaves the fraction $\epsilon$ of it), keeps $q \ge 0$ when combined with the other sinks, and, unlike a plain $S/q$ decay, does not remove all the condensate when $\tau \ll \Delta t$.
 This matters when $\tau$ is a few seconds (e.g. `PrescribedIceNumber` with a large prescribed ice number concentration), where treating the instantaneous rate as a constant over the substep produced a deposition/sublimation flip-flop.
 
 ---
@@ -420,9 +420,8 @@ The decay matched to a negative vapor transfer $\Delta q$ of a pool $q$ is the o
 $|\Delta q|$ under exponential decay when acting alone,
 $D = \ln\!\big(q / (q + \Delta q)\big)/\Delta t$. It exceeds the rate per unit mass,
 $-\Delta q/(q\,\Delta t)$, by the depletion of the pool within the substep, and a transfer that
-is the whole pool has the decay $\ln(1 + q/q_{\min})/\Delta t$, which depends on the floor
-$q_{\min}$ of the pool left. The decays of the sinks of the joint relaxation are therefore
-bounded. The evaporation of cloud liquid or cloud ice that the scheme bounds by the pool,
+is the whole pool has the decay $-\ln(\epsilon)/\Delta t$, which leaves the fraction $\epsilon$ of
+the pool. The decays of the sinks of the joint relaxation are therefore bounded. The evaporation of cloud liquid or cloud ice that the scheme bounds by the pool,
 $S = -q/\tau$, decays at most at $(\bar\delta/\delta)/\tau$, the decay of the rate
 $S\,\bar\delta/\delta$ that the joint relaxation holds. Rain evaporation and snow sublimation,
 whose rates fall more slowly than their mass, decay at most at 5/4 of their rate per unit mass,
@@ -509,18 +508,24 @@ thermodynamics of `constraint`. The step is taken once per call.
   $q_{\mathrm{pool}} = q^n + S_{\mathrm{in}}\Delta t$, the mass that is in the cell at the start of
   the step or enters it. The decay matched to a transfer $\Delta q < 0$ is
   ```math
-  D\,\Delta t = \frac{q_{\mathrm{pool}}}{\bar q_{\mathrm{sed}}}
-      \log\left(1 + \frac{-\Delta q}{q_{\mathrm{pool}} + \Delta q}\right) ,
+  D\,\Delta t = -\frac{q_{\mathrm{pool}}}{\bar q_{\mathrm{sed}}}
+      \log\left(1 - \min\left(\frac{-\Delta q}{q_{\mathrm{pool}}},\ 1 - \epsilon\right)\right) ,
   ```
   with $\bar q_{\mathrm{sed}}$ the mean of the species under sedimentation alone, at which the
-  rates are evaluated. The logarithm is the decay that removes the transfer from the pool in a
-  box. The factor in front accounts for the sedimentation: on average over the step, the cell
+  rates are evaluated, and the machine epsilon $\epsilon$. The logarithm is the decay that removes the
+  transfer from the pool in a box; a transfer of the whole pool leaves the fraction $\epsilon$ of it. The factor in front accounts for the sedimentation: on average over the step, the cell
   holds $\bar q_{\mathrm{sed}}$ of the pool. For a transfer that is small against the pool, the
   decay is $-\Delta q / (\bar q_{\mathrm{sed}}\,\Delta t)$, the rate of the transfer per unit of the
   mean content, so a cell of a steady rain shaft evaporates at the rate of the scheme also
   where the step is many times the fall time through the cell. When acting alone with the
-  sedimentation, the decay removes at most the transfer: at least 0.88 of it for transfers of
-  up to 0.3 of the pool, and at least 0.77 of it for all transfers. The bound of the last
+  sedimentation, the decay removes at most the transfer. The mass that a decay $x = D\,\Delta t$ does
+  not remove is $q_{\mathrm{pool}}$ times the mean of $e^{-x s}$ over the mass, with $s$ the fraction of
+  the step that a parcel spends in the cell; its logarithm is convex in $x$ with the slope
+  $-\bar q_{\mathrm{sed}}/q_{\mathrm{pool}}$ at $x = 0$, so it is at least
+  $q_{\mathrm{pool}}\,e^{-x \bar q_{\mathrm{sed}}/q_{\mathrm{pool}}} = q_{\mathrm{pool}} + \Delta q$, the mass
+  that the transfer leaves. The decay removes at least 0.88 of the transfer for transfers of
+  up to 0.3 of the pool, and at least 0.77 of it for all transfers (measured for sedimentation
+  decays of up to $10^6$ per step and inflows of up to 40 times the start content). The bound of the last
   section keeps the mass that a species loses to the vapor within its transfer where other
   species feed the species; the mass that it returns stays in the species, and
   $q_{\mathrm{out}}$ is the fall-out of the solve before the return. For a decay of a rate of

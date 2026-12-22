@@ -1,5 +1,5 @@
 """
-    _exponential_cell_solve(heating, ΔT_max, melt_max, lin, terms, q, pools, S_in, D_sed, sf, q_vap, q_min, Δt)
+    _exponential_cell_solve(heating, ΔT_max, melt_max, lin, terms, q, pools, S_in, D_sed, sf, q_vap, Δt)
 
 The solution in time of the donor-based linearization `lin` of the `terms` over a step of
 width `Δt`, with the sources `S_in` [kg/kg/s] and the decay rates `D_sed` [1/s] of the
@@ -32,13 +32,13 @@ species and act on the microphysical change of the species,
 and `sf` the saturation quantities of the vapor limiter (`_vapor_terms`).
 """
 @inline function _exponential_cell_solve(
-    heating, ΔT_max, melt_max, lin, terms, q::Q, pools::LinearizationPools{Q}, S_in, D_sed, sf, q_vap, q_min, Δt,
+    heating, ΔT_max, melt_max, lin, terms, q::Q, pools::LinearizationPools{Q}, S_in, D_sed, sf, q_vap, Δt,
 ) where {Q}
     FT = eltype(q)
     e = Q(lin.e...)
     inflow = S_in * Δt
     propagator = ExponentialPropagator(lin, Δt, D_sed)
-    (x_sink, sink_pool) = _vapor_sink_limits(lin, terms, pools, q_min, Δt)
+    (x_sink, sink_pool) = _vapor_sink_limits(lin, terms, pools, Δt)
     # change of the species by the microphysics, from their end state and their mean over the step
     microphysical_change(q_end, q_mean) = q_end - q - inflow + D_sed .* q_mean * Δt
 
@@ -66,7 +66,7 @@ and `sf` the saturation quantities of the vapor limiter (`_vapor_terms`).
     q_mean = f_lim * q_α_mean + w * q_0_mean
     q_phase = f_lim * q_α_mean
     q_vapor = sink_fraction .* q_phase
-    rates = donor_rates(terms, pools, q_mean, q_phase, q_vapor, α_cap * f_lim, q_min, Δt)
+    rates = donor_rates(terms, pools, q_mean, q_phase, q_vapor, α_cap * f_lim, Δt)
     return (; q2, q_mean, rates, α_cap, f_lim)
 end
 
@@ -85,7 +85,7 @@ means `q_mean` of the species over the step.
 end
 
 """
-    _vapor_sink_limits(lin, terms, pools::LinearizationPools, q_min, Δt)
+    _vapor_sink_limits(lin, terms, pools::LinearizationPools, Δt)
 
 Dimensionless vapor-sink decay numbers `x` and per-species sink bounds `from_pool` [kg/kg]
 shared across the two solves of `_exponential_cell_solve`.
@@ -103,11 +103,11 @@ takes what the pool gains: rain that evaporates entirely into subsaturated air w
 rain that autoconversion adds within the step, and the vapor would end above saturation.
 """
 @inline function _vapor_sink_limits(
-    (; M)::LinearizedTendency{Q}, terms, pools::LinearizationPools{Q}, q_min, Δt,
+    (; M)::LinearizedTendency{Q}, terms, pools::LinearizationPools{Q}, Δt,
 ) where {Q}
     FT = eltype(pools.rate)
     x = max.(-Q(vec(sum(M; dims = 1))), zero(FT)) * Δt
-    x_box = _box_vapor_decays(terms, pools, q_min, Δt) * Δt
+    x_box = _box_vapor_decays(terms, pools, Δt) * Δt
     return (x, (pools.start + pools.inflow) .* x_box .* EI.phi1_neg.(x_box))
 end
 
@@ -121,20 +121,19 @@ end
 
 # Decay rates of the species to the vapor in a cell step [1/s], with the decay matched to a transfer as in a box
 # that holds the mass `pools.start + pools.inflow` that is in the cell at the start of the step or enters it.
-@inline _box_vapor_decays(terms, pools::LinearizationPools, q_min, Δt) = UU.unrolled_reduce(
-    (acc, t) -> (@inline; _add_box_vapor_decay(acc, t, pools, q_min, Δt)), values(terms), zero(pools.rate),
+@inline _box_vapor_decays(terms, pools::LinearizationPools, Δt) = UU.unrolled_reduce(
+    (acc, t) -> (@inline; _add_box_vapor_decay(acc, t, pools, Δt)), values(terms), zero(pools.rate),
 )
-@inline _add_box_vapor_decay(acc, ::Transfer, pools::LinearizationPools, q_min, Δt) = acc
+@inline _add_box_vapor_decay(acc, ::Transfer, pools::LinearizationPools, Δt) = acc
 @inline function _add_box_vapor_decay(
-    acc, t::JointVaporTransfer{Condensate}, pools::LinearizationPools, q_min, Δt,
+    acc, t::JointVaporTransfer{Condensate}, pools::LinearizationPools, Δt,
 ) where {Condensate}
     q_total = pools.start[Condensate] + pools.inflow[Condensate]
-    D = ifelse(t.Δq < zero(t.Δq), _box_matched_decay(t.Δq, q_total, q_min, Δt), zero(t.Δq))
+    D = _box_matched_decay(t.Δq, q_total, Δt)
     D = ifelse(t.D > zero(t.D), min(D, t.D), D)
     return Base.setindex(acc, acc[Condensate] + D, Condensate)
 end
-@inline _box_matched_decay(Δq, q_total, q_min, Δt) =
-    log1p(max(zero(Δq), -Δq) / max(q_total + Δq, q_min)) / Δt
+@inline _box_matched_decay(Δq, q_total, Δt) = _matched_decay(Δq, SedimentingPool(q_total, q_total), Δt)
 
 # step width in the float type of the number type `FT` of a state; a step width of another number type, such as a
 # `ForwardDiff.Dual`, stays as it is
