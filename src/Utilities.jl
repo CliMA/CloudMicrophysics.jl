@@ -12,7 +12,7 @@ import SpecialFunctions as SF
 import ForwardDiff as FD
 import RootSolvers as RS
 
-export clamp_to_nonneg, ϵ_numerics
+export clamp_to_nonneg, ϵ_numerics, is_absent
 export promote_typeof, real_float_type, return_type_of, find_zeros, scan_zeros
 export fac
 
@@ -446,6 +446,13 @@ Can be called in three ways:
 """
 Base.@assume_effects :foldable ϵ_numerics(::Type{FT}) where {FT} = cbrt(floatmin(float(FT)))
 @inline ϵ_numerics(x::Real) = ϵ_numerics(typeof(x))
+
+"""
+    is_absent(q)
+
+Return whether a species with the specific content `q` [kg/kg] is treated as absent, `q < ϵ_numerics(q)`.
+"""
+@inline is_absent(q::Real) = q < ϵ_numerics(q)
 
 """
     unrolled_logsumexp(x)

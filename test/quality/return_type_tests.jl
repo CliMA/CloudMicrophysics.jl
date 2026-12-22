@@ -54,8 +54,8 @@ end
     @test concrete_for_all_mixes(CM2.rain_breakup, (P(sb.pdf_r), P(sb.brek)), 4)
     @test concrete_for_all_mixes(CM2.rain_self_collection_and_breakup, (P(sb),), 3)
     @test concrete_for_all_mixes(CM2.rain_evaporation, (P(sb), P(aps), P(tps)), 8)
-    numadj = (; sb.numadj.τ, x_min = sb.pdf_c.xc_min, x_max = sb.pdf_c.xc_max)
-    @test concrete_for_all_mixes(CM2.number_tendency_from_mass_limits, (P(numadj),), 2)
+    bounds = (; x_min = sb.pdf_c.xc_min, x_max = sb.pdf_c.xc_max)
+    @test concrete_for_all_mixes(CM2.number_bounded_by_mass_limits, (P(bounds),), 3)
     @test concrete_for_all_mixes(
         CM2.rain_terminal_velocity, (P(sb), P(CMP.SB2006VelType(FT64))), 3,
     )

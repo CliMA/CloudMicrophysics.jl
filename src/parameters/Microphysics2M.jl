@@ -411,19 +411,6 @@ function EvaporationSB2006(td::CP.ParamDict)
 end
 
 """
-    NumberAdjustmentHorn2012
-
-Number concentration adjustment parameter from Horn (2012, DOI: 10.5194/gmd-5-345-2012)
-
-# Fields
-$(DocStringExtensions.FIELDS)
-"""
-@params struct NumberAdjustmentHorn2012{FT} <: ParametersType
-    "Number concentration adjustment timescale [s]"
-    τ::FT
-end
-
-"""
     SB2006
 
 Parameters of the 2-moment precipitation formation of Seifert and Beheng (2006).
@@ -433,7 +420,7 @@ DOI: 10.1007/s00703-005-0112-4
 # Fields
 $(DocStringExtensions.FIELDS)
 """
-@kwdef struct SB2006{PDc, PDr, AV, AR, SC, BR, EV, NA} <: Precipitation2MType
+@kwdef struct SB2006{PDc, PDr, AV, AR, SC, BR, EV} <: Precipitation2MType
     "Cloud particle size distribution parameters"
     pdf_c::PDc
     "Rain particle size distribution parameters"
@@ -448,8 +435,6 @@ $(DocStringExtensions.FIELDS)
     brek::BR
     "Rain evaporation parameters"
     evap::EV
-    "Number concentration adjustment parameter"
-    numadj::NA
 end
 
 # Construct SB2006 from a ClimaParams TOML dict
@@ -462,7 +447,6 @@ SB2006(toml_dict::CP.ParamDict) =
         self = SelfColSB2006(toml_dict),
         brek = BreakupSB2006(toml_dict),
         evap = EvaporationSB2006(toml_dict),
-        numadj = NumberAdjustmentHorn2012(toml_dict),
     )
 
 """
