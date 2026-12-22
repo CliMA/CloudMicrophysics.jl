@@ -2,7 +2,7 @@
 Double-moment bulk microphysics parametrizations including:
  - autoconversion, accretion, self-collection, breakup, mean terminal velocity of raindrops,
     and rain evaporation rates from Seifert and Beheng 2006.
- - number concentration adjustment from Horn 2012.
+ - bounds of the number by the limits of the mean particle mass.
  - additional double-moment bulk microphysics autoconversion and accretion rates
    from: Khairoutdinov and Kogan 2000, Beheng 1994, Tripoli and Cotton 1980, and
    Liu and Daum 2004.
@@ -33,7 +33,7 @@ export autoconversion,
     rain_self_collection_and_breakup,
     size_distribution,
     get_size_distribution_bounds,
-    number_tendency_from_mass_limits
+    number_bounded_by_mass_limits
 
 """
     bounded_mean_mass(L, N, x_min, x_max)
@@ -914,41 +914,26 @@ Uses a donor-based leading-order approximation:
 end
 
 """
-    number_tendency_from_mass_limits(params, q, n)
+    number_bounded_by_mass_limits((; x_min, x_max), q, n, sat_excess = 0)
 
-Compute the specific number tendency (rate of change) to relax the mean
-particle mass, `x = q / n` [kg], towards the physical bounds `[x_min, x_max]`
-[kg].
+Return the specific number [1/kg] bounded by the limits `[x_min, x_max]` [kg] of the mean particle mass.
 
-The relaxation tendency is given by
+- With mass (`q ≥ ϵ_numerics` [kg/kg], see [`UT.is_absent`](@ref)): `clamp(n, q / x_max, q / x_min)`.
+  Mass without number gets `q / x_max`. With `x_min = 0`, there is no upper limit.
+- Without mass (`q < ϵ_numerics`): `n` where the vapor exceeds saturation (`sat_excess > 0` [kg/kg]),
+  as a population that is still acquiring its mass, and zero otherwise.
+- A negative `n` counts as zero.
 
-    ∂n/∂t = (n_target - n) / τ
-
-where `n_target` is the specific number that corresponds to the nearest
-valid mean particle mass,
-
-    n_target = q / clamp(x, x_min, x_max)
-
-# Arguments
-  - `params`: Number concentration adjustment parameters, a `NamedTuple` with fields:
-    + `x_min`: Minimum allowed mean particle mass [kg]
-    + `x_max`: Maximum allowed mean particle mass [kg]
-    + `τ`: Relaxation timescale [s]
-  - `q`: Specific mass (mass mixing ratio) [kg/kg]
-  - `n`: Specific number (number mixing ratio) [1/kg]
-
-# Returns
-- The rate of change of specific number [1/(kg·s)] needed to bring the mean mass within the valid bounds.
+At `q = ϵ_numerics`, the number drops to zero for `sat_excess ≤ 0`, from at most `ϵ_numerics / x_min`,
+or from `n` with `x_min = 0`. For `sat_excess > 0`, it is continuous with `x_min = 0`, and jumps to `n` with `x_min > 0`.
 """
-function number_tendency_from_mass_limits((; x_min, x_max, τ), q, n)
-    # The mean particle mass is x = q / n.
-    # When q == 0, the target n is zero (no mass -> no particles).
-    # Otherwise, n_target is bounded between q / x_max and q / x_min.
-    # This also naturally handles x_min == 0 (where q / x_min yields Inf).
-    FT = UT.promote_typeof(q, n)
-    ϵ = UT.ϵ_numerics(FT)
-    n_target = ifelse(q < ϵ, zero(FT), clamp(n, q / x_max, q / x_min))
-    return (n_target - n) / τ
+@inline function number_bounded_by_mass_limits((; x_min, x_max), q, n, sat_excess = 0)
+    FT = UT.promote_typeof(q, n, sat_excess, x_min, x_max)
+    (q, n) = (FT(q), FT(n))
+    n⁺ = max(n, 0)
+    n_max = FT(UT.guarded_quotient(q, x_min, FT(Inf)))
+    n_without_mass = ifelse(sat_excess > 0, n⁺, zero(FT))
+    return ifelse(UT.is_absent(q), n_without_mass, clamp(n⁺, FT(q / x_max), n_max))
 end
 
 # Additional double moment autoconversion and accretion parametrizations:

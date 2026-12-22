@@ -131,7 +131,7 @@ Microphysics2M.rain_terminal_velocity
 Microphysics2M.rain_evaporation
 Microphysics2M.∂rain_evaporation_∂N_rai_∂q_rai
 Microphysics2M.conv_q_lcl_to_q_rai
-Microphysics2M.number_tendency_from_mass_limits
+Microphysics2M.number_bounded_by_mass_limits
 ```
 
 ## Distribution tools for 2-moment microphysics
@@ -419,6 +419,7 @@ Utilities.return_type_of
 Utilities.find_zeros
 Utilities.scan_zeros
 Utilities.ϵ_numerics
+Utilities.is_absent
 Utilities.precomputed
 Utilities.gamma_inc
 Utilities.gamma_inc_inv

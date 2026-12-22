@@ -351,6 +351,7 @@ function benchmark_test(FT)
         ΔT::FT,
         rates::@NamedTuple{cond::FT, acnv::FT, accr::FT, evap::FT},
         limiters::@NamedTuple{f_lim::FT},
+        x_bound::MS.WarmRain2M{FT},
     }
     for constraint in (MS.FixedDensityEnergy(), MS.FixedPressureEnthalpy())
         bench_press(
@@ -406,8 +407,8 @@ function benchmark_test(FT)
     end
     bench_press(FT, CMD.effective_radius_Liu_Hallet_97, (wtr, ρ_air, q_liq, N_liq, q_rai, N_rai), 300)
     bench_press(
-        FT, CM2.number_tendency_from_mass_limits,
-        ((; x_min = FT(2.6e-10), x_max = FT(5e-6), sb2006.numadj.τ), q_rai, N_rai / ρ_air), 50,
+        FT, CM2.number_bounded_by_mass_limits,
+        ((; x_min = FT(2.6e-10), x_max = FT(5e-6)), q_rai, N_rai / ρ_air), 50,
     )
 
     @info "Homogeneous Nucleation"

@@ -202,8 +202,8 @@ definition, which provides a keyword constructor.
 
 # Examples
 ```julia-repl
-julia> show(stdout, CM.Parameters.NumberAdjustmentHorn2012(τ = 3.0f0))
-CloudMicrophysics.Parameters.NumberAdjustmentHorn2012(τ = 3.0f0)
+julia> show(stdout, CM.Parameters.CondEvap2M(τ_relax = 3.0f0))
+CloudMicrophysics.Parameters.CondEvap2M(τ_relax = 3.0f0)
 ```
 """
 parseable_show_with_fields_no_type_header(io::IO, x; with_module_prefix = true, kw...) =

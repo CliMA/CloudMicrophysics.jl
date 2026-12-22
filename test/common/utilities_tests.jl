@@ -181,6 +181,16 @@ Base.cbrt(a::LateDefinedReal) = LateDefinedReal(cbrt(a.x))
     @test UT.ϵ_numerics(LateDefinedReal).x === cbrt(floatmin(Float64))
 end
 
+@testset "is_absent" begin
+    for FT in (Float32, Float64)
+        ϵ = UT.ϵ_numerics(FT)
+        @test UT.is_absent(zero(FT)) && UT.is_absent(-one(FT)) && UT.is_absent(prevfloat(ϵ))
+        @test !UT.is_absent(ϵ)
+        # a derivative does not make a species present
+        @test UT.is_absent(FD.Dual(zero(FT), one(FT)))
+    end
+end
+
 function allocations(f::F, args::Vararg{Any, N}) where {F, N}
     f(args...)
     return @allocated f(args...)

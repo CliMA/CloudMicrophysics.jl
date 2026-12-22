@@ -12,6 +12,8 @@ import CloudMicrophysics.DistributionTools as DT
 
 import QuadGK as QGK
 import SpecialFunctions as SF
+import ForwardDiff as FD
+import CloudMicrophysics.Utilities as UT
 
 function test_microphysics2M(FT)
 
@@ -741,33 +743,56 @@ function test_microphysics2M(FT)
         TT.@test qD_psd ≈ qₗ rtol = 2e-5
     end
 
-    TT.@testset "2M_microphysics - Horn 2012 number concentration adjustment" begin
-
-        # Setup
-        ρ = FT(1.2)       # kg/m³
-        q = FT(1e-3)      # kg/kg
-        x_min = FT(2.6e-10)   # kg
-        x_max = FT(5e-6)      # kg
-        NumAdj = SB2006.numadj
-        (; τ) = NumAdj
-
-        N_low = FT(1e2)        # 1/m³
-        N_inrange = FT(1e4)    # 1/m³
-        N_high = FT(1e7)       # 1/m³
-
-        # number_tendency_from_mass_limits relaxes the mean mass x = q / n into
-        # [x_min, x_max], covering both the upper (increase) and lower (decrease)
-        # bounds. Work in specific quantities: q [kg/kg], n [1/kg].
-        numadj_nt = (; x_min, x_max, τ)
-        n_low, n_inrange, n_high = N_low / ρ, N_inrange / ρ, N_high / ρ
-        # x > x_max: relax up towards q / x_max (positive tendency)
-        TT.@test CM2.number_tendency_from_mass_limits(numadj_nt, q, n_low) ≈ (q / x_max - n_low) / τ
-        # x within [x_min, x_max]: no adjustment
-        TT.@test CM2.number_tendency_from_mass_limits(numadj_nt, q, n_inrange) ≈ FT(0)
-        # x < x_min: relax down towards q / x_min (negative tendency)
-        TT.@test CM2.number_tendency_from_mass_limits(numadj_nt, q, n_high) ≈ (q / x_min - n_high) / τ
-        # q ≈ 0: target is zero number
-        TT.@test CM2.number_tendency_from_mass_limits(numadj_nt, FT(0), n_inrange) ≈ -n_inrange / τ
+    TT.@testset "2M_microphysics - number bounded by the limits of the mean mass" begin
+        bounds = (; x_min = FT(2.6e-10), x_max = FT(5e-6))
+        bound(q, n, sat_excess = FT(0)) = CM2.number_bounded_by_mass_limits(bounds, q, n, sat_excess)
+        q = FT(1e-3)
+        (dry, moist) = (FT(-1e-5), FT(1e-5))
+        # too few, within the limits, too many
+        TT.@test bound(q, FT(10)) ≈ q / bounds.x_max
+        TT.@test bound(q, FT(1e4)) == FT(1e4)
+        TT.@test bound(q, FT(1e9)) ≈ q / bounds.x_min
+        TT.@test bound(q, FT(1e9), moist) ≈ q / bounds.x_min
+        TT.@test bound(q, FT(10), moist) ≈ q / bounds.x_max
+        # without the lower limit of the mean mass, the number is not bounded from above
+        unbounded(q, n, sat_excess = FT(0)) =
+            CM2.number_bounded_by_mass_limits((; x_min = FT(0), bounds.x_max), q, n, sat_excess)
+        TT.@test unbounded(q, FT(1e9)) == FT(1e9)
+        TT.@test unbounded(q, FT(1e9), dry) == FT(1e9)
+        TT.@test unbounded(q, FT(10)) ≈ q / bounds.x_max
+        TT.@test unbounded(FT(0), FT(1e4), moist) == FT(1e4)
+        TT.@test unbounded(FT(0), FT(1e4), dry) == 0
+        # a content below `ϵ_numerics` counts as no mass
+        ϵ = UT.ϵ_numerics(FT)
+        TT.@test unbounded(ϵ, FT(1e4), dry) == FT(1e4)
+        TT.@test unbounded(prevfloat(ϵ), FT(1e4), dry) == 0
+        TT.@test bound(ϵ, FT(1e4), dry) ≈ ϵ / bounds.x_min
+        TT.@test bound(prevfloat(ϵ), FT(1e4), dry) == 0
+        # mass without number takes the number of the largest mean mass, as a small number does
+        TT.@test bound(q, FT(0)) ≈ q / bounds.x_max
+        TT.@test bound(q, FT(0)) == bound(q, floatmin(FT))
+        # number without mass is kept in supersaturated air,
+        # as a number with a small mass is without the lower limit of the mean mass
+        TT.@test bound(FT(0), FT(1e4), moist) == FT(1e4)
+        TT.@test unbounded(prevfloat(ϵ), FT(1e4), moist) == unbounded(ϵ, FT(1e4), moist) == FT(1e4)
+        TT.@test bound(FT(0), FT(1e4)) == 0
+        TT.@test bound(FT(0), FT(1e4), dry) == 0
+        TT.@test bound(FT(0), FT(0), moist) == 0
+        # a negative number counts as no number
+        TT.@test bound(q, FT(-1e4)) ≈ q / bounds.x_max
+        TT.@test bound(FT(0), FT(-1e4), moist) == 0
+        TT.@test bound(FT(0), FT(-1e4), dry) == 0
+        # derivatives with respect to the limits of the mean mass
+        TT.@test FD.derivative(
+            x -> CM2.number_bounded_by_mass_limits((; x_min = x, bounds.x_max), q, FT(1e9)),
+            bounds.x_min,
+        ) ≈
+                 -q / bounds.x_min^2
+        TT.@test FD.derivative(
+            x -> CM2.number_bounded_by_mass_limits((; bounds.x_min, x_max = x), q, FT(10)),
+            bounds.x_max,
+        ) ≈
+                 -q / bounds.x_max^2
     end
 end
 
@@ -781,12 +806,12 @@ function sb2006_float32_float64_rates(FT, q_lcl, q_rai)
     ρ, N_lcl = FT(1), FT(1e8)
     q_lcl, q_rai = FT(q_lcl), FT(q_rai)
     N_rai = q_rai / FT(1e-9)
-    numadj = (; SB2006.numadj.τ, x_min = SB2006.pdf_r.xr_min, x_max = SB2006.pdf_r.xr_max)
+    bounds = (; x_min = SB2006.pdf_r.xr_min, x_max = SB2006.pdf_r.xr_max)
     return (;
         acnv = CM2.autoconversion(SB2006.acnv, SB2006.pdf_c, q_lcl, q_rai, ρ, N_lcl).dq_rai_dt,
         accr = CM2.accretion(SB2006, q_lcl, q_rai, ρ, N_lcl).dq_rai_dt,
         sc_rai = CM2.rain_self_collection(SB2006.pdf_r, SB2006.self, q_rai, ρ, N_rai),
-        numadj_rai = CM2.number_tendency_from_mass_limits(numadj, q_rai, N_rai / ρ),
+        bounded_n_rai = CM2.number_bounded_by_mass_limits(bounds, q_rai, N_rai / ρ),
         vt_lcl = CM2.cloud_terminal_velocity(SB2006.pdf_c, CMP.StokesRegimeVelType(FT), q_lcl, ρ, N_lcl)[2],
         vt_rai = CM2.rain_terminal_velocity(SB2006, CMP.SB2006VelType(FT), q_rai, ρ, N_rai)[2],
     )
