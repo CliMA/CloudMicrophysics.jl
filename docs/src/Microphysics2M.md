@@ -522,39 +522,51 @@ where
   G_{lv}(T, p) = \left[\frac{R_v T}{p_{lv}(T) D_v} + \frac{L_{lv}}{K_T T} \left(\frac{L_{lv}}{R_v T}-1\right)\right]^{-1}
 \end{equation}
 ```
-with temperature ``T``, thermal conductivity ``K_T``, diffucivity of water vapor ``D_v``, specific gas constant for water vapor ``R_v``, latent heat of evaporation ``L_{lv}`` and liquid-vapor saturation pressure ``p_{lv}``. The ventilation factor is given by ``F_v(x_r) = a_v + b_v N_{Sc}^{1/3} N_{Re}(x_r)^{1/2}`` where ``N_{Sc} = \nu_{air} / D_v`` is the Schmidt number and ``N_{Re}(x_r) = \frac{v_r (x_r) D_r (x_r)}{\nu_{air}}`` is the Reynolds number with kinematic viscosity of air ``\nu_{air}``. The average evaporation rates are obtained from the following integral:
+with temperature ``T``, thermal conductivity ``K_T``, diffucivity of water vapor ``D_v``, specific gas constant for water vapor ``R_v``, latent heat of evaporation ``L_{lv}`` and liquid-vapor saturation pressure ``p_{lv}``. The ventilation factor is given by ``F_v(x_r) = a_v + b_v N_{Sc}^{1/3} N_{Re}(x_r)^{1/2}`` where ``N_{Sc} = \nu_{air} / D_v`` is the Schmidt number and ``N_{Re}(x_r) = \frac{v_r (x_r) D_r (x_r)}{\nu_{air}}`` is the Reynolds number with kinematic viscosity of air ``\nu_{air}``. The evaporation rate of the rain mass is the integral of the rate of a drop over the distribution:
 ```math
 \begin{equation}
-  \frac{\partial M_r^k}{\partial t}\bigg|_{eva} = \int_0^\infty \frac{x^k f_r(x)}{\tau_{eva}} dx = 2 \pi G_{lv}(T, p) S \int_0^\infty D_r(x) F_v(x) f_r(x) x^{k-1} dx.
+  \frac{\partial L_{rai}}{\partial t}\bigg|_{eva} = \int_0^\infty \frac{x f_r(x)}{\tau_{eva}} dx = 2 \pi G_{lv}(T, p) S \int_0^\infty D_r(x) F_v(x) f_r(x) dx.
 \end{equation}
 ```
-where the superscript ``k`` indicates the moment number, ``k=0`` for number-weighted and ``k=1`` for mass-weighted average. Here in the computation of the evaporation rate, a power-law fall speed is assumed: ``v_r(x) \cong \alpha_r x^{\beta_r} \left(\frac{\rho_0}{\rho}\right)^{\frac{1}{2}}``. Evaluating the integral results in:
+Here in the computation of the evaporation rate, a power-law fall speed is assumed: ``v_r(x) \cong \alpha_r x^{\beta_r} \left(\frac{\rho_0}{\rho}\right)^{\frac{1}{2}}``. Evaluating the integral results in:
 ```math
 \begin{equation}
-  \frac{\partial M_r^k}{\partial t}\bigg|_{eva} = 2 \pi G_{lv}(T, p) S \overline{N}_{rai} D_r(\overline{x}_r) \overline{F}_{v,\, k}(\overline{x}_r) \overline{x}_r^{k-1},
+  \frac{\partial L_{rai}}{\partial t}\bigg|_{eva} = 2 \pi G_{lv}(T, p) S \overline{N}_{rai} D_r(\overline{x}_r) \overline{F}_v(\overline{x}_r),
 \end{equation}
 ```
-for the bounded distribution with the number ``\overline{N}_{rai}``.
-The mass rate (``k = 1``) is that of the bounded distribution,
-and the number rate (``k = 0``) applies its loss to the drops of the state:
-it is ``N_{rai} / \overline{N}_{rai}`` times the rate of the bounded distribution,
-which is the expression above with ``N_{rai}`` in place of ``\overline{N}_{rai}``.
-where ``\overline{F}_{v,\, k}`` is an average ventilation factor for the ``k``-th moment:
+for the bounded distribution with the number ``\overline{N}_{rai}``,
+where ``\overline{F}_v`` is the mass-weighted ventilation factor:
 ```math
 \begin{equation}
-\overline{F}_{v,\, k}(\overline{x}_r) = a_{vent,\, k} + b_{vent,\, k} N_{Sc}^{1/3} N_{Re}(\overline{x}_r)^{1/2},
+\overline{F}_v(\overline{x}_r) = a_{vent} + b_{vent} N_{Sc}^{1/3} N_{Re}(\overline{x}_r)^{1/2},
 \end{equation}
 ```
 with
 ```math
 \begin{align}
-  a_{vent,\, k} &= a_v 6^{2/3-k} \Gamma(3k-1),\\
-  b_{vent,\, k} &= b_v 6^{1/2-\beta_r/2-k} \Gamma(3k-1/2+3\beta_r/2).
+  a_{vent} &= a_v 6^{-1/3} \Gamma(2),\\
+  b_{vent} &= b_v 6^{-1/2-\beta_r/2} \Gamma(5/2+3\beta_r/2).
 \end{align}
 ```
 
-!!! note
-    For ``k = 0`` the integral for computing the mean evaporation rate does not converge. In this case it is reasonable to change the lower bound of the integral to ``x=x^*``. The results remain the same except that the Gamma functions in the equations for ``a_{vent,\, 0}`` and ``b_{vent,\, 0}``, which are ``\Gamma(-1)`` and ``\Gamma(-1/2+3\beta_r/2)``, are replaced by the upper incomplete gamma function ``\Gamma(-1, (6 x^* / \overline{x}_r)^{1/3})`` and ``\Gamma(-1/2+3\beta_r/2, (6 x^* / \overline{x}_r)^{1/3})``, respectively. This issue and the suggested workaround are not mentioned in the paper.
+Evaporation removes raindrops in proportion to the rain mass, so the mean drop mass of the state stays the same:
+```math
+\begin{equation}
+  \frac{\partial N_{rai}}{\partial t}\bigg|_{eva} = \frac{N_{rai}}{L_{rai}} \frac{\partial L_{rai}}{\partial t}\bigg|_{eva}.
+\end{equation}
+```
+[SeifertBeheng2006](@cite) integrate ``f_r(x) / \tau_{eva}`` for the number rate instead.
+For an exponential size distribution that integral diverges at small drops,
+so its value depends on the smallest drop that counts as rain.
+The proportional loss suits the exponential distribution:
+the small drops of a broad distribution evaporate completely while the large drops only shrink.
+[NaumannSeifert2016](@cite) use the ratio ``\exp(-0.1 μ)`` of the relative losses of number and mass
+for a gamma distribution of the diameter with the shape parameter ``μ``, which is one for ``μ = 0``.
+[KhairoutdinovKogan2000](@cite) find a ratio close to one with a bin model for drizzle
+with mean volume radii of about 35 to 120 μm.
+Rain with a narrower distribution loses fewer drops, so the proportional loss then leaves drops that are too large.
+[Seifert2008](@cite) expects this in strong convective rain,
+and [Paukert2019](@cite) find it in light rain, with a 3-moment scheme compared to a bin model.
 
 The evaporation rate uses the mean raindrop mass,
 bounded as described in [Bounding the mean particle mass](@ref).
@@ -567,16 +579,6 @@ The default free parameter values are:
 |``b_v``                     | ``0.308``                                       |
 |``\alpha_r``                | ``159 \, m \cdot s^{-1} \cdot kg^{-\beta_r}``   |
 |``\beta_r``                 | ``0.266``                                       |
-
-!!! note
-    In our implementation we approximate the incomplete gamma function in order to get good
-    performance on the GPU. Below we show the evaporation rates for the number concnetration
-    and mass using both the exact and approximated gamma function
-
-```@example
-include("plots/RainEvaporationSB2006.jl")
-```
-![](SB2006_rain_evaporation.svg)
 
 ### Terminal velocity
 
@@ -970,13 +972,10 @@ Autoconversion, rain breakup and sedimentation limit the mean mass of a heavy po
 The bound at the start of each step brings a state outside the limits back within them.
 
 The end state of a step can lie outside the limits:
-self-collection raises the mean mass of a cloud whose mean mass is close to ``x_{c, max}``,
-and rain evaporation, which removes drops and mass at different relative rates,
-moves the mean drop mass across a limit:
-above ``x_{r, max}`` where it removes large drops faster than their mass,
-or below ``x_{r, min}`` where it removes small drops more slowly than their mass.
+self-collection raises the mean mass of a cloud whose mean mass is close to ``x_{c, max}``.
 The bound at the start of the next step then changes the number,
 by an amount that depends on the step width.
+Evaporation keeps the mean mass of cloud droplets and of raindrops.
 
 The rule has the following consequences for applications:
 

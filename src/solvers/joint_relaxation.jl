@@ -164,12 +164,14 @@ could not feed.
 
 Returns the transfers `(; Δq_lcl, Δq_rai, Δq_icl, Δq_sno)` [kg/kg over the step,
 positive = vapor → condensate], the largest decays `(; D_lcl, D_rai, D_icl, D_sno)` [1/s] of
-the sinks in the exponential step ([`JointVaporTransfer`](@ref)), and, for the vapor check, the
+the sinks in the exponential step ([`JointVaporTransfer`](@ref)), of rain and snow `max_decay_ratio`
+times their rate per unit mass, and, for the vapor check, the
 lower saturation `q_smin = min(q*_liq, q*_ice)`, its temperature derivative `λ_min`, the
 corresponding `Γ_min`, and the round-off tolerance `q_tol` used for the excesses.
 """
 @inline function _joint_vapor_transfers(
-    src, constraint::ThermodynamicConstraint, tps::TDI.PS, ρ, T, q_tot, q_lcl, q_icl, q_rai, q_sno, Δt, thermo, pool,
+    src, constraint::ThermodynamicConstraint, tps::TDI.PS, ρ, T, q_tot, q_lcl, q_icl, q_rai, q_sno, Δt, thermo, pool;
+    max_decay_ratio = 5 // 4,
 )
     (; qᵥ, q_sl, q_si, Γₗ, Γᵢ, κ_il, κ_li, Γₗ_rate, Γᵢ_rate, q_smin, λ_min, Γ_min, q_tol) =
         _saturation_state(constraint, tps, ρ, T, q_tot, q_lcl, q_icl, q_rai, q_sno, thermo)
@@ -217,13 +219,13 @@ corresponding `Γ_min`, and the round-off tolerance `q_tol` used for the excesse
     Δq_sno = max(c_s * δ̄ᵢ * Δt, -pool.q_sno)
     # Largest decays of the sinks in the exponential step, from their rates per unit mass at `q_lcl`, `q_icl`,
     # `q_rai` and `q_sno`. The pool-bounded rate `S = -q/τ` held at `S δ̄/δ` is the decay `(δ̄/δ)/τ`; a cloud sink
-    # that the scheme does not bound by the pool has none. The rates of rain and snow fall more slowly than their
-    # mass. The decay matched to their transfer exceeds the rate per unit mass by up to 16% in a cell of a steady
-    # rain shaft (steps of up to 40 times the residence time), and is large where the transfer is the whole pool;
-    # 5/4 of the rate per unit mass bounds it.
+    # that the scheme does not bound by the pool has none. The decay matched to the transfer of rain and snow is
+    # large where the transfer is the whole pool; `max_decay_ratio` times the rate per unit mass bounds it.
+    # The 1-moment rates of rain and snow fall more slowly than their mass, and the matched decay exceeds the rate per
+    # unit mass by up to 16% in a cell of a steady rain shaft (steps of up to 40 times the residence time).
     D_lcl = ifelse(bounded_l, _ratio_to_content(max(-c_l * δ̄ₗ, 0), q_lcl), zero(FT))
     D_icl = ifelse(bounded_i, _ratio_to_content(max(-c_i * δ̄ᵢ, 0), q_icl), zero(FT))
-    D_rai = _ratio_to_content(FT(5 / 4) * max(-c_r * δ̄ₗ, 0), q_rai)
-    D_sno = _ratio_to_content(FT(5 / 4) * max(-c_s * δ̄ᵢ, 0), q_sno)
+    D_rai = _ratio_to_content(FT(max_decay_ratio) * max(-c_r * δ̄ₗ, 0), q_rai)
+    D_sno = _ratio_to_content(FT(max_decay_ratio) * max(-c_s * δ̄ᵢ, 0), q_sno)
     return (; Δq_lcl, Δq_rai, Δq_icl, Δq_sno, D_lcl, D_rai, D_icl, D_sno, q_smin, λ_min, Γ_min, q_tol)
 end

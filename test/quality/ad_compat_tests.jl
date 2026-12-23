@@ -66,14 +66,6 @@ function test_ad_compatibility(FT)
         end
     end
 
-    @testset "Γ_incl accepts mixed argument types ($FT)" begin
-        # the rain-evaporation path calls Γ_incl(params_float, dual): Microphysics2M ~:808
-        g = CM2.Γ_incl(FT(-0.25), D(0.5, 1))
-        @test g isa FD.Dual
-        @test FD.value(g) ≈ CM2.Γ_incl(FT(-0.25), FT(0.5))
-        @test CM2.Γ_incl(FT(-0.25), FT(0.5)) isa FT
-    end
-
     @testset "rain_evaporation is concretely typed for mixed arguments ($FT)" begin
         # the early return (no rain / supersaturated) must have the same type
         # as the main path when species are Duals over a plain-float q_tot —

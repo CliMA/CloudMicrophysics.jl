@@ -749,9 +749,7 @@ and the vapor changes by minus the sum of $\Delta x_{\mathrm{mp}}$ over the two 
 | ``x_{\mathrm{bound}}`` | the change of the numbers by the bound at the start of the step |
 | ``x_{\mathrm{out}}`` | the outflow ``D_{\mathrm{sed}}\,\bar x\,\Delta t``, with ``\bar x`` the mean over the step |
 | ``\Delta x_{\mathrm{mp}}`` | the change by the microphysics |
-| ``D_{\mathrm{cond}}`` | the decay of the cloud liquid by evaporation in the solve, with the factor of the phase changes |
-| ``D_{\mathrm{evap}}`` | the realized decay of the rain mass by evaporation, its mean rate over the mean rain mass of the step |
-| ``\kappa`` | the ratio of the relative rates of number and mass of rain evaporation, at the means over the step under sedimentation alone |
+| ``D_{\mathrm{cond}}``, ``D_{\mathrm{evap}}`` | the decays of the cloud liquid and of the rain mass by evaporation in the solve, with the factor of the phase changes |
 
 ### Bounds at the start
 
@@ -771,7 +769,7 @@ Rain that enters the cell during the step collects its cloud liquid and evaporat
 With `passes = 2`, the step is taken a second time from the same start,
 with the rates evaluated at the means of the masses and numbers over the first pass.
 These means include the processes:
-where evaporation lowers the number of raindrops within the step, the second pass evaporates at the rate of the lower number.
+where evaporation lowers the mass and the number of the rain within the step, the second pass evaporates at the lower rate.
 Each further pass uses the means of the pass before it.
 Two passes take twice the time of one.
 
@@ -805,20 +803,15 @@ The source $S$ and the decay $\lambda$ collect the processes:
 | accretion | decay in $\lambda$ | |
 | self-collection | decay in $\lambda$ | decay in $\lambda$ |
 | breakup | | source in $S$ |
-| evaporation | decay $D_{\mathrm{cond}}$ | decay $\kappa\,D_{\mathrm{evap}}$ |
+| evaporation | decay $D_{\mathrm{cond}}$ | decay $D_{\mathrm{evap}}$ |
 
 A decay in $\lambda$ is the sink of the process relative to the number at which the rates are evaluated.
 
-- Cloud evaporation removes droplets at the mean mass of the state, $\partial_t n = (n / q)\,\partial_t q$.
-  The droplet number takes the decay of the cloud liquid in the solve.
-  Where the bound of the pool limits the evaporation of the cloud liquid,
-  the droplet number keeps the same fraction of its evaporation loss.
-  The mean droplet mass then stays the same,
-  also with an inflow, the other sinks of the cloud, and sedimentation of the number at the rate of the mass.
-- Rain evaporation removes drops and mass at different relative rates:
-  faster than the mass for large drops ($\kappa > 1$), and more slowly for small ones ($\kappa < 1$).
-  The mean drop mass can then end outside its limits,
-  and the bound at the start of the next step brings it back.
+- Cloud and rain evaporation remove particles at the mean mass of the state, $\partial_t n = (n / q)\,\partial_t q$.
+  Each number takes the decay of its mass by evaporation in the solve.
+  Where the bound of the pool limits the evaporation, the number keeps the same fraction of its loss.
+  Evaporation then keeps the mean particle mass,
+  also with an inflow and with sedimentation of the number at the rate of the mass.
 
 ### Coupling to a host
 
@@ -842,7 +835,7 @@ A decay in $\lambda$ is the sink of the process relative to the number at which 
     The reference integrates the instantaneous tendencies of the scheme
     with the inflow and the decay of the sedimentation
     (classical Runge-Kutta method with steps of 0.05 s),
-    which 1000 cell steps over 60 s approach to $6 \times 10^{-4}$.
+    which 1000 cell steps over 60 s approach to $1.6 \times 10^{-3}$.
     The error of the masses is the largest error of a mass or of its outflow,
     relative to the largest mass change or outflow;
     that of the numbers is the larger of the errors of the two numbers,
@@ -851,34 +844,31 @@ A decay in $\lambda$ is the sink of the process relative to the number at which 
 
     | passes | $n$ |  | `FixedDensityEnergy` | `FixedPressureEnthalpy` |
     |:--- |:--- |:--- |:--- |:--- |
-    | 1 | 1 | masses | 0.013, 0.080, 0.854 | 0.025, 0.083, 0.854 |
-    | 1 | 4 | masses | 0.004, 0.031, 0.628 | 0.005, 0.032, 0.628 |
-    | 2 | 1 | masses | 0.005, 0.030, 0.676 | 0.006, 0.033, 0.676 |
-    | 2 | 4 | masses | 0.0005, 0.005, 0.219 | 0.0008, 0.005, 0.219 |
-    | 1 | 1 | numbers | 0.047, 0.239, 5.67 | 0.043, 0.223, 5.67 |
-    | 1 | 4 | numbers | 0.010, 0.048, 0.571 | 0.011, 0.046, 0.440 |
-    | 2 | 1 | numbers | 0.011, 0.063, 1.08 | 0.009, 0.061, 1.08 |
-    | 2 | 4 | numbers | 0.0012, 0.009, 0.171 | 0.0013, 0.009, 0.123 |
+    | 1 | 1 | masses | 0.012, 0.070, 0.854 | 0.017, 0.071, 0.854 |
+    | 1 | 4 | masses | 0.002, 0.020, 0.628 | 0.002, 0.020, 0.628 |
+    | 2 | 1 | masses | 0.004, 0.022, 0.676 | 0.005, 0.025, 0.676 |
+    | 2 | 4 | masses | 0.0004, 0.004, 0.219 | 0.0006, 0.004, 0.219 |
+    | 1 | 1 | numbers | 0.043, 0.251, 5.67 | 0.044, 0.235, 5.67 |
+    | 1 | 4 | numbers | 0.008, 0.052, 0.820 | 0.009, 0.049, 0.561 |
+    | 2 | 1 | numbers | 0.010, 0.075, 1.40 | 0.009, 0.068, 1.08 |
+    | 2 | 4 | numbers | 0.0011, 0.010, 0.257 | 0.0012, 0.009, 0.160 |
 
     The largest errors of the masses are those of a cloud without rain in steps of 600 s without sedimentation,
     in which autoconversion forms rain of $2 \times 10^{-6}$ kg/kg in the reference.
-    With one pass, rain in clear air at 70% relative humidity without sedimentation has errors of up to 0.81.
-    The evaporation of the scheme removes drops faster than mass ($\kappa > 1$):
-    within 300 s, the number of drops falls by a factor of 20 and the evaporation rate with it,
-    and one step, which holds the relative rate of its start,
-    evaporates 1.8 times the mass that the reference evaporates.
-    With the fall-out of a deep cell (a decay of $4 \times 10^{-3}$ 1/s), the error of the same state is 0.17.
+    With one pass, rain in clear air at 70% relative humidity without sedimentation has errors of up to 0.04:
+    evaporation keeps the mean drop mass, on which its rate per unit mass depends.
     The largest error of the numbers is that of the rain drops of a cloud with rain at saturation
     without sedimentation in a step of 600 s:
     in the reference, autoconversion raises their number from $3 \times 10^3$ to $4 \times 10^4$ 1/kg within 300 s
     and self-collection lowers it to $2 \times 10^4$ 1/kg, while one pass holds the rates of its start;
     with two passes, the error of this case is 1.08.
-    With four steps, the largest errors of the numbers are those of the cloud droplets
-    of a cloud with rain in air at 95% relative humidity,
-    whose evaporation lowers their number from $8 \times 10^7$ to $3 \times 10^7$ 1/kg within 300 s in the reference.
+    The other large errors of the numbers, the largest with four steps, are those of the rain drops
+    of a cloud with rain in air at 95% relative humidity without sedimentation in a step of 300 s:
+    the sources and sinks of the drops nearly cancel, so the reference changes their number
+    from 2000 to 1954 1/kg only, and the error is relative to that change.
 
-    One step with two passes has about the errors of four steps with one pass, in half their time,
-    and four steps with two passes have a sixth of the mean errors of the masses of four steps with one pass.
+    One step with two passes has about the mean errors of the masses of four steps with one pass, in half their time,
+    and four steps with two passes have a fifth of the mean errors of the masses of four steps with one pass.
 
     Steady rain shaft: rain in drops of $6.5 \times 10^{-8}$ kg falls through a cell
     at $D_{\mathrm{sed}} = 1/15$ 1/s (its number at 3/4 of that)
@@ -889,20 +879,12 @@ A decay in $\lambda$ is the sink of the process relative to the number at which 
     where the rates are those of the steady state,
     with $x$ the ratio of $E\,\Delta t$ to the mass that saturates the cell.
     In steps of 1 s to 600 s,
-    a cell with 0.03 g/kg of rain ($x \le 0.04$) evaporates 0.5% to 14% more,
-    and a cell with 1 g/kg of rain ($x = 2.2$ at 600 s) 1% to 20% more.
-    The excess is that of the rates at the means of the masses and numbers under sedimentation alone:
-    the numbers evaporate 3 to 5 times as fast as the mass, relative to their content,
-    so their means under sedimentation alone exceed the steady numbers by up to 36%,
-    and the evaporation rate of the scheme grows with the number.
-    With two passes, the cell with 0.03 g/kg of rain evaporates up to 0.9% less,
-    and the cell with 1 g/kg of rain up to 7.4% more.
-
-    In a column of subsaturated air that rain falls through,
-    evaporation of large drops removes drops faster than mass and the mass falls faster than the number,
-    so the end state of a step can hold a mean drop mass above its upper limit.
-    The bound at the start of the next step returns the number to the limit,
-    and the change is part of `x_bound`.
+    a cell with 0.03 g/kg of rain ($x \le 0.04$) evaporates up to 0.7% more,
+    and a cell with 1 g/kg of rain ($x = 1.4$ at 600 s) up to 1.2% more.
+    The excess is that of the rates at the means of the masses and numbers under sedimentation alone,
+    which exceed the steady masses and numbers.
+    With two passes, the cell with 0.03 g/kg of rain evaporates within 0.1% of it,
+    and the cell with 1 g/kg of rain up to 1.3% more.
 
 ---
 

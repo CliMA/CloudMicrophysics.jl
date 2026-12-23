@@ -798,20 +798,6 @@ function _sb_rain_terminal_velocity_helper(λr, aR, bR, cR)
 end
 
 """
-    Γ_incl(a, x)
-
-Returns the approximation of an incomplete gamma function for a ∈ {-1.0, -0.101}, and x in [0.067 1.82]
-"""
-function Γ_incl(a, x)
-    FT = UT.promote_typeof(a, x)
-    #return exp(-x) / ((FT(1.5) - FT(0.54) * a) * x^(FT(0.46) - FT(0.75) * a))
-    return exp(-x) / (
-        (FT(0.33) - FT(0.7) * a) * x^(FT(0.08) - FT(0.93) * a) +
-        (FT(1.34) - FT(0.1) * a) * x^(FT(0.8) - a)
-    )
-end
-
-"""
     rain_evaporation(scheme, aps, tps, q_tot, q_lcl, q_icl, q_rai, q_sno, ρ, N_rai, T)
 
 Compute the evaporation of raindrop number and mass.
@@ -833,8 +819,8 @@ Compute the evaporation of raindrop number and mass.
     + `∂ₜρn_rai`: tendency of raindrops number density [m⁻³ s⁻¹]
     + `∂ₜq_rai`: tendency of rain water specific content [kg kg⁻¹ s⁻¹]
 
-These are computed assuming a power law velocity relation for the
-fall velocity of individual drops and an exponential drop size distribution.
+The mass tendency assumes a power law for the fall speed of a drop and an exponential drop size distribution.
+The number tendency keeps the mean drop mass of the state: `∂ₜρn_rai / ρn_rai = ∂ₜq_rai / q_rai`.
 """
 function rain_evaporation(
     (; pdf_r, evap)::CMP.SB2006, aps::CMP.AirProperties, tps::TDI.PS,
@@ -848,9 +834,8 @@ function rain_evaporation(
     S = TDI.supersaturation_over_liquid(tps, q_tot, q_lcl + q_rai, q_icl + q_sno, ρ, T)
 
     (; ν_air, D_vapor) = aps
-    (; α, β, ρ0) = evap
+    (; α, β, ρ0, a_vent_1, b_vent_1) = evap
     ρw = pdf_r.ρw
-    x_star = pdf_r.xr_min
     G = CO.G_func_liquid(aps, tps, T)
 
     safe_q_rai = max(q_rai, ϵ)
@@ -859,27 +844,15 @@ function rain_evaporation(
     (; xr_mean) = pdf_rain_parameters(pdf_r, safe_q_rai, ρ, safe_N_rai)
     Dr = cbrt(6 * xr_mean / (π * ρw))
 
-    t_star = cbrt(FT(6) * x_star / xr_mean)
-    a_vent_0 = evap.a_vent_0_coeff * Γ_incl(FT(-1), t_star)
-    b_vent_0 = evap.b_vent_0_coeff * Γ_incl(evap.β_vent_0, t_star)
-
-    a_vent_1 = evap.a_vent_1
-    b_vent_1 = evap.b_vent_1
-
     N_Re = α * xr_mean^β * sqrt(ρ0 / ρ) * Dr / ν_air
-    # cbrt(Schmidt) and sqrt(Reynolds) are identical for both ventilation moments, so compute once
-    # (libm cbrt is not reliably CSE'd across the two uses).
-    cbrt_Sc = cbrt(ν_air / max(D_vapor, UT.ϵ_numerics(FT)))
-    sqrt_N_Re = sqrt(N_Re)
-    Fv0 = a_vent_0 + b_vent_0 * cbrt_Sc * sqrt_N_Re
-    Fv1 = a_vent_1 + b_vent_1 * cbrt_Sc * sqrt_N_Re
+    N_Sc = ν_air / max(D_vapor, UT.ϵ_numerics(FT))
+    Fv1 = a_vent_1 + b_vent_1 * cbrt(N_Sc) * sqrt(N_Re)
 
-    # Rates of the bounded distribution with the number N̄_r,
-    # with the loss of drops applied to the drops of the state:
-    #   ∂q_r/∂t = 2π G S N̄_r D̄_r F_v1 / ρ,   ∂N_r/∂t = (N_r / N̄_r) * 2π G S N̄_r D̄_r F_v0 / x̄_r
+    # Mass rate of the bounded distribution with the number N̄_r, and number rate at the mean drop mass of the state:
+    #   ∂q_r/∂t = 2π G S N̄_r D̄_r F_v1 / ρ,   ∂N_r/∂t = (N_r / q_r) ∂q_r/∂t
     N̄_rai = bounded_number(pdf_r, safe_q_rai, ρ, safe_N_rai)
     ∂ₜq_rai = min(zero(FT), 2 * FT(π) * G * S * N̄_rai * Dr * Fv1 / ρ)
-    ∂ₜρn_rai = min(zero(FT), (max(ρn_rai, zero(FT)) / N̄_rai) * 2 * FT(π) * G * S * N̄_rai * Dr * Fv0 / xr_mean)
+    ∂ₜρn_rai = max(ρn_rai, zero(FT)) / safe_q_rai * ∂ₜq_rai
 
     cond = (q_rai < ϵ) | (S ≥ 0)
     ∂ₜρn_rai = ifelse(cond, FT(0), ∂ₜρn_rai)

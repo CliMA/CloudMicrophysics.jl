@@ -457,19 +457,17 @@ end
                 relaxed = rate * Δt * -expm1(-x) / x
                 step = MS.coupled_step(sm, constraint, mp, tps, ρ, T, q_vap + q_ss, x_ss, S_in, D_sed, Δt)
                 evaporated = evaporated_2m(step, x_ss, S_in, Δt)
-                # The cell evaporates up to 20% more (measured: 14% for the light shaft, whose
-                # largest `x` is 0.04; 20% for the heavy shaft at 60 s). The rates are evaluated at
-                # the means of the masses and numbers under sedimentation alone. The numbers
-                # evaporate 3 to 5 times as fast as the mass, relative to their content, and their
-                # means under sedimentation alone exceed the steady numbers by up to 36%.
-                @test FT(0.99) < evaporated / relaxed < FT(1.22)
-                x < FT(0.1) && @test FT(0.99) < evaporated / (rate * Δt) < FT(1.16)
+                # The cell evaporates up to 1.2% more (measured), because the rates are evaluated at
+                # the means of the masses and numbers under sedimentation alone,
+                # which exceed the steady masses and numbers.
+                @test FT(0.99) < evaporated / relaxed < FT(1.02)
+                x < FT(0.1) && @test FT(0.98) < evaporated / (rate * Δt) < FT(1.01)
                 # The second pass evaluates the rates at the means of the first pass, which include
-                # the evaporation (measured: up to 0.9% less than `relaxed` for the light shaft and
-                # up to 7.4% more for the heavy shaft, at 300 s).
+                # the evaporation (measured: within 0.1% of `relaxed` for the light shaft and
+                # up to 1.3% more for the heavy shaft).
                 two = MS.coupled_step(sm, constraint, mp, tps, ρ, T, q_vap + q_ss, x_ss, S_in, D_sed, Δt, 2)
                 evaporated_two = evaporated_2m(two, x_ss, S_in, Δt)
-                @test FT(0.98) < evaporated_two / relaxed < FT(1.1)
+                @test FT(0.99) < evaporated_two / relaxed < FT(1.02)
                 if constraint isa MS.FixedDensityEnergy
                     @test q_vap + evaporated < q_sat_liq_2m(tps, T + step.ΔT, ρ)
                     @test q_vap + evaporated_two < q_sat_liq_2m(tps, T + two.ΔT, ρ)
@@ -487,15 +485,15 @@ end
         q_sat = q_sat_liq_2m(tps, T, ρ)
         S_in, D_sed = X(0, 0, 1e-6, 15), X(1e-5, 1e-5, 4e-3, 3e-3)
         for constraint in CELL_2M_CONSTRAINTS, Δt in FT[60, 300]
-            # Rain in clear air at 70% relative humidity: evaporation lowers the number of drops
-            # faster than the mass, and the evaporation rate with the number. The second pass
-            # evaluates the rate at the means of the first pass and evaporates less.
+            # Rain in clear air at 70% relative humidity: the evaporated mass is that of many small steps
+            # (measured: within 0.9%), and the second pass brings the number of drops closer to theirs.
             rain = X(0, 0, 5e-4, 8e3)
-            q_tot = FT(0.7) * q_sat + rain.q_rai
-            one_pass = MS.coupled_step(sm, constraint, mp, tps, ρ, T, q_tot, rain, zero(X), zero(X), Δt)
-            two_pass = MS.coupled_step(sm, constraint, mp, tps, ρ, T, q_tot, rain, zero(X), zero(X), Δt, 2)
-            @test one_pass.rates.evap < two_pass.rates.evap < 0
-            @test one_pass.x_new.q_rai < two_pass.x_new.q_rai < rain.q_rai
+            cell = (; ρ, T, q_tot = FT(0.7) * q_sat + rain.q_rai, x = rain, S_in = zero(X), D_sed = zero(X))
+            (one, two) = map(passes -> cell_steps_2m(constraint, mp, tps, cell, Δt, 1, passes).x, (1, 2))
+            many = cell_steps_2m(constraint, mp, tps, cell, Δt, 1000).x
+            @test rain.q_rai - one.q_rai ≈ rain.q_rai - many.q_rai rtol = FT(0.015)
+            @test rain.q_rai - two.q_rai ≈ rain.q_rai - many.q_rai rtol = FT(0.015)
+            @test abs(two.n_rai - many.n_rai) < abs(one.n_rai - many.n_rai)
             # Rain that enters saturated clear air: no mass process acts, and the passes give the
             # same masses. The second pass evaluates the self-collection and the breakup at the
             # numbers that they leave (measured: the numbers differ by up to 0.015%).
@@ -521,6 +519,15 @@ end
         step = MS.coupled_step(sm, FDE, mp, tps, ρ, T, FT(0.3) * q_sat + rain.q_rai, rain, zero(X), zero(X), FT(600))
         @test step.x_new.q_rai < FT(1e-3) * rain.q_rai
         @test step.x_new.n_rai < FT(1e-3) * rain.n_rai
+        # Rain with too few drops to collide: evaporation keeps its mean drop mass.
+        for constraint in CELL_2M_CONSTRAINTS, rh in FT[0.3, 0.7, 0.95], Δt in FT[10, 60, 600], passes in (1, 2)
+            rain = X(0, 0, 1e-8, 1)
+            step = MS.coupled_step(
+                sm, constraint, mp, tps, ρ, T, rh * q_sat + rain.q_rai, rain, zero(X), zero(X), Δt, passes,
+            )
+            @test step.x_new.q_rai < rain.q_rai
+            @test step.x_new.n_rai / rain.n_rai ≈ step.x_new.q_rai / rain.q_rai rtol = FT(1e-3)
+        end
         # Rain of which a step leaves more than 1e-8 kg/kg: the mean drop mass stays within its limits.
         for rh in (FT(0.5), FT(0.8), FT(0.95)), Δt in FT[30, 120, 600], (S, D) in ((FT(0), FT(0)), (FT(15), FT(4e-3)))
             rain = X(0, 0, 3e-4, 5e3)
@@ -871,44 +878,43 @@ cell_2m_statistics(errors) = (;
 
 # Statistics of the errors over the 30 cells and 4 step widths,
 # for n = 1 and n = 4 steps with one pass and with two,
-# measured with this file for the default `Microphysics2MParams` (ClimaParams 1.3.14).
+# measured with this file for the default `Microphysics2MParams` (ClimaParams 1.3.15).
 # Each statistic is the larger of `Float64` and `Float32`,
-# whose median errors of the masses are up to 9% larger in `Float32`.
+# whose median errors of the masses are up to 20% larger in `Float32`.
 # The test allows 10% above them.
 # The reference holds the density, also with `FixedPressureEnthalpy`, as the steps do.
 # The largest errors of the masses are those of a cloud without rain in steps of 600 s
 # without sedimentation, in which autoconversion forms rain of 2e-6 kg/kg in the reference.
-# With one pass, rain in clear air at 70% relative humidity has errors of up to 0.81:
-# within 600 s, the evaporation lowers the number of drops by a factor of 100
-# and the evaporation rate with it, and one pass holds the rate of its start.
+# With one pass, rain in clear air at 70% relative humidity has errors of the masses of up to 0.04:
+# evaporation keeps the mean drop mass, on which its rate per unit mass depends.
 # The largest error of the numbers with one pass is that of the rain drops
 # of a cloud with rain at saturation without sedimentation in a step of 600 s:
 # in the reference, autoconversion raises their number from 3e3 to 4e4 1/kg within 300 s
 # and self-collection lowers it to 2e4 1/kg, while one pass holds the rates of its start;
 # with two passes, the error of this case is 1.08.
-# With four steps, the largest errors of the numbers are those of the cloud droplets
-# of a cloud with rain in air at 95% without sedimentation:
-# the evaporation removes droplets at the mean mass of the cloud,
-# and the reference lowers their number from 8e7 to 3e7 1/kg within 300 s.
+# The other large errors of the numbers, the largest with four steps, are those of the rain drops
+# of a cloud with rain in air at 95% without sedimentation in a step of 300 s:
+# the sources and sinks of the drops nearly cancel, so the reference changes their number
+# from 2000 to 1954 1/kg only, and the error is relative to that change.
 const CELL_2M_ERRORS = (
     (;
         FixedDensityEnergy = (;
-            masses = (; median = (0.0133, 0.00428), mean = (0.0804, 0.0307), max = (0.854, 0.628)),
-            numbers = (; median = (0.0465, 0.0101), mean = (0.239, 0.0481), max = (5.67, 0.571)),
+            masses = (; median = (0.0115, 0.00159), mean = (0.0703, 0.0196), max = (0.854, 0.628)),
+            numbers = (; median = (0.043, 0.00846), mean = (0.251, 0.0518), max = (5.67, 0.82)),
         ),
         FixedPressureEnthalpy = (;
-            masses = (; median = (0.0248, 0.00503), mean = (0.0829, 0.0316), max = (0.854, 0.628)),
-            numbers = (; median = (0.0427, 0.0106), mean = (0.223, 0.0463), max = (5.67, 0.440)),
+            masses = (; median = (0.0165, 0.002), mean = (0.071, 0.0196), max = (0.854, 0.628)),
+            numbers = (; median = (0.0443, 0.00866), mean = (0.235, 0.049), max = (5.67, 0.561)),
         ),
     ),
     (;
         FixedDensityEnergy = (;
-            masses = (; median = (0.00501, 0.000507), mean = (0.0298, 0.00507), max = (0.676, 0.219)),
-            numbers = (; median = (0.0105, 0.00119), mean = (0.0630, 0.00918), max = (1.08, 0.171)),
+            masses = (; median = (0.00416, 0.000381), mean = (0.0224, 0.00394), max = (0.676, 0.219)),
+            numbers = (; median = (0.00979, 0.00108), mean = (0.0748, 0.00958), max = (1.4, 0.257)),
         ),
         FixedPressureEnthalpy = (;
-            masses = (; median = (0.00567, 0.000811), mean = (0.0332, 0.00524), max = (0.676, 0.219)),
-            numbers = (; median = (0.00943, 0.00126), mean = (0.0609, 0.00882), max = (1.08, 0.123)),
+            masses = (; median = (0.00503, 0.000589), mean = (0.0245, 0.00406), max = (0.676, 0.219)),
+            numbers = (; median = (0.00869, 0.00119), mean = (0.0681, 0.00862), max = (1.08, 0.16)),
         ),
     ),
 )
@@ -919,10 +925,10 @@ function test_cell_step_2m_accuracy()
     @testset "many steps approach the integration of the continuous rates" begin
         for constraint in CELL_2M_CONSTRAINTS, cell in accuracy_cells_2m(Float64, tps)
             reference = reference_2m(constraint, mp, tps, cell, 60.0)
-            # the reference with steps of half the width (measured 8.9e-7)
+            # the reference with steps of half the width (measured 3.0e-6)
             halved = reference_2m(constraint, mp, tps, cell, 60.0, 0.025)
             @test maximum(cell_step_error_2m(halved, reference, cell.x)) < 5e-6
-            # 1000 steps of 0.06 s (measured 5.7e-4)
+            # 1000 steps of 0.06 s (measured 1.6e-3)
             many = cell_steps_2m(constraint, mp, tps, cell, 60.0, 1000)
             @test maximum(cell_step_error_2m(many, reference, cell.x)) < 2e-3
         end

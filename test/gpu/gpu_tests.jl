@@ -902,7 +902,7 @@ function test_gpu(FT)
         TT.@test isapprox(rain_scoll.br, FT(0), rtol = 1e-6)
         TT.@test isapprox(rain_vel[1], FT(0.020535688), rtol = 1e-5)
         TT.@test isapprox(rain_vel[2], FT(0.40780485), rtol = 1e-5)
-        TT.@test isapprox(rain_evap.∂ₜρn_rai, FT(-148920.489), rtol = 1e-6)
+        TT.@test isapprox(rain_evap.∂ₜρn_rai, FT(-865912.46), rtol = 1e-6)
         TT.@test isapprox(rain_evap.∂ₜq_rai, FT(-4.3295623e-5), rtol = 1e-6)
         # the number bounded by the mean drop mass xr_min
         TT.@test isapprox(num_mass_limit, FT(5e-4 / 2.6e-10), rtol = 1e-5)
