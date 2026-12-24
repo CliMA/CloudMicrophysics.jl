@@ -1,4 +1,5 @@
-export Blk1MVelType, StokesRegimeVelType, SB2006VelType, Chen2022VelType, TerminalVelocityParams
+export Blk1MVelType, StokesRegimeVelType, SB2006VelType, Chen2022VelType, MitchellHeymsfield2005VelType
+export TerminalVelocityParams
 
 """
     Blk1MVelTypeRain
@@ -249,6 +250,51 @@ Chen2022VelType(toml_dict::CP.ParamDict) =
     )
 
 Base.show(io::IO, mime::MIME"text/plain", x::Chen2022VelType) =
+    ShowMethods.verbose_show_type_and_fields(io, mime, x)
+
+"""
+    MitchellHeymsfield2005VelType
+
+The type for the P3 ice terminal velocity from the mass and the projected area of each particle.
+
+It is the Best number and Reynolds number relation of Mitchell and Heymsfield (2005),
+DOI: 10.1175/JAS3413.1, without their correction for turbulent flow. The rain terminal velocity is
+that of Chen et al. (2022).
+
+# Fields
+$(DocStringExtensions.FIELDS)
+"""
+@params struct MitchellHeymsfield2005VelType{FT, R} <: TerminalVelocityType
+    "rain terminal velocity parameters"
+    rain::R
+    "dynamic viscosity of air [Pa s]"
+    η_air::FT
+    "gravitational acceleration [m/s²]"
+    grav::FT
+    "boundary-layer thickness coefficient [-]"
+    δ₀::FT
+    "inviscid drag coefficient [-]"
+    C₀::FT
+end
+
+"""
+    MitchellHeymsfield2005VelType(toml_dict::CP.ParamDict; η_air = 1.615e-5, δ₀ = 5.83, C₀ = 0.6)
+
+Create a `MitchellHeymsfield2005VelType` object from a ClimaParams TOML dictionary.
+
+# Keyword Arguments
+- `η_air`: dynamic viscosity of air [Pa s]. The default is the value at 253.15 K.
+- `δ₀`, `C₀`: coefficients of Mitchell and Heymsfield (2005) [-]
+"""
+function MitchellHeymsfield2005VelType(toml_dict::CP.ParamDict; η_air = 1.615e-5, δ₀ = 5.83, C₀ = 0.6)
+    FT = CP.float_type(toml_dict)
+    (; grav) = make_params(toml_dict, name_map(MitchellHeymsfield2005VelType))
+    return MitchellHeymsfield2005VelType(;
+        rain = Chen2022VelTypeRain(toml_dict), η_air = FT(η_air), grav, δ₀ = FT(δ₀), C₀ = FT(C₀),
+    )
+end
+
+Base.show(io::IO, mime::MIME"text/plain", x::MitchellHeymsfield2005VelType) =
     ShowMethods.verbose_show_type_and_fields(io, mime, x)
 
 """

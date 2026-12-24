@@ -22,6 +22,26 @@ end
     return vₜ * f.particles.params.aspect_ratio(f.particles, D)
 end
 
+# Terminal velocity of an ice particle from its Best number `X = 2 m g D² / (A ρₐ ν²)`, with the
+# kinematic viscosity `ν = η / ρₐ` of the air density
+struct P3BestNumberVelocityFunctor{FT, V, P} <: Function
+    velocity_params::V
+    particles::P
+    ρₐ::FT
+end
+@inline function (f::P3BestNumberVelocityFunctor)(D)
+    (; η_air, grav, δ₀, C₀) = f.velocity_params
+    ν_air = η_air / f.ρₐ
+    m = ice_mass(f.particles, D)
+    A = ice_area(f.particles, D)
+    X = 2 * m * grav * D^2 / (A * f.ρₐ * ν_air^2)
+    # √(1 + y) - 1 = y / (√(1 + y) + 1), without cancellation for the small `y` of small particles
+    y = 4 * sqrt(X) / (δ₀^2 * sqrt(C₀))
+    Re = δ₀^2 / 4 * (y / (sqrt(1 + y) + 1))^2
+    v = ν_air * Re / D
+    return ifelse(D > 0, v, zero(v))
+end
+
 """
     velocity_breakpoints(v_term)
 
@@ -31,19 +51,23 @@ Integrals with `v_term` in the integrand place these on subinterval boundaries,
 see [`velocity_integral_bounds`](@ref).
 """
 velocity_breakpoints(f::P3IceParticleVelocityFunctor) = (maximum_dimension(f.particles, f.D_cutoff),)
+velocity_breakpoints(::P3BestNumberVelocityFunctor) = ()
 velocity_breakpoints(::CO.Chen2022VelocityCurve) = ()
 
 """
     ice_particle_terminal_velocity(velocity_params, particles, ρₐ)
 
-Return the Chen 2022 terminal velocity `v_term(D)` of an ice particle of maximum dimension `D`.
+Return the terminal velocity `v_term(D)` of an ice particle of maximum dimension `D`.
 
-The velocity is that of a spheroid of solid ice with the mass and the projected area of the particle.
+For [`CMP.Chen2022VelType`](@ref), the velocity is that of a spheroid of solid ice with the mass and the projected area of the particle.
 It is evaluated at the volume-equivalent diameter [`solid_ice_diameter`](@ref) and scaled by the
 aspect-ratio factor selected by `particles.params.aspect_ratio`.
 
+For [`CMP.MitchellHeymsfield2005VelType`](@ref), the velocity follows from the Best number of the
+mass and the projected area of the particle. It does not use the aspect ratio.
+
 # Arguments
- - `velocity_params`: A [`CMP.Chen2022VelType`](@ref)
+ - `velocity_params`: A [`CMP.Chen2022VelType`](@ref) or [`CMP.MitchellHeymsfield2005VelType`](@ref)
  - `particles`: A [`P3Particles`](@ref)
  - `ρₐ`: Air density [kg/m³]
 """
@@ -55,6 +79,8 @@ aspect-ratio factor selected by `particles.params.aspect_ratio`.
     v_term_large = CO.particle_terminal_velocity(large_ice, ρₐ, ρ_i)
     return P3IceParticleVelocityFunctor(v_term_small, v_term_large, D_cutoff, particles)
 end
+@inline ice_particle_terminal_velocity(velocity_params::CMP.MitchellHeymsfield2005VelType, particles, ρₐ) =
+    P3BestNumberVelocityFunctor(velocity_params, particles, ρₐ)
 
 # Integrand of `ice_terminal_velocities`: `(n, n v, n m, n m v)` at diameter `D`
 struct P3VelocityIntegrand{N, V, P} <: Function

@@ -452,6 +452,25 @@ nothing # hide
 ```
 ![](P3Scheme_aspect_ratio.svg)
 
+### Fall speed from the Best number
+
+`P3IceParams(toml_dict; terminal_velocity = CMP.MitchellHeymsfield2005VelType(toml_dict))` selects the ice fall speed
+of [MitchellHeymsfield2005](@cite), which the P3 scheme of [MorrisonMilbrandt2015](@cite) uses.
+It follows from the mass ``m_i(D)`` and the projected area ``a_i(D)`` through the Best number ``X``:
+```math
+X = \frac{2\, m_i\, g\, D^2}{a_i\, ρ_a\, ν^2},
+\qquad
+\mathrm{Re} = \frac{δ_0^2}{4} \left( \sqrt{1 + \frac{4 \sqrt{X}}{δ_0^2 \sqrt{C_0}}} - 1 \right)^2,
+\qquad
+v(D) = \frac{ν\, \mathrm{Re}}{D},
+```
+with ``δ_0 = 5.83``, ``C_0 = 0.6`` and the kinematic viscosity ``ν = η / ρ_a``.
+The dynamic viscosity ``η`` has its value at 253.15 K, so that the lookup tables need no temperature axis.
+The correction of [MitchellHeymsfield2005](@cite) for turbulent flow is not included, because it makes the Reynolds number of the smallest particles negative.
+The rain fall speed remains that of [Chen2022](@cite).
+
+### Mean fall speeds
+
 The mass-weighted fall speed (``V_m``) and the number-weighted fall speed (``V_n``) are calculated as
 ```math
 \begin{align*}

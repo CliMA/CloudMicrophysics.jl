@@ -39,16 +39,19 @@ $(DocStringExtensions.FIELDS)
 The main constructor is
 ```
 P3IceParams(toml_dict::CP.ParamDict; quadrature_order = 16,
-    integration = Quadrature.GaussLegendre(FT, quadrature_order))
+    integration = Quadrature.GaussLegendre(FT, quadrature_order),
+    terminal_velocity = Chen2022VelType(toml_dict))
 ```
 which constructs the parameterization with components:
 - `scheme` = [`ParametersP3`](@ref)
-- `terminal_velocity` = [`Chen2022VelType`](@ref)
+- `terminal_velocity`
 - `cloud_pdf` = [`CloudParticlePDF_SB2006`](@ref)
 - `rain_pdf` = [`RainParticlePDF_SB2006`](@ref)
 
 # Keyword arguments
 - `quadrature_order`: order of the default `Quadrature.GaussLegendre` rule (default: 16)
+- `terminal_velocity`: the ice and rain terminal velocities, [`Chen2022VelType`](@ref) (default) or
+  [`MitchellHeymsfield2005VelType`](@ref)
 - `integration`: how the size-distribution integrals are evaluated, a `Quadrature.QuadratureRule`
   (default: `Quadrature.GaussLegendre(FT, quadrature_order)`). Pass a quadrature rule to use a rule
   other than Gauss-Legendre; for lookup tables, build the parameters with `P3Scheme.with_tables`.
@@ -74,10 +77,11 @@ Adapt.@adapt_structure P3IceParams
 function P3IceParams(toml_dict::CP.ParamDict;
     quadrature_order = 16,
     integration = QUAD.GaussLegendre(CP.float_type(toml_dict), quadrature_order),
+    terminal_velocity = Chen2022VelType(toml_dict),
 )
     ice_params = P3IceParams(;
         scheme = ParametersP3(toml_dict),
-        terminal_velocity = Chen2022VelType(toml_dict),
+        terminal_velocity,
         cloud_pdf = CloudParticlePDF_SB2006(toml_dict),
         rain_pdf = RainParticlePDF_SB2006(toml_dict),
         integration,
@@ -130,7 +134,8 @@ Adapt.@adapt_structure Microphysics2MParams
 
 """
     Microphysics2MParams(toml_dict::CP.ParamDict; with_ice = false,
-        quadrature_order = 16, integration = Quadrature.GaussLegendre(FT, quadrature_order))
+        quadrature_order = 16, integration = Quadrature.GaussLegendre(FT, quadrature_order),
+        terminal_velocity = Chen2022VelType(toml_dict))
 
 Create a `Microphysics2MParams` object from a ClimaParams TOML dictionary.
 
@@ -141,16 +146,19 @@ Create a `Microphysics2MParams` object from a ClimaParams TOML dictionary.
   [`P3IceParams`](@ref) when `with_ice` (default: 16)
 - `integration`: the evaluation of the size-distribution integrals passed to
   [`P3IceParams`](@ref) when `with_ice` (default: `Quadrature.GaussLegendre(FT, quadrature_order)`)
+- `terminal_velocity`: the ice and rain terminal velocities passed to [`P3IceParams`](@ref) when `with_ice`,
+  [`Chen2022VelType`](@ref) or [`MitchellHeymsfield2005VelType`](@ref) (default: `Chen2022VelType(toml_dict)`)
 """
 Microphysics2MParams(toml_dict::CP.ParamDict;
     with_ice = false,
     quadrature_order = 16,
     integration = QUAD.GaussLegendre(CP.float_type(toml_dict), quadrature_order),
+    terminal_velocity = Chen2022VelType(toml_dict),
 ) = Microphysics2MParams(;
     # Warm rain parameters (always present)
     warm_rain = WarmRainParams2M(toml_dict),
     # Optional ice phase parameters
     ice = with_ice ?
-          P3IceParams(toml_dict; integration) :
+          P3IceParams(toml_dict; integration, terminal_velocity) :
           nothing,
 )
