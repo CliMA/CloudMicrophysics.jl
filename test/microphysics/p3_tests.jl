@@ -268,19 +268,28 @@ function test_thresholds_solver(FT)
         @test P3.ice_density(state.particles, D_3) ≈ ρ_g
         @test P3.ice_density(state.particles, D_cr) ≈ 383.33480937
 
-        # test aspect ratio (oblate ϕ = 3√π m / (4 ρ A^{3/2}), ρ the per-regime
-        # material density, see `P3.ϕᵢ`)
-        aspect_ratio_closed(ρ, D) =
+        # test aspect ratio of the solid ice spheroid (oblate ϕ = 3√π m / (4 ρ_i A^{3/2}))
+        aspect_ratio_closed(D) =
             3 * sqrt(FT(π)) * P3.ice_mass(state.particles, D) /
-            (4 * ρ * P3.ice_area(state.particles, D)^FT(1.5))
+            (4 * ρ_i * P3.ice_area(state.particles, D)^FT(1.5))
         @test P3.ϕᵢ(state.particles, D_1) ≈ 1                              # D < D_th: spherical
-        @test P3.ϕᵢ(state.particles, D_2) ≈ aspect_ratio_closed(ρ_i, D_2)  # dense nonspherical
+        @test P3.ϕᵢ(state.particles, D_2) ≈ aspect_ratio_closed(D_2)  # dense nonspherical
         @test P3.ϕᵢ(state.particles, D_2) > 1                              # area below that of a sphere of the same mass
-        @test P3.ϕᵢ(state.particles, D_3) ≈ 1                              # graupel: spherical (ρ_g)
-        @test P3.ϕᵢ(state.particles, D_cr) ≈ aspect_ratio_closed(ρ_i, D_cr)  # partially rimed
+        @test P3.ϕᵢ(state.particles, D_3) ≈ ρ_g / ρ_i                      # graupel: area of a sphere
+        @test P3.ϕᵢ(state.particles, D_cr) ≈ aspect_ratio_closed(D_cr)  # partially rimed
         @test P3.ϕᵢ(state.particles, D_cr) < 1                             # oblate
         # largest ϕ, just above D_th (area discontinuity, see `P3.ϕᵢ`)
         @test 1 < P3.ϕᵢ(state.particles, D_th * FT(1.001)) < FT(2.8)
+
+        # test the diameter of the solid ice sphere with the same mass, and its inverse
+        for F in FT.((0, 0.3, 0.8, 0.95)), ρ in FT.((100, 400, 900))
+            particles = P3.P3Particles(params, F, ρ)
+            for D in FT.((1e-5, 1e-4, 2e-4, 5e-4, 1e-3, 3e-3, 1e-2))
+                D_v = P3.solid_ice_diameter(particles, D)
+                @test ρ_i * FT(π) / 6 * D_v^3 ≈ P3.ice_mass(particles, D)
+                @test P3.maximum_dimension(particles, D_v) ≈ D rtol = 1e-3
+            end
+        end
 
         # test F_rim = 0 and D > D_th
         state′ = rimed_state(params, L_ice, N_ice, FT(0), ρ_rim)
@@ -528,7 +537,7 @@ function test_particle_terminal_velocities(FT)
         state = rimed_state(params_noar, FT(1e-4), FT(1e5), F_rim, ρ_rim)
         # Allow for a D falling into every regime of the P3 Scheme
         Ds = range(FT(0.5e-4), stop = FT(4.5e-4), length = 5)
-        expected = [0.08109, 0.4115, 0.7912, 1.1550, 1.4871]
+        expected = [0.08109, 0.33044, 0.55130, 0.83526, 1.06091]
         v_term = P3.ice_particle_terminal_velocity(Chen2022, state.particles, ρ_a)
         for i in axes(Ds, 1)
             D = Ds[i]
@@ -540,13 +549,25 @@ function test_particle_terminal_velocities(FT)
         state = rimed_state(params, FT(1e-4), FT(1e5), F_rim, ρ_rim)  # aspect_ratio = Oblate() default
         # one D per P3 regime
         Ds = range(FT(0.5e-4), stop = FT(4.5e-4), length = 5)
-        expected = [0.08109, 0.50596, 0.79121, 1.155, 1.26717]
+        expected = [0.08109, 0.40625, 0.41226, 0.62461, 0.90401]
         v_term = P3.ice_particle_terminal_velocity(Chen2022, state.particles, ρ_a)
         for i in axes(Ds, 1)
             D = Ds[i]
             vel = v_term(D)
             @test vel >= 0
             @test vel ≈ expected[i] rtol = 1e-3
+        end
+    end
+
+    @testset "Unrimed ice from Chen 2022 against Locatelli and Hobbs (1974)" begin
+        # Relations V = a D^b (m/s, mm) of their Table 1 for unrimed aggregates, at about 1.135 kg/m³
+        v = P3.ice_particle_terminal_velocity(Chen2022, P3.P3Particles(params, FT(0), FT(0)), FT(1.135))
+        for (a, b, Ds) in (
+            (0.69, 0.41, (0.2, 0.5, 1, 3)),  # plates, side planes, bullets and columns
+            (0.80, 0.16, (2, 5, 10)),      # dendrites
+            (0.82, 0.12, (1, 2, 4)),       # side planes
+        )
+            @test all(D -> 1 < v(FT(D) / 1000) / (a * D^b) < 1.5, Ds)
         end
     end
 
@@ -629,8 +650,8 @@ function test_bulk_terminal_velocities(FT)
 
         # Output of the code at F_rim = 0.6, without and with the aspect ratio, to detect any change
         for (prm, ref) in (
-            (params_noar, [2.6232178141323046, 5.7902652329103335]),
-            (params, [1.5672102933291205, 2.521527675887318]),
+            (params_noar, [1.6337680284945792, 3.035384454145125]),
+            (params, [1.0112604578971924, 1.3533121489967277]),
         )
             (; v_n, v_m) = P3.ice_terminal_velocities(Chen2022, rimed_state(prm, L_ice, N_ice, F_rims[2], ρ_rim), ρ_a)
             @test [v_n, v_m] ≈ ref rtol = 5e-6
@@ -1046,15 +1067,15 @@ function test_p3_bulk_liquid_ice_collisions(FT)
         # Smoke tests, aka: Check that rates don't change with new commits.
         # `rtol = 5e-4` admits both Float32 and Float64 against these (Float64)
         # reference values.
-        @test QCFRZ ≈ 5.963200269234109e-7 rtol = 5e-4
+        @test QCFRZ ≈ 4.836864472679537e-7 rtol = 5e-4
         @test QCSHD == 0
-        @test NCCOL ≈ 60046.10284740591 rtol = 5e-4
-        @test QRFRZ ≈ 9.599711465257502e-7 rtol = 5e-4
+        @test NCCOL ≈ 49338.54181909704 rtol = 5e-4
+        @test QRFRZ ≈ 9.915653620745445e-7 rtol = 5e-4
         @test QRSHD == 0
-        @test NRCOL ≈ 367.05846712290213 rtol = 5e-4
-        @test ∫M_col ≈ 1.5560233924293387e-6 rtol = 5e-4
-        @test BCCOL ≈ 3.5196824431733768e-9 rtol = 5e-4
-        @test BRCOL ≈ 1.2431233077836519e-9 rtol = 5e-4
+        @test NRCOL ≈ 338.21992687308955 rtol = 5e-4
+        @test ∫M_col ≈ 1.4752518093424983e-6 rtol = 5e-4
+        @test BCCOL ≈ 2.967321850469144e-9 rtol = 5e-4
+        @test BRCOL ≈ 1.2678436590107023e-9 rtol = 5e-4
 
         ### Test the bulk source function
         rates = P3.bulk_liquid_ice_collision_sources(

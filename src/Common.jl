@@ -306,7 +306,7 @@ Compute the coefficients for the Chen 2022 terminal velocity parametrization.
     - [`CMP.Chen2022VelTypeSmallIce`](@ref): Fetch from Table B3
     - [`CMP.Chen2022VelTypeLargeIce`](@ref): Fetch from Table B5
  - `ρₐ`: air density [kg/m³]
- - `ρᵢ`: apparent density of ice particles [kg/m³],
+ - `ρᵢ`: density of the spheroid that represents the ice particle [kg/m³] (the apparent density in Tables B3 and B5),
     only used for [`CMP.Chen2022VelTypeSmallIce`](@ref) and [`CMP.Chen2022VelTypeLargeIce`](@ref)
  - `table`: the coefficients of [`CMP.Chen2022VelTypeLargeIce`](@ref) that depend only on `ρᵢ`
    ([`Chen2022_large_ice_table`](@ref)), for a caller that precomputes them
@@ -362,11 +362,15 @@ end
 """
     Chen2022_large_ice_table(coeffs, ρᵢ)
 
-The coefficients of Table B5 of Chen et al. (2022) for
-[`CMP.Chen2022VelTypeLargeIce`](@ref) that depend only on the apparent density
-of the ice particles `ρᵢ` [kg/m³]: `(; Al, Bl, El, Hl, bi, ciu, scale)`, with
-the exponents `bi`, the rates `ciu` in SI units, and the factors
-`scale = 1000 .^ bi` of the prefactors in SI units.
+Compute the coefficients of [`CMP.Chen2022VelTypeLargeIce`](@ref) that depend only on `ρᵢ`.
+
+# Arguments
+- `coeffs`: [`CMP.Chen2022VelTypeLargeIce`](@ref), with the values of Table B5 of Chen et al. (2022)
+- `ρᵢ`: density of the spheroid that represents the ice particle [kg/m³] (the apparent density in Table B5)
+
+# Returns
+- `(; Al, Bl, El, Hl, bi, ciu, scale)`, with the exponents `bi`, the rates `ciu` in SI units,
+   and the factors `scale = 1000 .^ bi` of the prefactors in SI units.
 """
 @inline function Chen2022_large_ice_table(coeffs::CMP.Chen2022VelTypeLargeIce, ρᵢ)
     FT = eltype(coeffs)
@@ -393,9 +397,9 @@ end
     Chen2022VelocityCurve(ai, bi, ci)
 
 Callable holding the Chen 2022 terminal-velocity coefficients `(ai, bi, ci)`,
-from [`Chen2022_vel_coeffs`](@ref) evaluated at air density `ρₐ` (and apparent
-ice density `ρᵢ` for the small/large-ice tables). Evaluating it at a diameter
-`D` returns `∑ₖ aₖ D^bₖ exp(-cₖ D)` [m/s].
+from [`Chen2022_vel_coeffs`](@ref) evaluated at air density `ρₐ` (and the density
+`ρᵢ` of the spheroid that represents the ice particle, for the small/large-ice tables).
+Evaluating it at a volume-equivalent diameter `D` returns `∑ₖ aₖ D^bₖ exp(-cₖ D)` [m/s].
 """
 struct Chen2022VelocityCurve{N, FT}
     ai::NTuple{N, FT}
@@ -517,7 +521,7 @@ Return a function `v_term(D)` that computes the particle terminal velocity
 # Arguments
 - `velocity_params`: a struct with terminal velocity parameters from Chen 2022
 - `ρₐ`: air density [kg/m³]
-- `ρᵢ`: apparent density of ice particles [kg/m³],
+- `ρᵢ`: density of the spheroid that represents the ice particle [kg/m³] (the apparent density in Tables B3 and B5),
     only used for [`CMP.Chen2022VelTypeSmallIce`](@ref) and [`CMP.Chen2022VelTypeLargeIce`](@ref)
 
 # Returns

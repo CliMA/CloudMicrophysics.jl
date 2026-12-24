@@ -113,7 +113,7 @@ The fall speed of individual particles is parameterized as
 \end{equation}
 ```
 where:
- - ``D`` is the particle diameter,
+ - ``D`` is the diameter of the sphere with the volume of the particle,
  - ``a_i``, ``b_i``, ``c_i`` are the free parameters,
  - ``\phi`` is the aspect ratio, and
  - ``\kappa`` is a parameter that depends on the particle shape
@@ -144,8 +144,9 @@ Additionally in the 1-moment scheme for snow we provide an option
 For both assumed shapes the particle volume can be represented as ``V_p = 4\pi/3 \; a^2 c``.
 For oblates the particle cross section area is ``A_p = \pi a^2``
   and for prolates ``A_p = \pi a c``.
-In the P3 scheme we assume that particles are oblates and
-  compute the aspect ratio based on the P3 ``m(r)`` and ``a(r)`` relationships.
+In the P3 scheme we assume that particles are oblates of solid ice and
+  compute their volume and aspect ratio from the P3 ``m(D)`` and ``a(D)`` relationships,
+  see [the P3 documentation](@ref P3-terminal-velocity).
 
 ## Example figures
 

@@ -626,26 +626,44 @@ See [`ice_area`](@ref).
 @inline r_eff_ice(particles, D) = √(ice_area(particles, D) / π)
 
 """
-    ϕ_material_density(particles, D)
+    solid_ice_diameter(particles, D)
 
-Return the material density of the solid of an ice particle at diameter `D` [kg/m³].
-
-It is used in the aspect-ratio closure [`ϕᵢ`](@ref). This is `ρ_i` in every mass regime except
-graupel (`D_gr ≤ D < D_cr`), where it is the graupel density `ρ_g`.
-
-This is the density of the actual solid material, not the size-dependent effective
-density `mᵢ / (π D³ / 6)` returned by [`ice_density`](@ref); see the
-[P3 documentation](@ref "Aspect ratio") for the distinction.
+Return the diameter [m] of the solid ice sphere with the mass of an ice particle of maximum dimension `D`.
 
 # Arguments
 - `particles`: [`P3Particles`](@ref)
 - `D`: maximum particle dimension [m]
+
+See also [`maximum_dimension`](@ref) for the inverse.
 """
-function ϕ_material_density(particles, D)
-    (; params, ρ_g) = particles
+@inline solid_ice_diameter(particles, D) = cbrt(6 * ice_mass(particles, D) / (π * particles.params.ρ_i))
+
+"""
+    maximum_dimension(particles, D_v)
+
+Return the maximum dimension [m] of the ice particle with the mass of a solid ice sphere of diameter `D_v`.
+
+# Arguments
+- `particles`: [`P3Particles`](@ref)
+- `D_v`: diameter of the solid ice sphere [m]
+
+See also [`solid_ice_diameter`](@ref) for the inverse.
+"""
+@inline function maximum_dimension(particles, D_v)
+    FT = eltype(particles)
+    (; params, F_rim, ρ_g, D_th, D_gr, D_cr) = particles
     (; ρ_i) = params
-    # small, unrimed, dense_rimed → ρ_i; graupel → ρ_g; partially_rimed → ρ_i
-    return regime_value(particles, D, ρ_i, ρ_i, ρ_i, ρ_g, ρ_i)
+    (; α_va, β_va) = params.mass
+    m = ρ_i * π / 6 * D_v^3
+    # The inverse of the mass law of each regime, see `ice_mass_coeffs`
+    unrimed = (m / α_va)^(1 / β_va)
+    graupel = D_v * cbrt(ρ_i / ρ_g)
+    partially_rimed = (m * max(1 - F_rim, eps(FT)) / α_va)^(1 / β_va)
+    small, unrimed, graupel, partially_rimed = promote(D_v, unrimed, graupel, partially_rimed)
+    # The mass increases with the size, so the first regime that contains its own inverse holds the particle
+    return ifelse(small < D_th, small,
+        ifelse(iszero(F_rim) | (unrimed < D_gr), unrimed,
+            ifelse(graupel < D_cr, graupel, partially_rimed)))
 end
 
 """
@@ -654,22 +672,21 @@ end
 Return the oblate aspect ratio of an ice particle of maximum dimension `D`.
 
 The aspect ratio is `ϕ = 3√π mᵢ / (4 ρ aᵢ^{3/2})` (`κ = 1/3`), with mass `mᵢ = ice_mass(particles, D)`,
-projected area `aᵢ = ice_area(particles, D)`, and material density
-`ρ = ϕ_material_density(particles, D)`. Assumes zero liquid fraction.
+projected area `aᵢ = ice_area(particles, D)`, and the density of solid ice `ρ = ρ_i`.
+Assumes zero liquid fraction.
 
 # Arguments
  - `particles`: The [`P3Particles`](@ref)
  - `D`: maximum dimension of ice particle [m]
 
-See also [`ϕ_material_density`](@ref) and the
-[aspect-ratio section of the P3 documentation](@ref "Aspect ratio") for the
-spheroid derivation and the residual `ϕ > 1` band above `D_th`.
+See the [aspect-ratio section of the P3 documentation](@ref "Aspect ratio") for the
+spheroid derivation and the sizes with `ϕ > 1` above `D_th`.
 """
 @inline function ϕᵢ(particles, D)
     FT = eltype(D)
     mᵢ = ice_mass(particles, D)
     aᵢ = ice_area(particles, D)
-    ρ = ϕ_material_density(particles, D)
+    ρ = particles.params.ρ_i
 
     # Oblate aspect ratio (κ = 1/3)
     ϕ_ob = 3 * sqrt(FT(π)) * mᵢ / (4 * ρ * aᵢ * sqrt(aᵢ))

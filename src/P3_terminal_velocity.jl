@@ -8,7 +8,8 @@
 @inline (::CMP.NoAspectRatio)(particles, D) = one(D)
 
 # Callable returned by `ice_particle_terminal_velocity`: piecewise small/large-ice
-# Chen 2022 velocity scaled by the aspect-ratio factor from `particles.params`.
+# Chen 2022 velocity at the volume-equivalent diameter of the solid ice, scaled by the
+# aspect-ratio factor from `particles.params`. `D_cutoff` is a volume-equivalent diameter.
 struct P3IceParticleVelocityFunctor{FT, VS, VL, S} <: Function
     v_term_small::VS
     v_term_large::VL
@@ -16,7 +17,8 @@ struct P3IceParticleVelocityFunctor{FT, VS, VL, S} <: Function
     particles::S
 end
 @inline function (f::P3IceParticleVelocityFunctor)(D)
-    vₜ = ifelse(D <= f.D_cutoff, f.v_term_small(D), f.v_term_large(D))
+    D_v = solid_ice_diameter(f.particles, D)
+    vₜ = ifelse(D_v <= f.D_cutoff, f.v_term_small(D_v), f.v_term_large(D_v))
     return vₜ * f.particles.params.aspect_ratio(f.particles, D)
 end
 
@@ -28,7 +30,7 @@ Return the diameters where the terminal-velocity closure `v_term` changes functi
 Integrals with `v_term` in the integrand place these on subinterval boundaries,
 see [`velocity_integral_bounds`](@ref).
 """
-velocity_breakpoints(f::P3IceParticleVelocityFunctor) = (f.D_cutoff,)
+velocity_breakpoints(f::P3IceParticleVelocityFunctor) = (maximum_dimension(f.particles, f.D_cutoff),)
 velocity_breakpoints(::CO.Chen2022VelocityCurve) = ()
 
 """
@@ -36,7 +38,9 @@ velocity_breakpoints(::CO.Chen2022VelocityCurve) = ()
 
 Return the Chen 2022 terminal velocity `v_term(D)` of an ice particle of maximum dimension `D`.
 
-The velocity is scaled by the aspect-ratio factor selected by `particles.params.aspect_ratio`.
+The velocity is that of a spheroid of solid ice with the mass and the projected area of the particle.
+It is evaluated at the volume-equivalent diameter [`solid_ice_diameter`](@ref) and scaled by the
+aspect-ratio factor selected by `particles.params.aspect_ratio`.
 
 # Arguments
  - `velocity_params`: A [`CMP.Chen2022VelType`](@ref)
