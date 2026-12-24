@@ -450,7 +450,7 @@ Base.@assume_effects :foldable ϵ_numerics(::Type{FT}) where {FT} = cbrt(floatmi
 """
     is_absent(q)
 
-Return whether a species with the specific content `q` [kg/kg] is treated as absent, `q < ϵ_numerics(q)`.
+Return whether a species with the mass `q`, per mass [kg/kg] or per volume [kg/m³] of air, is treated as absent, `q < ϵ_numerics(q)`.
 """
 @inline is_absent(q::Real) = q < ϵ_numerics(q)
 
