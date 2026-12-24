@@ -55,7 +55,10 @@ end
         S_phase_change_vap_rai = VaporExchange(:q_rai, r.evap.∂ₜq_rai),
         S_phase_change_vap_sno = VaporExchange(:q_sno, zero(FT)),
     )
-    jv = _joint_vapor_transfers(vapor, constraint, tps, ρ, T, q_tot_rate, q_rate..., Δt, (; ρ, T), pool)
+    # Evaporation keeps the mean drop mass, on which its rate per unit mass depends, so the rate falls as the mass.
+    jv = _joint_vapor_transfers(
+        vapor, constraint, tps, ρ, T, q_tot_rate, q_rate..., Δt, (; ρ, T), pool; max_decay_ratio = 1,
+    )
     return (;
         cond = JointVaporTransfer(:q_lcl, jv.Δq_lcl, jv.D_lcl),
         acnv = Transfer(:q_lcl => :q_rai, r.acnv.dq_rai_dt),
@@ -206,28 +209,22 @@ end
     ΔT = phase_change_ΔT(heating, q_new - q - inflow + q_out)
 
     # numbers: decays by the sinks relative to the numbers at which the rates are evaluated.
-    # Cloud evaporation removes droplets at the mean mass of the state, ∂n/∂t = (n / q) ∂q/∂t,
-    # so the droplet number takes the decay `D` that the solve applies to the cloud liquid,
+    # Evaporation removes droplets and drops at the mean mass of the state, ∂n/∂t = (n / q) ∂q/∂t,
+    # so each number takes the decay that the solve applies to its mass,
     # with the factor `f_lim` of the phase changes, as the solve blends the solves with and without them.
-    # The solve keeps the loss of the cloud liquid beyond the bound of its pool,
-    # and the droplet number keeps the same fraction of its loss.
-    # A cloud without mass has no such decay; its derivative, of order 1 / q, times the number can overflow.
-    D_cond = f_lim * last(donor_coefficients(terms.cond, pools, Δt))
-    D_cond = ifelse(UT.is_absent(pool.q_lcl), zero(D_cond), D_cond)
-    λ_lcl = _number_decay(_warm_rain_lcl_number_sink(r, ρ), x_rate.n_lcl) + D_cond
-    # Rain evaporation decays the drop number at κ times the realized decay of the rain mass by evaporation,
-    # its mean rate over the mean rain mass of the step, with κ = (∂ₜn / n) / (∂ₜq / q) of the scheme at the rate state.
-    evaporates = (r.evap.∂ₜq_rai < 0) & (rates.evap < 0)
-    loss_q = _ratio_to_content(-r.evap.∂ₜq_rai, q_rate.q_rai)
-    loss_n = _number_decay(-r.evap.∂ₜρn_rai / ρ, x_rate.n_rai)
-    D_evap = _ratio_to_content(-rates.evap, q_mean.q_rai)
-    λ_evap = ifelse(evaporates, min(loss_n / max(loss_q, floatmin(FT)) * D_evap, floatmax(FT)), zero(FT))
-    λ_rai = λ_evap + _number_decay(-(min(r.∂ₜN_rai_sc, zero(FT)) + min(r.∂ₜN_rai_br, zero(FT))) / ρ, x_rate.n_rai)
+    # The solve keeps the loss of the mass beyond the bound of its pool,
+    # and the number keeps the same fraction of its loss.
+    # A species without mass has no such decay; its derivative, of order 1 / q, times the number can overflow.
+    D_cond = ifelse(UT.is_absent(pool.q_lcl), zero(FT), f_lim * last(donor_coefficients(terms.cond, pools, Δt)))
+    D_evap = ifelse(UT.is_absent(pool.q_rai), zero(FT), f_lim * last(donor_coefficients(terms.evap, pools, Δt)))
+    λ_lcl = D_cond + _number_decay(_warm_rain_lcl_number_sink(r, ρ), x_rate.n_lcl)
+    λ_rai = D_evap + _number_decay(-(min(r.∂ₜN_rai_sc, zero(FT)) + min(r.∂ₜN_rai_br, zero(FT))) / ρ, x_rate.n_rai)
     # sources of rain drops: breakup, and the drops of the realized fraction of the autoconversion mass
     source_rai = _warm_rain_rai_number_source(r, ρ, rates.acnv)
     (n_lcl, n_lcl_mean) = _number_cell_step(x.n_lcl, S_in.n_lcl, λ_lcl, D_sed.n_lcl, Δt)
     (n_rai, n_rai_mean) = _number_cell_step(x.n_rai, S_in.n_rai + source_rai, λ_rai, D_sed.n_rai, Δt)
     n_lcl += (1 - sink_fraction.q_lcl) * D_cond * n_lcl_mean * Δt
+    n_rai += (1 - sink_fraction.q_rai) * D_evap * n_rai_mean * Δt
 
     x_new = X(q_new.q_lcl, n_lcl, q_new.q_rai, n_rai)
     x_mean = X(q_mean.q_lcl, n_lcl_mean, q_mean.q_rai, n_rai_mean)

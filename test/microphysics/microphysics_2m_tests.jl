@@ -564,19 +564,16 @@ function test_microphysics2M(FT)
         Dr = FT(6 / π / 1000.0)^FT(1 / 3) * xr_mean^FT(1 / 3)
         N_Re = α * xr_mean^β * sqrt(ρ0 / ρ) * Dr / ν_air
 
-        a_vent_0 = av * FT(0.15344374450453543)
-        b_vent_0 = bv * FT(0.17380986321413017)
-        Fv0 = a_vent_0 + b_vent_0 * (ν_air / D_vapor)^FT(1 / 3) * sqrt(N_Re)
         a_vent_1 = av * FT(0.5503212081491045)
         b_vent_1 = bv * FT(0.5873135598802672)
         Fv1 = a_vent_1 + b_vent_1 * (ν_air / D_vapor)^FT(1 / 3) * sqrt(N_Re)
 
-        ∂ₜρn_rai = 2 * FT(π) * G * S * N_rai * Dr * Fv0 / xr_mean
         ∂ₜq_rai = 2 * FT(π) * G * S * N_rai * Dr * Fv1 / ρ
+        ∂ₜρn_rai = N_rai / q_rai * ∂ₜq_rai  # the mean drop mass stays the same
 
         #test
         TT.@test evap isa @NamedTuple{∂ₜρn_rai::FT, ∂ₜq_rai::FT}
-        TT.@test evap.∂ₜρn_rai ≈ ∂ₜρn_rai rtol = 1e-4
+        TT.@test evap.∂ₜρn_rai ≈ ∂ₜρn_rai rtol = 1e-5
         TT.@test evap.∂ₜq_rai ≈ ∂ₜq_rai rtol = 1e-5
         TT.@test CM2.rain_evaporation(
             SB2006, aps, tps, q_tot, q_lcl, q_icl, q_rai, q_sno, ρ, FT(0), T,

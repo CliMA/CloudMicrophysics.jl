@@ -97,8 +97,8 @@ matched decay of [`donor_coefficients`](@ref). The decay of a sink with `D > 0` 
 # Fields
 - `Δq`: transfer over the step, positive from the vapor to `Condensate` [kg/kg].
 - `D`: largest decay of the sink in the exponential step [1/s], zero for no bound: the decay
-  `(δ̄/δ)/τ` of an evaporation that the scheme bounds by the pool, `S = -q/τ`, and 5/4 of the
-  rate per unit mass of rain evaporation and snow sublimation (`_joint_vapor_transfers`).
+  `(δ̄/δ)/τ` of an evaporation that the scheme bounds by the pool, `S = -q/τ`, and a
+  multiple of the rate per unit mass of rain evaporation and snow sublimation (`_joint_vapor_transfers`).
 """
 struct JointVaporTransfer{Condensate, FT}
     Δq::FT
