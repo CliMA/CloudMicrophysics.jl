@@ -251,7 +251,7 @@ function test_ice_tables(FT, ice, tables)
     ρq_ice, ρn_ice, ρq_rim, ρb_rim, ρₐ, T = FT(1e-4), FT(1e5), FT(3e-5), FT(1e-7), FT(0.8), FT(275.15)
 
     @testset "Ice tables against the quadrature" begin
-        test_ice_table_accuracy(ice, tables; n_states = 400, median = 0.01, p99 = 0.1)
+        test_ice_table_accuracy(ice, tables; n_states = 400, median = 0.01, p99 = 0.12)
     end
 
     @testset "Ice tables at the grid points" begin

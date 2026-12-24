@@ -410,42 +410,41 @@ One case differs: for ice mass without number, `P3State` has no particles, and `
 
 We use the Chen et al. [Chen2022](@cite) velocity parameterization,
   see [here](https://clima.github.io/CloudMicrophysics.jl/dev/TerminalVelocity.html#Chen-et.-al.-2022) for details.
+It describes a spheroid by its volume-equivalent diameter, its density and its aspect ratio.
+A P3 particle is described by its maximum dimension ``D``, its mass ``m_i(D)`` = `ice_mass(particles, D)`
+and its projected area ``a_i(D)`` = `ice_area(particles, D)`.
+
+The particle falls as an oblate spheroid of solid ice, of density ``ρ_i``, with the same mass and the same projected area.
+Its volume-equivalent diameter is
+```math
+D_v = \left( \frac{6 m_i}{π ρ_i} \right)^{1/3},
+```
+which is `solid_ice_diameter(particles, D)`, and the fall speed is
+```math
+v(D) = ϕ^{1/3} \, v_\mathrm{Chen}(D_v, ρ_i, ρ_a).
+```
+``D_v`` equals ``D`` for small spherical ice only.
+Unrimed ice of ``D = 3`` mm has ``D_v ≈ 0.85`` mm and falls at about 1.3 m/s at ``ρ_a = 1`` kg/m³.
 
 ### Aspect ratio
 
-The ice particle is modeled as an oblate spheroid of solid material with maximum
-dimension $D$, projected area $a_i = $ `ice_area(state, D)`, and mass
-$m_i = $ `ice_mass(state, D)`. With equatorial diameter $a = 2\sqrt{a_i/π}$ and polar
-diameter $c = ϕ\,a$, the spheroid encloses the volume $(π/6)\,a^2 c$ and holds the mass
-$ρ\,(π/6)\,a^2 c$, where $ρ$ is the material density `ϕ_material_density`: the density
-of the solid the particle consists of in its mass regime ($ρ_i$ for ice, $ρ_g$ for
-graupel). Equating this mass to $m_i$ gives the oblate aspect ratio
-
+The spheroid has the equatorial diameter ``2\sqrt{a_i/π}`` and the polar diameter ``2ϕ\sqrt{a_i/π}``.
+Its mass ``ρ_i \frac{π}{6} D_v^3 = \frac{4}{3} ρ_i ϕ \, a_i^{3/2} / \sqrt{π}`` equals ``m_i``, which gives the aspect ratio
 ```math
-ϕ = \frac{3 \sqrt{π}\, m_i}{4\, ρ\, a_i^{3/2}}.
+ϕ = \frac{3 \sqrt{π}\, m_i}{4\, ρ_i\, a_i^{3/2}}.
 ```
 
-The aspect ratio is a statement about particle shape: it measures how far the solid
-material filling the spheroid falls short of a sphere of the same projected area. The
-density in this relation is therefore the density of the solid, which is constant
-within each mass regime, and $ϕ$ tracks $m_i / a_i^{3/2}$. In the spherical regimes
-($D < D_{th}$, and graupel $D_{gr} ≤ D < D_{cr}$) the mass and area laws are exactly
-spherical and $ϕ = 1$. In the dense-nonspherical regime $ϕ$ decreases with $D$ and is below 1
-(oblate) for unrimed ice larger than about 0.3 mm, which slows this ice through the
-$\sqrt[3]{ϕ}$ factor in `ice_particle_terminal_velocity`.
+Small spherical ice (``D < D_{th}``) has ``ϕ = 1``.
+Graupel (``D_{gr} ≤ D < D_{cr}``) has the area of a sphere and the density ``ρ_g``, so that ``ϕ = ρ_g / ρ_i``.
+For unrimed ice above ``D_{th}``, ``ϕ`` decreases with ``D``.
+It is below 1 for ice larger than about 0.3 mm, whose fall speed the factor ``ϕ^{1/3}`` reduces.
 
-!!! note "Sizes with $ϕ > 1$ above $D_{th}$"
-    $ϕ$ exceeds 1 from $D_{th}$ (about 0.1 mm), where it is largest ($≈ 2.8$), to about 0.3 mm. This is not a sign error: it is caused by the area discontinuity at
-    $D_{th}$, where the projected area drops from the spherical law $(π/4) D^2$ to the
-    nonspherical law $γ D^σ$ while the mass stays continuous. The smaller area inflates
-    $m_i / a_i^{3/2}$ just past the threshold. $\sqrt[3]{ϕ}$ remains finite and bounded
-    there ($\sqrt[3]{2.8} ≈ 1.4$), so the value is used as-is. Making the area law
-    continuous at $D_{th}$, which would remove the band, is a property of the area
-    power law itself.
+!!! note "Sizes with ``ϕ > 1`` above ``D_{th}``"
+    ``ϕ`` exceeds 1 from ``D_{th}`` (about 0.1 mm), where it is largest (about 2.8), to about 0.3 mm.
+    The projected area drops at ``D_{th}`` from the spherical law ``(π/4) D^2`` to the nonspherical law ``γ D^σ``, while the mass is continuous.
+    An area law that is continuous at ``D_{th}`` would remove these sizes.
 
-The figure below shows the implied aspect ratio for different particle size regimes.
-Note that $ϕ = 1$ corresponds to spherical particles (small spherical ice ($D < D_{th}$) and graupel ($D_{gr} < D < D_{cr}$)),
-and that $ϕ$ exceeds 1 above $D_{th}$, up to about 0.3 mm (the area discontinuity noted above; a follow-on item).
+The figure below shows the aspect ratio for different particle size regimes.
 ```@example
 include("plots/P3AspectRatioPlot.jl")
 

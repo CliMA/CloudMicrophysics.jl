@@ -11,7 +11,7 @@ Their names, arguments, and behavior can change without notice, so models should
 
 [`P3Scheme.P3Particles`](@ref) evaluates these relations once at construction, from the rime mass fraction and the rime density.
 The graupel density follows from the density of the unrimed part, and the size thresholds of the mass regimes follow from the densities.
-The aspect ratio of a particle uses the material density of its regime.
+The fall speed uses the diameter of the solid ice sphere with the mass of the particle.
 
 ```@docs
 P3Scheme.get_ρ_d
@@ -19,7 +19,8 @@ P3Scheme.get_ρ_g
 P3Scheme.get_D_th
 P3Scheme.get_D_gr
 P3Scheme.get_D_cr
-P3Scheme.ϕ_material_density
+P3Scheme.solid_ice_diameter
+P3Scheme.maximum_dimension
 ```
 
 ## Slope solve
