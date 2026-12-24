@@ -4,7 +4,8 @@
  - A simple power-law used in the 1-moment microphysics scheme,
  - An analytical Stokes-regime formulation for cloud liquid droplets in two-moment microphysics,
  - The rain terminal velocity used in Seifert and Beheng 2006 [SeifertBeheng2006](@cite),
- - The rain and ice terminal velocities described in Chen et. al. 2022  [Chen2022](@cite).
+ - The rain and ice terminal velocities described in Chen et. al. 2022  [Chen2022](@cite),
+ - The ice terminal velocity of Mitchell and Heymsfield 2005 [MitchellHeymsfield2005](@cite), an option of the P3 scheme.
 
 The above terminal velocities need to be averaged over the assumed
   particle size distributions, to get the mass- or number-weighted
@@ -18,8 +19,13 @@ The above terminal velocities need to be averaged over the assumed
    The Chen et al. [Chen2022](@cite) terminal velocity is available in 1-moment scheme
    for rain and snow, but without re-deriving other process rates.
  - In the 2-moment scheme, for rain, the Seifert and Beheng [SeifertBeheng2006] (@cite) or the Chen et al. [Chen2022](@cite) parameterizations can be used. For cloud liquid droplets, we use the analytical Stokes-regime terminal velocity formulation.
- - The P3 scheme can only be run with the Chen et al. [Chen2022](@cite) terminal velocity
-   and uses it when deriving the process rates.
+ - The P3 scheme uses the Chen et al. [Chen2022](@cite) terminal velocity by default.
+   The ice terminal velocity of Mitchell and Heymsfield [MitchellHeymsfield2005](@cite) is an option,
+   see [the P3 documentation](@ref P3-terminal-velocity).
+   The selected ice terminal velocity is used for the sedimentation of ice and for the process rates
+   that depend on it: melting, self-collection and collisions with liquid droplets.
+   In the collisions, cloud droplets and raindrops always have the rain terminal velocity of Chen et al. [Chen2022](@cite).
+   They do not follow the terminal velocities selected for the sedimentation of cloud and rain.
 See the relevant sections in 1M, 2M, P3 and non-equilibrium microphysics documentation
   for more details.
 

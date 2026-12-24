@@ -408,7 +408,7 @@ One case differs: for ice mass without number, `P3State` has no particles, and `
 
 ## [Terminal Velocity](@id P3-terminal-velocity)
 
-We use the Chen et al. [Chen2022](@cite) velocity parameterization,
+By default, we use the Chen et al. [Chen2022](@cite) velocity parameterization,
   see [here](https://clima.github.io/CloudMicrophysics.jl/dev/TerminalVelocity.html#Chen-et.-al.-2022) for details.
 It describes a spheroid by its volume-equivalent diameter, its density and its aspect ratio.
 A P3 particle is described by its maximum dimension ``D``, its mass ``m_i(D)`` = `ice_mass(particles, D)`
@@ -453,6 +453,28 @@ include("plots/P3AspectRatioPlot.jl")
 nothing # hide
 ```
 ![](P3Scheme_aspect_ratio.svg)
+
+### Fall speed from the Best number
+
+`P3IceParams(toml_dict; terminal_velocity = CMP.MitchellHeymsfield2005VelType(toml_dict))` selects the ice fall speed
+of [MitchellHeymsfield2005](@cite), which the P3 scheme of [MorrisonMilbrandt2015](@cite) uses.
+It follows from the mass ``m_i(D)`` and the projected area ``a_i(D)`` through the Best number ``X``:
+```math
+X = \frac{2\, m_i\, g\, D^2}{a_i\, ρ_a\, ν^2},
+\qquad
+\mathrm{Re} = \frac{δ_0^2}{4} \left( \sqrt{1 + \frac{4 \sqrt{X}}{δ_0^2 \sqrt{C_0}}} - 1 \right)^2,
+\qquad
+v(D) = \frac{ν\, \mathrm{Re}}{D},
+```
+with ``δ_0 = 5.83``, ``C_0 = 0.6`` and the kinematic viscosity ``ν = η / ρ_a``.
+The dynamic viscosity ``η`` is constant, with its value of ``1.615 × 10^{-5}`` Pa s at 253.15 K, so that the lookup tables need no temperature axis.
+By the formula of Sutherland, ``η ∝ T^{3/2} / (T + 110.4 \, \mathrm{K})``, this value is 6% too small at 273.15 K, 7% too large at 233.15 K and 15% too large at 213.15 K.
+At a given air density, the fall speed is then at most 7% too high at 273.15 K, at most 7% too low at 233.15 K and at most 14% too low at 213.15 K.
+The error is largest for the smallest particles, where the fall speed is proportional to ``1/η``.
+The correction of [MitchellHeymsfield2005](@cite) for turbulent flow is not included, because it makes the Reynolds number of the smallest particles negative.
+The rain fall speed remains that of [Chen2022](@cite).
+
+### Mean fall speeds
 
 The mass-weighted fall speed (``V_m``) and the number-weighted fall speed (``V_n``) are calculated as
 ```math
@@ -913,7 +935,7 @@ A particle of diameter ``D`` and capacitance ``C = D/2`` melts at
 \frac{dm}{dt} = \frac{2 \pi D \, K_\mathrm{thermo}}{L_f} \left(T - T_\mathrm{freeze}\right) F_v(D),
 ```
 with ``L_f`` evaluated at ``T_\mathrm{freeze}``, the temperature of the particle surface,
-  and the ventilation factor of [SeifertBeheng2006](@cite) and the terminal velocity of [Chen2022](@cite).
+  and the ventilation factor of [SeifertBeheng2006](@cite) with the selected [terminal velocity](@ref P3-terminal-velocity) of the ice.
 Mass and number melt at the same fractional rate, that of the particle size distribution:
 ```math
 f = \frac{\int_{0}^{\infty} \frac{dm}{dt} N(D) \, \mathrm{d}D}{\int_{0}^{\infty} m(D) N(D) \, \mathrm{d}D}, \qquad

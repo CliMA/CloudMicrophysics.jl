@@ -17,6 +17,7 @@ TT.@testset "All tests" begin
     include("microphysics/microphysics_noneq_tests.jl")
     include("microphysics/p3_tests.jl")
     include("microphysics/p3_category_tests.jl")
+    include("microphysics/p3_fall_speed_tests.jl")
     include("microphysics/p3_tables_tests.jl")
     include("microphysics/p3_rho_d_stability_tests.jl")
     include("microphysics/ventilation_tests.jl")
