@@ -200,9 +200,9 @@ See also [`LocalRimeDensity`](@ref CloudMicrophysics.Parameters.LocalRimeDensity
 # Extended help
 
  Implementation follows Cober and List (1993), Eq. 16 and 17.
- See also the P3 fortran code, `microphy_p3.f90`, Line 3315-3323,
- which extends the range of the calculation to ``R_i ≤ 12``, the upper limit of which
- then equals the solid bulk ice density, ``ρ_ice = 916.7 kg/m^3``.
+ The range of the calculation extends to ``R_i ≤ 12``, as in the
+ [P3 Fortran code](https://github.com/P3-microphysics/P3-microphysics/blob/v5.3.15/src/microphy_p3.f90#L3197-L3206),
+ with the density of solid ice, ``ρ_ice = 916.7 kg/m^3``, at the upper limit, where the Fortran code has ``900 kg/m^3``.
  At and above ``T_{sfc} = 0``, the local rime density is ``ρ_ice``.
 
  Note that Morrison & Milbrandt (2015) [MorrisonMilbrandt2015](@cite) only uses this
