@@ -739,7 +739,7 @@ We assume that all shed droplets are shed at some fixed diameter $D_\text{shd}$.
     &= ∫_0^∞ (1 - f_{\text{frz}}(D_i)) ∂_t\mathcal{M}_\text{r,col}(D_i) N'_i(D_i) \mathrm{d}D_i
     \\
     \textcolor{brown}{\text{NRSHD}}
-    &= \frac{\textcolor{brown}{\text{QRSHD}}}{m(D_\text{shd})},
+    &= \frac{\textcolor{brown}{\text{QCSHD} + \text{QRSHD}}}{m(D_\text{shd})} \quad \text{below freezing},
     \end{align*}
     ```
     Because we assume that any shed droplets are rain, the shed cloud water
@@ -747,9 +747,16 @@ We assume that all shed droplets are shed at some fixed diameter $D_\text{shd}$.
     ``\text{QRSHD}`` returns to the rain category and does not change the
     rain mass.
     The shed drops re-enter rain at the shedding diameter ``D_\text{shd}``,
-    which gives the rain number source ``\text{NRSHD}``
-    (the corresponding number source from shed cloud water is currently
-    neglected).
+    which gives the rain number source ``\text{NRSHD}``.
+
+    Above freezing, the scheme holds no liquid on the ice, so it sheds all the liquid that the ice collects.
+    The mass of the collected rain never leaves the rain, and the number of raindrops then stays the same as well:
+    ``\text{NRCOL} = 0`` in the sources, and ``\text{NRSHD} = \text{QCSHD} / m(D_\text{shd})``.
+    This is a net closure and not a description of single collisions:
+    small ice retains the drops that it collects until it melts, and large or dense ice sheds them as new drops.
+    [MorrisonMilbrandt2015](@cite) shed the collected rain as drops of 1 mm above freezing.
+    The reference code removes the collected drops and adds none, while their mass stays in the rain,
+    so the mean drop mass grows as long as the ice collects rain.
 
 The particles that collect more liquid than they can freeze, ``∂_t\mathcal{M}_\text{col}(D_i) > ∂_t\mathcal{M}_\text{max}(D_i)``, form the wet set, where ``f_\text{frz} < 1``.
 The figure shows the collected mass and the maximum freezing rate of one particle for a rimed ice population at -10 °C with cloud and some rain.

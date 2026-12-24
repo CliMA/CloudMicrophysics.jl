@@ -561,13 +561,15 @@ A `NamedTuple` of `(; ∂ₜq_c, ∂ₜq_r, ∂ₜN_c, ∂ₜN_r, ∂ₜL_rim, �
     )
     (QCFRZ, QCSHD, NCCOL, QRFRZ, QRSHD, NRCOL, ∫∂ₜM_col, BCCOL, BRCOL) = rates
 
-    # The shed fraction drives the rime densification, which needs freezing
-    f_shd = ifelse(T < TDI.T_freeze(tps), UT.guarded_quotient(QCSHD + QRSHD, ∫∂ₜM_col), zero(∫∂ₜM_col))
+    freezing = T < TDI.T_freeze(tps)
 
-    # Shedding of rain
-    # QRSHD = ∫∂ₜM_col - (QCFRZ + QRFRZ)
-    NRSHD = QRSHD / m_liq(D_shd)
-    # NCSHD = QCSHD / m_liq(D_shd)
+    # The shed fraction drives the rime densification, which needs freezing
+    f_shd = ifelse(freezing, UT.guarded_quotient(QCSHD + QRSHD, ∫∂ₜM_col), zero(∫∂ₜM_col))
+
+    # Shed cloud water, and the rain that wet growth does not freeze, become drops of 1 mm.
+    # Above freezing, the collected rain returns to rain unchanged: no drops are lost or added.
+    NRSHD = (QCSHD + ifelse(freezing, QRSHD, zero(QRSHD))) / m_liq(D_shd)
+    NRCOL = ifelse(freezing, NRCOL, zero(NRCOL))
 
     # Densification of rime: relax the prognostic `(L_rim, ρb_rim)` toward `(ρq_ice, ρq_ice / ρ_i)`
     (; ρq_ice, ρb_rim) = state

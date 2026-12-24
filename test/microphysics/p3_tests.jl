@@ -1191,6 +1191,26 @@ function test_p3_bulk_liquid_ice_collisions(FT)
             psd_c, psd_r, aps, tps, vel_params, st, L_c, N_c, L_r, N_r, ρₐ, T_freeze + FT(1),
         )
         @test warm.∂ₜL_rim == 0 && warm.∂ₜB_rim == 0
+        # Shed cloud water becomes drops of 1 mm. The collected rain that wet growth sheds does as well,
+        # and above freezing it returns unchanged.
+        m_l(Dₗ) = psd_c.ρw * CO.volume_sphere_D(Dₗ)
+        N̄_r = CM2.bounded_number(psd_r, L_r / ρₐ, ρₐ, N_r)
+        for T_i in (T, T_freeze + FT(1))
+            (_, QCSHD, _, _, QRSHD, NRCOL, _, _, _) = P3.∫liquid_ice_collisions(
+                psd_c, psd_r, aps, tps, vel_params, m_l, st, L_c, N_c, L_r, N_r, ρₐ, T_i,
+            )
+            @test QCSHD > 0 && QRSHD > 0 && NRCOL > 0
+            (shed, lost) = T_i < T_freeze ? (QCSHD + QRSHD, NRCOL * N_r / N̄_r) : (QCSHD, zero(FT))
+            sources = P3.bulk_liquid_ice_collision_sources(
+                psd_c, psd_r, aps, tps, vel_params, st, L_c, N_c, L_r, N_r, ρₐ, T_i,
+            )
+            @test sources.∂ₜN_r ≈ shed / m_l(FT(1e-3)) - lost rtol = 1e-3
+        end
+        # Without cloud water, collisions above freezing leave the rain as it is
+        no_cloud = P3.bulk_liquid_ice_collision_sources(
+            psd_c, psd_r, aps, tps, vel_params, st, FT(0), FT(0), L_r, N_r, ρₐ, T_freeze + FT(1),
+        )
+        @test no_cloud.∂ₜq_r == 0 && no_cloud.∂ₜN_r == 0
 
         # The same clamped density with different prognostic volumes densifies differently
         @test recon_B_rims[1] ≈ recon_B_rims[2] rtol = 1e-3
