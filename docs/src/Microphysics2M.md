@@ -294,6 +294,77 @@ Mass without number has the bounded number ``\overline{N} = L / \overline{x}_{ma
 the particles of the largest mean mass:
 its mass rates are continuous as ``N`` goes to zero, and its number sinks vanish.
 
+#### Categories of particles
+
+A [`ParticleCategory`](@ref CloudMicrophysics.Parameters.ParticleCategory) describes the cloud droplets or the raindrops.
+It has three parts, none of which depends on the state:
+- the particle: its density and its terminal velocity law,
+- the shape of the size distribution,
+- the limits of the mean particle mass.
+
+A [`SizeDistribution`](@ref CloudMicrophysics.SizeDistributions.SizeDistribution) is the distribution of a category for given moments,
+with the bounded mean mass ``\overline{x}`` and the bounded number ``\overline{N}`` of the previous section.
+It is built from named moments, such as ``L`` and ``N``.
+The number of particles in a size interval is the total number times a fraction,
+```math
+\begin{align}
+    n(D) \, dD = \overline{N} \, φ(δ) \, dδ, \qquad δ = \frac{D}{D_x}, \qquad D_x = \left(\frac{6 \overline{x}}{π ρ_w}\right)^{1/3},
+\end{align}
+```
+where ``D_x`` is the diameter of a drop of the mean mass.
+The fraction ``φ`` is dimensionless and has the form of the modified gamma distribution, with the symbols of [PettyHuang2011](@cite),
+```math
+\begin{align}
+    φ(δ) = \frac{γ \, Λ}{Γ\left(\frac{μ + 1}{γ}\right)} \, (Λ δ)^{μ} \exp\left(-(Λ δ)^{γ}\right).
+\end{align}
+```
+The power exponent ``μ`` sets the number of small drops, and the tail exponent ``γ`` how fast the number of large drops decreases.
+They are ``μ = 3ν + 2`` and ``γ = 3μ_c`` for the cloud droplets, whose mass has a generalized gamma distribution with the exponents ``ν`` and ``μ_c``,
+and ``μ = 0`` and ``γ = 1`` for the exponential distribution of the raindrops.
+The scaled slope ``Λ`` follows from the mean mass.
+A drop of the scaled diameter ``δ`` has the mass ``\overline{x} \, δ^3``, so the mean of ``δ^3`` over the drops is one, and
+```math
+\begin{align}
+    Λ = \left(\frac{Γ\left(\frac{μ + 4}{γ}\right)}{Γ\left(\frac{μ + 1}{γ}\right)}\right)^{1/3}.
+\end{align}
+```
+The normalized distribution ``φ`` is therefore a constant of the category, with ``Λ = 2^{1/3}`` for the cloud droplets and ``Λ = 6^{1/3}`` for the raindrops.
+The slope of the diameter is ``λ = Λ / D_x``.
+
+The moments of the distribution are
+```math
+\begin{align}
+    M_k = ∫_0^∞ D^k n(D) \, dD = \overline{N} \, D_x^k \, m_k, \qquad
+    m_k = ∫_0^∞ δ^k φ(δ) \, dδ = \frac{Γ\left(\frac{μ + k + 1}{γ}\right)}{Γ\left(\frac{μ + 1}{γ}\right)} \, Λ^{-k}.
+\end{align}
+```
+The shape stores the constants ``m_k``. ``m_0`` and ``m_3`` are 1, and ``m_k = k! / 6^{k/3}`` for the raindrops.
+
+!!! details "Derivation of ``m_k``"
+    With ``t = (Λ δ)^γ``, ``δ = t^{1/γ} / Λ`` and ``dδ = t^{1/γ - 1} / (γ Λ) \, dt``, so
+    ```math
+    ∫_0^∞ δ^k φ(δ) \, dδ
+        = \frac{Λ^{-k}}{Γ\left(\frac{μ + 1}{γ}\right)} ∫_0^∞ t^{\frac{μ + k + 1}{γ} - 1} e^{-t} \, dt
+        = \frac{Γ\left(\frac{μ + k + 1}{γ}\right)}{Γ\left(\frac{μ + 1}{γ}\right)} \, Λ^{-k}.
+    ```
+
+```@example categories
+import ClimaParams as CP
+import CloudMicrophysics.Parameters as CMP
+import CloudMicrophysics.SizeDistributions as SD
+
+toml_dict = CP.create_toml_dict(Float64)
+rain = CMP.ParticleCategory(CMP.Rain, toml_dict)
+
+L, N = 1.2e-4, 1e3  # mass [kg/m³] and number [1/m³] per volume of air
+d = SD.SizeDistribution(rain, (; L, N))
+n = SD.size_distribution(d)  # n(D) [1/m⁴]
+φ = SD.normalized_distribution(d)
+(; n_1mm = n(1e-3), D_x = SD.equivalent_diameter(d), m₁ = SD.moment(φ, 1))
+```
+
+P3 ice is also a category of particles, see [P3 ice as a category of particles](@ref P3-category).
+
 ### Autoconversion
 
 The autoconversion rate can be estimated by looking at variations in the second moment of the particle mass spectrum. Specifically, the sum of variations in the second moment of the cloud droplets and raindrops spectrum equals the variations in the second moment of the particle mass spectrum:

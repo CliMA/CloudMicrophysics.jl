@@ -23,6 +23,7 @@ import CloudMicrophysics.Common as CO
 import CloudMicrophysics.DistributionTools as DT
 import CloudMicrophysics.HetIceNucleation as CM_HetIce
 import CloudMicrophysics.Microphysics2M as CM2
+import CloudMicrophysics.SizeDistributions as SD
 import CloudMicrophysics.Utilities as UT
 import CloudMicrophysics: ShowMethods
 
@@ -37,6 +38,7 @@ include("P3_particle_properties.jl")
 include("P3_size_distribution.jl")
 include("P3_integral_properties.jl")
 include("P3_terminal_velocity.jl")
+include("P3_category.jl")
 include("P3_processes.jl")
 include("P3/processes/liquid_ice_collisions.jl")
 include("P3/processes/ice_self_collection.jl")

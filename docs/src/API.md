@@ -89,7 +89,7 @@ Microphysics2M
 
 ```@autodocs
 Modules = [Parameters]
-Pages   = ["Microphysics2M.jl", "Microphysics2MParams.jl"]
+Pages   = ["Particles.jl", "Microphysics2M.jl", "Microphysics2MParams.jl"]
 ```
 
 ## Size distributions
@@ -132,6 +132,24 @@ Microphysics2M.rain_evaporation
 Microphysics2M.∂rain_evaporation_∂N_rai_∂q_rai
 Microphysics2M.conv_q_lcl_to_q_rai
 Microphysics2M.number_bounded_by_mass_limits
+```
+
+## Size distributions of particle categories
+
+```@docs
+SizeDistributions
+SizeDistributions.SizeDistribution
+SizeDistributions.particle_from_moments
+SizeDistributions.ExponentialDistribution
+SizeDistributions.number_ratio
+SizeDistributions.equivalent_diameter
+SizeDistributions.equivalent_density
+SizeDistributions.NormalizedDistribution
+SizeDistributions.normalized_distribution(::SizeDistributions.SizeDistribution{<:CloudMicrophysics.Parameters.SphericalParticle})
+SizeDistributions.slope
+SizeDistributions.moment
+SizeDistributions.size_distribution
+Utilities.is_absent(::SizeDistributions.SizeDistribution)
 ```
 
 ## Distribution tools for 2-moment microphysics
@@ -205,6 +223,12 @@ The state of the P3 ice in one cell is a [`P3Scheme.P3State`](@ref), which holds
 P3Scheme.P3State
 P3Scheme.P3Particles
 P3Scheme.P3Distribution
+```
+
+As a [category of particles](@ref P3-category), the ice of a state is a `SizeDistribution` with an [`P3Scheme.IceParticle`](@ref).
+
+```@docs
+P3Scheme.IceParticle
 ```
 
 ### Limits of the ice moments
@@ -419,7 +443,7 @@ Utilities.return_type_of
 Utilities.find_zeros
 Utilities.scan_zeros
 Utilities.ϵ_numerics
-Utilities.is_absent
+Utilities.is_absent(::Real)
 Utilities.precomputed
 Utilities.gamma_inc
 Utilities.gamma_inc_inv
