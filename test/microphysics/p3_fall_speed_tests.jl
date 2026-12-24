@@ -78,7 +78,7 @@ function test_p3_mean_fall_speeds_mm2015()
         @test all(D -> 0.8 * 1.5 < V_m(0.2, 400.0, D) < 1.2 * 2, (2e-3, 3.5e-3, 5e-3, 7e-3))  # rimed snow
         @test all(F -> all(D -> 0.8 * 1.5 < V_m(F, 400.0, D) < 1.2 * 3, (2e-3, 5e-3, 7e-3)), (0.5, 0.7))  # graupel
         @test all(D -> V_m(0.99, 900.0, D) > 0.8 * 8, (5e-3, 7e-3))  # hail
-        @test all(D -> issorted([V_m(F, 400.0, D) for F in (0.2, 0.5, 0.7, 0.99)]), (2e-3, 5e-3))
+        @test all(D -> issorted([V_m(F, 400.0, D) for F in (0.0, 0.2, 0.5, 0.7, 0.99)]), (2e-3, 5e-3))
     end
 end
 
