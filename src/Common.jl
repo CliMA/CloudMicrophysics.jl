@@ -378,9 +378,11 @@ the exponents `bi`, the rates `ciu` in SI units, and the factors
     Bl = exp(B[1] + B[2] * log_ρᵢ^2 + B[3] * log_ρᵢ)
     Cl = exp(C[1] + C[2] / log_ρᵢ + C[3] / ρᵢ)
     El = E[1] + E[2] * log_ρᵢ * sqrt_ρᵢ + E[3] * sqrt_ρᵢ
-    Fl = F[1] + F[2] * log_ρᵢ - exp(log(-F[3]) - ρᵢ)
+    # In `Fl` and `Hl`, the terms with `exp(-ρᵢ)` are below the rounding error for `ρᵢ > 85` kg/m³.
+    exp_ρᵢ = exp(-ρᵢ)
+    Fl = F[1] + F[2] * log_ρᵢ + F[3] * exp_ρᵢ
     Gl = 1 / (G[1] + G[2] * log_ρᵢ * sqrt_ρᵢ + G[3] / sqrt_ρᵢ)
-    Hl = H[1] + H[2] * ρᵢ^2 * sqrt_ρᵢ + exp(log(-H[3]) - ρᵢ)  # ρᵢ^(5/2) = ρᵢ^2 * sqrt(ρᵢ)
+    Hl = H[1] + H[2] * ρᵢ^2 * sqrt_ρᵢ + H[3] * exp_ρᵢ  # ρᵢ^(5/2) = ρᵢ^2 * sqrt(ρᵢ)
     bi = (Cl, Fl)
     return (; Al, Bl, El, Hl, bi, ciu = (FT(0), Gl * 1000), scale = map(b -> 1000^b, bi))
 end
