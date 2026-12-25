@@ -64,7 +64,8 @@ end
 
 function test_p3_mean_fall_speeds_mm2015()
     toml = CP.create_toml_dict(Float64)
-    params = CMP.ParametersP3(toml)
+    # their coefficient of the mass law
+    params = CMP.ParametersP3(toml; mass = CMP.MassPowerLaw(toml; α_va = 0.018538))
     quad = P3.GaussLegendre(Float64, 16)
     ρ = 60000 / (287.05 * 253.15)
     @testset "Mean fall speeds against Morrison and Milbrandt (2015)" for vel in

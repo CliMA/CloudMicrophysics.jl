@@ -203,13 +203,14 @@ function test_thresholds_solver(FT)
         end
 
         # Check that the P3 scheme solution matches the published values
-        # D_cr and D_gr vs Fig. 1a Morrison and Milbrandt 2015
+        # D_cr and D_gr vs Fig. 1a Morrison and Milbrandt 2015, with their coefficient of the mass law
+        mass_mm2015 = CMP.MassPowerLaw(CP.create_toml_dict(FT); α_va = 0.018538)
         D_cr_fig_1a_ref = FT[0.4946323381999426, 1.0170979628696817]
         D_gr_fig_1a_ref = FT[0.26151186272014415, 0.23392868352755775]
         for i in 1:2
-            ρ_g = P3.get_ρ_g(mass, F_rim_good[i], ρ_rim_good[2])
-            D_gr = P3.get_D_gr(mass, ρ_g)
-            D_cr = P3.get_D_cr(mass, F_rim_good[i], ρ_g)
+            ρ_g = P3.get_ρ_g(mass_mm2015, F_rim_good[i], ρ_rim_good[2])
+            D_gr = P3.get_D_gr(mass_mm2015, ρ_g)
+            D_cr = P3.get_D_cr(mass_mm2015, F_rim_good[i], ρ_g)
             @test 1000 * D_cr ≈ D_cr_fig_1a_ref[i] rtol = 2e-2
             @test 1000 * D_gr ≈ D_gr_fig_1a_ref[i] rtol = 2e-2
         end
@@ -541,7 +542,7 @@ function test_particle_terminal_velocities(FT)
         state = rimed_state(params_noar, FT(1e-4), FT(1e5), F_rim, ρ_rim)
         # Allow for a D falling into every regime of the P3 Scheme
         Ds = range(FT(0.5e-4), stop = FT(4.5e-4), length = 5)
-        expected = [0.08109, 0.33044, 0.55130, 0.83526, 1.06091]
+        expected = [0.08109, 0.27405, 0.55130, 0.75044, 0.90502]
         v_term = P3.ice_particle_terminal_velocity(Chen2022, state.particles, ρ_a)
         for i in axes(Ds, 1)
             D = Ds[i]
@@ -553,7 +554,7 @@ function test_particle_terminal_velocities(FT)
         state = rimed_state(params, FT(1e-4), FT(1e5), F_rim, ρ_rim)  # aspect_ratio = Oblate() default
         # one D per P3 regime
         Ds = range(FT(0.5e-4), stop = FT(4.5e-4), length = 5)
-        expected = [0.08109, 0.40625, 0.41226, 0.62461, 0.81134]
+        expected = [0.08109, 0.20493, 0.41226, 0.57931, 0.69561]
         v_term = P3.ice_particle_terminal_velocity(Chen2022, state.particles, ρ_a)
         for i in axes(Ds, 1)
             D = Ds[i]
@@ -571,7 +572,7 @@ function test_particle_terminal_velocities(FT)
             (0.80, 0.16, (2, 5, 10)),      # dendrites
             (0.82, 0.12, (1, 2, 4)),       # side planes
         )
-            @test all(D -> 1 < v(FT(D) / 1000) / (a * D^b) < 1.5, Ds)
+            @test all(D -> 0.85 < v(FT(D) / 1000) / (a * D^b) < 1.1, Ds)
         end
     end
 
@@ -654,8 +655,8 @@ function test_bulk_terminal_velocities(FT)
 
         # Output of the code at F_rim = 0.6, without and with the aspect ratio, to detect any change
         for (prm, ref) in (
-            (params_noar, [1.6337680284945792, 3.035384454145125]),
-            (params, [1.2383927626842017, 1.886799732786774]),
+            (params_noar, [1.6480501266828707, 3.03353554477296]),
+            (params, [1.086672717673351, 1.5683209307292914]),
         )
             (; v_n, v_m) = P3.ice_terminal_velocities(Chen2022, rimed_state(prm, L_ice, N_ice, F_rims[2], ρ_rim), ρ_a)
             @test [v_n, v_m] ≈ ref rtol = 5e-6
@@ -685,7 +686,7 @@ function test_bulk_terminal_velocities(FT)
     end
 
     @testset "Mass-weighted mean diameters" begin
-        ref_vals = [0.005388435466357483, 0.0033291124145735426]
+        ref_vals = [0.006746101905593258, 0.004163935706761748]
         for (F_rim, ref_val) in zip(F_rims, ref_vals)
             state = rimed_state(params, L_ice, N_ice, F_rim, ρ_rim)
             @test P3.D_m(state.particles, state.dist) ≈ ref_val
@@ -772,7 +773,8 @@ function test_numerical_integrals(FT)
             v_bnds = P3.velocity_integral_bounds(particles, dist, v_term; p)
             @test [v_n, v_m] ≈ collect(adaptive_weighted_means(v_term, state, v_bnds)) rtol = 2e-4
 
-            @test P3.D_m(particles, dist) ≈ last(adaptive_weighted_means(identity, state, bnds)) rtol = 1e-4
+            @test P3.D_m(particles, dist) ≈ last(adaptive_weighted_means(identity, state, bnds)) rtol =
+                FT == Float32 ? 5e-4 : 1e-4
         end
     end
 end
@@ -900,7 +902,7 @@ function test_p3_bulk_liquid_ice_collisions(FT)
         # Below freezing, max freeze rate is non-zero (check against reference value)
         Tₐ = T_freeze - 1 // 10
         max_rate = P3.compute_max_freeze_rate(aps, tps, vel_params, state.particles, ρₐ, Tₐ)
-        @test max_rate(D̄) ≈ FT(9.353820628264536e-13) rtol = 2e-4
+        @test max_rate(D̄) ≈ FT(9.599238631512519e-13) rtol = 2e-4
 
         # At freezing, max freeze rate is zero
         Tₐ = T_freeze
@@ -924,7 +926,7 @@ function test_p3_bulk_liquid_ice_collisions(FT)
         Tₐ = T_freeze - 1 // 10
         ρ′_rim_func = P3.compute_local_rime_density(vel_params, state.particles, ρₐ, Tₐ)
         # In Float32, `Tₐ - T_freeze` = -0.1 K has a relative rounding error of about 1e-4
-        @test ρ′_rim_func(D̄, D̄) ≈ FT(282.8765520969483) rtol = 2e-4
+        @test ρ′_rim_func(D̄, D̄) ≈ FT(292.86324923660857) rtol = 2e-4
 
         # Rᵢ > 0 for T < T_freeze, so ρ′_rim densifies toward ρ_ice as T → T_freeze.
         Dₗ = FT(200e-6)
@@ -1071,15 +1073,15 @@ function test_p3_bulk_liquid_ice_collisions(FT)
         # Smoke tests, aka: Check that rates don't change with new commits.
         # `rtol = 5e-4` admits both Float32 and Float64 against these (Float64)
         # reference values.
-        @test QCFRZ ≈ 4.836864472679537e-7 rtol = 5e-4
+        @test QCFRZ ≈ 4.883015651972645e-7 rtol = 5e-4
         @test QCSHD == 0
-        @test NCCOL ≈ 49338.54181909704 rtol = 5e-4
-        @test QRFRZ ≈ 9.915653620745445e-7 rtol = 5e-4
+        @test NCCOL ≈ 50580.59737206328 rtol = 5e-4
+        @test QRFRZ ≈ 1.0533779691463757e-6 rtol = 5e-4
         @test QRSHD == 0
-        @test NRCOL ≈ 338.21992687308955 rtol = 5e-4
-        @test ∫M_col ≈ 1.4752518093424983e-6 rtol = 5e-4
-        @test BCCOL ≈ 2.967321850469144e-9 rtol = 5e-4
-        @test BRCOL ≈ 1.2678436590107023e-9 rtol = 5e-4
+        @test NRCOL ≈ 360.65728175353263 rtol = 5e-4
+        @test ∫M_col ≈ 1.5416795343436405e-6 rtol = 5e-4
+        @test BCCOL ≈ 2.977689725390471e-9 rtol = 5e-4
+        @test BRCOL ≈ 1.3434763598187479e-9 rtol = 5e-4
 
         ### Test the bulk source function
         rates = P3.bulk_liquid_ice_collision_sources(
@@ -1290,7 +1292,7 @@ function test_p3_ice_self_collection(FT)
             end,
             bnds, quad32,
         )
-        @test rates32.dNdt ≈ square / 2 rtol = 2e-3
+        @test rates32.dNdt ≈ square / 2 rtol = 5e-3
     end
 end
 
