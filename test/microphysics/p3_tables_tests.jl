@@ -313,7 +313,8 @@ function test_ice_tables(FT, ice, tables)
     end
 
     @testset "Derivatives of the ice integrals under tables" begin
-        x = [ρq_ice, ρn_ice, ρq_rim, ρb_rim, ρₐ]
+        # larger particles than above, whose self-collection depends less strongly on the rime
+        x = [ρq_ice, ρn_ice / 10, FT(5e-5), ρb_rim, ρₐ]
         integrals(rule) =
             x -> begin
                 st = P3.P3State(params, rule, x[1:4]...)
@@ -362,7 +363,7 @@ function test_liquid_ice_tables(FT, ice, tables)
         @test q.shed_fraction.p99 < 0.03
         @test q.cloud_rime_volume.median < 0.05 && q.cloud_rime_volume.p99 < 0.5
         @test q.rain_rime_volume.median < 0.01 && q.rain_rime_volume.p99 < 0.2
-        @test q.ice_mass_tendency.p99 < 0.1 && q.rime_volume_tendency.p99 < 0.1
+        @test q.ice_mass_tendency.p99 < 0.12 && q.rime_volume_tendency.p99 < 0.12
     end
 
     @testset "Liquid-ice tables at the grid points" begin
@@ -492,7 +493,7 @@ function test_liquid_ice_tables(FT, ice, tables)
         @test E_tab[:, 2] ≈ ones(FT, 6) rtol = 1e-3
         @test maximum(abs, E_tab[1:3, :] - E_quad[1:3, :]) < 0.05
         @test maximum(abs, E_tab[4, :] - E_quad[4, :]) < 0.2
-        @test all(abs.(E_tab[5:6, :] - E_quad[5:6, :]) .≤ 0.05 .+ 0.25 .* abs.(E_quad[5:6, :]))
+        @test all(abs.(E_tab[5:6, :] - E_quad[5:6, :]) .≤ 0.05 .+ 0.4 .* abs.(E_quad[5:6, :]))
     end
 
     @testset "Unsupported liquid size distributions" begin

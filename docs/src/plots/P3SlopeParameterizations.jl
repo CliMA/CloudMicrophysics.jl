@@ -54,7 +54,7 @@ end
 Makie.save("P3SlopeParameterizations_slope_laws.svg", fig)
 
 function make_multiple_solutions_plot(hard_params, smooth_params, λ_bnds)
-    L_known = 2.39e-4
+    L_known = 1.566e-4
     N_known = 1e5
     quad = P3.GaussLegendre(FT, 16)
     hard_state = P3.P3State(hard_params, quad, L_known, N_known, 0.0, 0.0)

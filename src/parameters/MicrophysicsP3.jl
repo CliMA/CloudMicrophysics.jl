@@ -10,15 +10,17 @@ export MassPowerLaw, AreaPowerLaw, SlopePowerLaw, SmoothSlopePowerLaw, SlopeCons
 
 Parameters for mass(size) relation.
 
-From measurements of mass grown by vapor diffusion and aggregation in midlatitude cirrus
-by Brown and Francis (1995) [BrownFrancis1995](@cite)
+The mass law is that of [BrownFrancis1995](@cite), from measurements of ice grown by vapor diffusion and aggregation
+in midlatitude cirrus, for the maximum dimension of the particles as converted by [Hogan2012](@cite).
 
 A part of the [`ParametersP3`](@ref) parameter set.
 
-!!! note
-    The `BF1995_mass_coeff_alpha` parameter is provided in units of [`g μm^(-β_va)`]
-    but the `α_va` field is stored in SI-like units of [`kg m^(-β_va)`] for
-    consistency with the rest of the code.
+# Construction
+
+    MassPowerLaw(toml_dict; α_va = 0.0121)
+
+`β_va` is the ClimaParams parameter `BF1995_mass_exponent_beta`.
+The ClimaParams parameter `BF1995_mass_coeff_alpha` is not used. It holds for the mean dimension of the particles.
 
 # Fields
 $(DocStringExtensions.FIELDS)
@@ -29,9 +31,8 @@ $(DocStringExtensions.FIELDS)
     "Coefficient in mass(size) relation [`-`]"
     β_va::FT
 end
-function MassPowerLaw(toml_dict::CP.ParamDict)
-    (; β_va) = p = make_params(toml_dict, name_map(MassPowerLaw))
-    α_va = p.α_va * 10^(6 * β_va - 3)
+function MassPowerLaw(toml_dict::CP.ParamDict; α_va = 0.0121)
+    (; β_va) = make_params(toml_dict, name_map(MassPowerLaw))
     FT = CP.float_type(toml_dict)
     return MassPowerLaw{FT}(; α_va, β_va)
 end
