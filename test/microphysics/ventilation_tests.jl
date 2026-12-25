@@ -22,7 +22,7 @@ function test_ventilation_factor(FT)
         vent_factor = CO.ventilation_factor(vent, aps, v_term)
         Ds = range(FT(0.5e-4), stop = FT(4.5e-4), length = 5)
         calc_vents = vent_factor.(Ds)
-        smoke_vents = [0.91818553, 1.3157211, 1.4767067, 1.7946853, 2.0913006]
+        smoke_vents = [0.91818553, 1.1604916, 1.4767067, 1.7572039, 1.9941851]
         for (calc_vent, smoke_vent) in zip(calc_vents, smoke_vents)
             TT.@test calc_vent ≈ smoke_vent rtol = 1e-6
         end

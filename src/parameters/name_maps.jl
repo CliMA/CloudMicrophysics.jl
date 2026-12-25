@@ -341,7 +341,6 @@ name_map(::Type{LocalRimeDensity}) = (;
 )
 
 name_map(::Type{MassPowerLaw}) = (;
-    :BF1995_mass_coeff_alpha => :α_va,
     :BF1995_mass_exponent_beta => :β_va,
 )
 
