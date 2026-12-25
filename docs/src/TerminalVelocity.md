@@ -18,7 +18,9 @@ The above terminal velocities need to be averaged over the assumed
    The Chen et al. [Chen2022](@cite) terminal velocity is available in 1-moment scheme
    for rain and snow, but without re-deriving other process rates.
  - In the 2-moment scheme, for rain, the Seifert and Beheng [SeifertBeheng2006] (@cite) or the Chen et al. [Chen2022](@cite) parameterizations can be used. For cloud liquid droplets, we use the analytical Stokes-regime terminal velocity formulation.
- - The P3 scheme can only be run with the Chen et al. [Chen2022](@cite) terminal velocity
+ - The P3 scheme uses the Chen et al. [Chen2022](@cite) terminal velocity by default.
+   The ice terminal velocity of Mitchell and Heymsfield [MitchellHeymsfield2005](@cite) is an option,
+   see [the P3 documentation](@ref P3-terminal-velocity).
    and uses it when deriving the process rates.
 See the relevant sections in 1M, 2M, P3 and non-equilibrium microphysics documentation
   for more details.
