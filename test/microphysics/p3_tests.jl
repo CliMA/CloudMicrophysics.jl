@@ -252,7 +252,11 @@ function test_thresholds_solver(FT)
         @test P3.ice_area(state.particles, D_1) == spherical_area(D_1)
         @test P3.ice_area(state.particles, D_2) == nonspherical_area(D_2)
         @test P3.ice_area(state.particles, D_3) == spherical_area(D_3)
-        @test P3.ice_area(state.particles, D_cr) == F_rim * spherical_area(D_cr) + (1 - F_rim) * nonspherical_area(D_cr)
+        @test P3.ice_area(state.particles, D_cr) ≈ spherical_area(D_cr)  # partially rimed: continuous at D_cr
+        @test all(
+            D -> nonspherical_area(D) < P3.ice_area(state.particles, D) < spherical_area(D),
+            D_cr .* FT.((1.5, 3, 10)),
+        )
 
         # test mass
         spherical_mass(ρ, D) = ρ * π / 6 * D^3
@@ -549,7 +553,7 @@ function test_particle_terminal_velocities(FT)
         state = rimed_state(params, FT(1e-4), FT(1e5), F_rim, ρ_rim)  # aspect_ratio = Oblate() default
         # one D per P3 regime
         Ds = range(FT(0.5e-4), stop = FT(4.5e-4), length = 5)
-        expected = [0.08109, 0.40625, 0.41226, 0.62461, 0.90401]
+        expected = [0.08109, 0.40625, 0.41226, 0.62461, 0.81134]
         v_term = P3.ice_particle_terminal_velocity(Chen2022, state.particles, ρ_a)
         for i in axes(Ds, 1)
             D = Ds[i]
@@ -651,7 +655,7 @@ function test_bulk_terminal_velocities(FT)
         # Output of the code at F_rim = 0.6, without and with the aspect ratio, to detect any change
         for (prm, ref) in (
             (params_noar, [1.6337680284945792, 3.035384454145125]),
-            (params, [1.0112604578971924, 1.3533121489967277]),
+            (params, [1.2383927626842017, 1.886799732786774]),
         )
             (; v_n, v_m) = P3.ice_terminal_velocities(Chen2022, rimed_state(prm, L_ice, N_ice, F_rims[2], ρ_rim), ρ_a)
             @test [v_n, v_m] ≈ ref rtol = 5e-6

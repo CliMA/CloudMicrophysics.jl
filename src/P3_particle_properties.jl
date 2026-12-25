@@ -600,19 +600,27 @@ ice_density(particles, D) = ice_mass(particles, D) / CO.volume_sphere_D(D)
 Return the cross-sectional area of a particle of maximum dimension `D` [m²].
 
 The area follows the mass regime that `D` falls in.
+The area of partially rimed ice (`D_cr ≤ D`) is interpolated between the areas of unrimed ice and
+graupel of the same `D` by the mass of the particle between theirs, as in the P3 Fortran code.
 
 # Arguments
  - `particles`: [`P3Particles`](@ref)
  - `D`: maximum particle dimension [m]
 """
 function ice_area(particles, D)
-    (; params, F_rim) = particles
+    (; params, F_rim, ρ_g) = particles
     (; γ, σ) = params.area
+    (; α_va, β_va) = params.mass
     spherical = D^2 * π / 4
     nonspherical = γ * D^σ
+    m_unrimed = α_va * D^β_va
+    m_partial = m_unrimed / max(1 - F_rim, eps(eltype(particles)))
+    m_graupel = ρ_g * π / 6 * D^3
+    # 1 at `D_cr`, where the particle has the mass of graupel, and decreasing with `D`
+    graupel_weight = clamp(UT.guarded_quotient(m_partial - m_unrimed, m_graupel - m_unrimed), 0, 1)
     return regime_value(
         particles, D, spherical, nonspherical, nonspherical, spherical,
-        weighted_average(F_rim, spherical, nonspherical),
+        weighted_average(graupel_weight, spherical, nonspherical),
     )
 end
 
