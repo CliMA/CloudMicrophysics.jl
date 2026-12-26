@@ -115,6 +115,13 @@ function test_ad_compatibility_1M(FT)
         rain_autoconversion = CMP.KK2000Autoconversion(),
         cloud_liquid_rain_accretion = CMP.KK2000Accretion(),
     )
+    td_att = CP.create_toml_dict(
+        FT;
+        override_file = Dict(
+            "snow_deposition_liquid_attenuation_strength" => Dict("value" => 0.5, "type" => "float"),
+        ),
+    )
+    mpAtt = CMP.Microphysics1MParams(td_att; snow_deposition_sublimation = CMP.DepositionWithLiquidAttenuation())
     chen = CMP.Chen2022VelType(FT)
     rain, snow = mp.precip.rain, mp.precip.snow
     ρ0, T_cold, T_warm = FT(1.2), FT(270), FT(280)
@@ -166,6 +173,16 @@ function test_ad_compatibility_1M(FT)
         (
             "snow autoconversion supersat",
             q -> CM1.conv_q_icl_to_q_sno(CMP.WithSupersaturation(), mpS, tps, state(q), (; ρ = ρ0, T = T_cold)),
+        ),
+        (
+            "snow deposition liquid attenuation",
+            q -> CM1.conv_q_sno_to_q_vap(
+                CMP.DepositionWithLiquidAttenuation(),
+                mpAtt,
+                tps,
+                (; q_tot = q + FT(8e-3), q_lcl = q, q_icl = q / 2, q_rai = zero(q), q_sno = FT(5e-4)),
+                (; ρ = ρ0, T = FT(264)),
+            ),
         ),
         ("v_t rain blk1m", q -> CM1.terminal_velocity(rain, mp.terminal_velocity.rain, ρ0, q)),
         ("v_t snow blk1m", q -> CM1.terminal_velocity(snow, mp.terminal_velocity.snow, ρ0, q)),
@@ -230,6 +247,7 @@ function test_ad_compatibility_1M(FT)
             (CMP.CloudIceRainAccretion(), mp, CM1.accretion_rain_sink),
             (CMP.RainEvaporation(), mp, CM1.conv_q_rai_to_q_vap),
             (CMP.DepositionAndSublimation(), mp, CM1.conv_q_sno_to_q_vap),
+            (CMP.DepositionWithLiquidAttenuation(), mpAtt, CM1.conv_q_sno_to_q_vap),
             (CMP.SnowMelt(), mp, CM1.conv_q_sno_to_q_rai),
             (CMP.CloudIceMelt(), mp, CM1.conv_q_icl_to_q_lcl),
             (CMP.Kessler1M(), mp, CM1.conv_q_lcl_to_q_rai),

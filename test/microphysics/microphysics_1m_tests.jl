@@ -500,6 +500,70 @@ function test_microphysics1M(FT)
         TT.@test gated(dry_cloud) == full(dry_cloud) < 0
     end
 
+    TT.@testset "DepositionWithLiquidAttenuation" begin
+        opt = CMP.DepositionWithLiquidAttenuation()
+        full_opt = CMP.DepositionAndSublimation()
+        prefix = "snow_deposition_liquid_attenuation_"
+        attenuation_toml(values...) = CP.create_toml_dict(
+            FT;
+            override_file = Dict(prefix * name => Dict("value" => v, "type" => "float") for (name, v) in values),
+        )
+        attenuation_params(values...) =
+            CMP.Microphysics1MParams(attenuation_toml(values...); snow_deposition_sublimation = opt)
+        mp_att = attenuation_params("strength" => 0.5)
+        TT.@test mp_att.processes.snow_deposition_sublimation === opt
+        p = mp_att.process_params.snow_deposition_sublimation
+        TT.@test p isa CMP.SnowDepositionAttenuation{FT}
+        TT.@test_throws ArgumentError CM1.conv_q_sno_to_q_vap(
+            opt, mp, tps, (; q_tot = FT(6e-3), q_lcl = FT(0), q_icl = FT(0), q_rai = FT(0), q_sno = FT(5e-4)),
+            (; ρ = FT(1.2), T = FT(264)),
+        )
+
+        attenuated(micro, thermo, mp = mp_att) = CM1.conv_q_sno_to_q_vap(opt, mp, tps, micro, thermo)
+        full(micro, thermo) = CM1.conv_q_sno_to_q_vap(full_opt, mp, tps, micro, thermo)
+        thermo = (; ρ = FT(1.2), T = FT(264))
+        mixed = (; q_tot = FT(6e-3), q_lcl = FT(4e-4), q_icl = FT(1e-4), q_rai = FT(0), q_sno = FT(5e-4))
+
+        # deposition in mixed-phase cloud follows the analytic factor
+        g_T = 1 / (1 + exp(-(thermo.T - p.T_cut) / p.ΔT))
+        g_L = mixed.q_lcl / (mixed.q_lcl + mixed.q_icl + p.q_ref)
+        TT.@test 0 < attenuated(mixed, thermo) < full(mixed, thermo)
+        TT.@test attenuated(mixed, thermo) ≈ (1 - p.α_sup * g_T * g_L) * full(mixed, thermo)
+
+        # full deposition for zero strength, without cloud liquid, and far below T_cut
+        TT.@test attenuated(mixed, thermo, attenuation_params("strength" => 0)) === full(mixed, thermo)
+        no_liquid = (; mixed..., q_lcl = FT(0))
+        TT.@test attenuated(no_liquid, thermo) === full(no_liquid, thermo)
+        cold = (; ρ = FT(1.2), T = FT(180))
+        TT.@test attenuated(mixed, cold) ≈ full(mixed, cold)
+
+        # no cloud condensate and no reference humidity: the liquid fraction is zero
+        clear = (; mixed..., q_lcl = FT(0), q_icl = FT(0))
+        mp_no_ref = attenuation_params("strength" => 0.5, "reference_humidity" => 0)
+        TT.@test attenuated(clear, thermo, mp_no_ref) === full(clear, thermo)
+
+        # unchanged sublimation, and no deposition above freezing
+        dry = (; mixed..., q_tot = FT(1e-3))
+        TT.@test attenuated(dry, thermo) === full(dry, thermo) < 0
+        warm = CM1.exchange_q_sno_to_q_vap(opt, mp_att, tps, mixed, (; ρ = FT(1.2), T = FT(278)))
+        TT.@test warm.deposition_blocked && warm.S <= 0
+
+        for bad in (
+            "strength" => -0.1,
+            "strength" => 1.1,
+            "strength" => NaN,
+            "temperature_width" => 0,
+            "reference_humidity" => -1e-6,
+        )
+            TT.@test_throws ArgumentError CMP.SnowDepositionAttenuation(attenuation_toml(bad))
+        end
+
+        # The function barrier keeps dynamic dispatch in the testset scope out of the count
+        allocated(opt, mp, tps, micro, thermo) = @allocated CM1.exchange_q_sno_to_q_vap(opt, mp, tps, micro, thermo)
+        allocated(opt, mp_att, tps, mixed, thermo)
+        TT.@test allocated(opt, mp_att, tps, mixed, thermo) == 0
+    end
+
     TT.@testset "RainAutoconversionVelocityDependence" begin
         # Kessler1M with different quiescent and convective regime values
         mp_vd = CMP.Microphysics1MParams(regime_toml(FT))
@@ -1208,12 +1272,15 @@ function test_microphysics1M(FT)
         TT.@test !CM1.snow_deposition_blocked(CMP.DepositionWithoutCloudCondensate(), tps, micro_clr, thermo_cold)
         TT.@test CM1.snow_deposition_blocked(CMP.DepositionWithoutCloudCondensate(), tps, micro_cld, thermo_cold)
         TT.@test CM1.snow_deposition_blocked(CMP.DepositionWithoutCloudCondensate(), tps, micro_clr, thermo_warm)
+        TT.@test !CM1.snow_deposition_blocked(CMP.DepositionWithLiquidAttenuation(), tps, micro_cld, thermo_cold)
+        TT.@test CM1.snow_deposition_blocked(CMP.DepositionWithLiquidAttenuation(), tps, micro_cld, thermo_warm)
 
         for opt in (
                 nothing,
                 CMP.SublimationOnly(),
                 CMP.DepositionAndSublimation(),
                 CMP.DepositionWithoutCloudCondensate(),
+                CMP.DepositionWithLiquidAttenuation(),
             ),
             mic in (micro_cld, micro_clr),
             th in (thermo_cold, thermo_warm)

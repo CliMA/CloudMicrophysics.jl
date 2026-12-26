@@ -1,4 +1,4 @@
-export CloudLiquid, CloudIce, Rain, Snow, VarTimescaleAcnv, KesslerAcnv
+export CloudLiquid, CloudIce, Rain, Snow, VarTimescaleAcnv, KesslerAcnv, SnowDepositionAttenuation
 
 """
     ParticlePDFSnow{FT}
@@ -413,4 +413,42 @@ function KesslerAcnv(td::CP.ParamDict)
     (parameters.q_threshold_slow >= 0 && parameters.q_threshold_fast >= 0) ||
         throw(ArgumentError("rain autoconversion thresholds must be non-negative"))
     return KesslerAcnv(; parameters...)
+end
+
+"""
+    SnowDepositionAttenuation{FT}
+
+Parameters of the attenuation of vapor deposition onto snow by cloud liquid.
+Active when [`DepositionWithLiquidAttenuation`](@ref) is selected in
+[`Microphysics1MOptions`](@ref).
+
+# Fields
+$(DocStringExtensions.FIELDS)
+"""
+@params struct SnowDepositionAttenuation{FT} <: ParametersType
+    "maximum fractional attenuation of snow vapor deposition [-]"
+    α_sup::FT
+    "midpoint temperature of the logistic transition [K]"
+    T_cut::FT
+    "temperature width of the logistic transition [K]"
+    ΔT::FT
+    "reference cloud condensate specific humidity in the liquid fraction [kg/kg]"
+    q_ref::FT
+end
+ShowMethods.field_units(::SnowDepositionAttenuation) =
+    (; T_cut = "K", ΔT = "K", q_ref = "kg/kg")
+
+function SnowDepositionAttenuation(td::CP.ParamDict)
+    p = make_params(td, name_map(SnowDepositionAttenuation))
+    0 <= p.α_sup <= 1 ||
+        throw(ArgumentError("snow_deposition_liquid_attenuation_strength must be in [0, 1], got $(p.α_sup)"))
+    p.ΔT > 0 ||
+        throw(ArgumentError("snow_deposition_liquid_attenuation_temperature_width must be positive, got $(p.ΔT)"))
+    p.q_ref >= 0 ||
+        throw(
+            ArgumentError(
+                "snow_deposition_liquid_attenuation_reference_humidity must be non-negative, got $(p.q_ref)",
+            ),
+        )
+    return SnowDepositionAttenuation(; p...)
 end

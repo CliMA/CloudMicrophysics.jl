@@ -785,6 +785,13 @@ A `SublimationOnly` option
 A `DepositionWithoutCloudCondensate` option suppresses
   deposition where cloud liquid or cloud ice is present,
   while keeping the sublimation unchanged.
+A `DepositionWithLiquidAttenuation` option multiplies the deposition below freezing by
+  ``r = 1 - \alpha_\text{sup} \, g_T(T) \, g_L(q_\text{lcl}, q_\text{icl})``, with
+  ``g_T = [1 + \exp(-(T - T_\text{cut})/\Delta T)]^{-1}`` and
+  ``g_L = q_\text{lcl} / (q_\text{lcl} + q_\text{icl} + q_\text{ref})``,
+  which slows the growth of snow at the expense of supercooled cloud liquid
+  in mixed-phase clouds warmer than about ``T_\text{cut}``.
+  Sublimation is unchanged.
 
 The final integral is:
 

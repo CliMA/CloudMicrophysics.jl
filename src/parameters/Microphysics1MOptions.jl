@@ -19,6 +19,7 @@ export Microphysics1MOptions,
     SublimationOnly,
     DepositionAndSublimation,
     DepositionWithoutCloudCondensate,
+    DepositionWithLiquidAttenuation,
     SnowMelt,
     CloudLiquidRainAccretion,
     KK2000Accretion,
@@ -75,7 +76,7 @@ abstract type SnowAutoconversion <: MicrophysicsOption end
 
 Abstract type for snow deposition/sublimation methods.
 See subtypes: [`SublimationOnly`](@ref), [`DepositionAndSublimation`](@ref),
-[`DepositionWithoutCloudCondensate`](@ref).
+[`DepositionWithoutCloudCondensate`](@ref), [`DepositionWithLiquidAttenuation`](@ref).
 """
 abstract type SnowDepositionSublimation <: MicrophysicsOption end
 
@@ -274,6 +275,20 @@ struct DepositionAndSublimation <: SnowDepositionSublimation end
 """As `DepositionAndSublimation`, but only allowing deposition where cloud liquid or cloud ice are not present."""
 struct DepositionWithoutCloudCondensate <: SnowDepositionSublimation end
 
+"""
+    DepositionWithLiquidAttenuation <: SnowDepositionSublimation
+
+As [`DepositionAndSublimation`](@ref), but with the deposition below freezing multiplied by
+
+    r = 1 - α_sup g_T g_L,    g_T = 1 / (1 + exp(-(T - T_cut) / ΔT)),    g_L = q_lcl / (q_lcl + q_icl + q_ref)
+
+which reduces it where cloud liquid is present and `T` is above about `T_cut`. With
+`α_sup = 0` (the ClimaParams default), the rates are those of `DepositionAndSublimation`.
+Parameters (a [`SnowDepositionAttenuation`](@ref)) are stored in
+`process_params.snow_deposition_sublimation` in [`Microphysics1MParams`](@ref).
+"""
+struct DepositionWithLiquidAttenuation <: SnowDepositionSublimation end
+
 # ═══════════════════════════════════════════════════════════════════
 # Single-variant on/off processes (concrete type = process name)
 # ═══════════════════════════════════════════════════════════════════
@@ -428,6 +443,8 @@ function process_params_for(::NoSupersaturation, td::CP.ParamDict)
 end
 
 process_params_for(::KK2000Accretion, td::CP.ParamDict) = AccrKK2000(td)
+
+process_params_for(::DepositionWithLiquidAttenuation, td::CP.ParamDict) = SnowDepositionAttenuation(td)
 
 """
     microphysics_1m_process_params(toml_dict, options)

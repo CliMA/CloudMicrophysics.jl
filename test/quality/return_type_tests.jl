@@ -231,6 +231,7 @@ end
             rain_autoconversion = CMP.KK2000Autoconversion(),
             cloud_liquid_rain_accretion = CMP.KK2000Accretion(),
         )
+        mp1_att = CMP.Microphysics1MParams(FT; snow_deposition_sublimation = CMP.DepositionWithLiquidAttenuation())
         mp2_warm = CMP.Microphysics2MParams(FT; with_ice = false)
 
         ρ = fill(FT(1.2), N)
@@ -249,7 +250,7 @@ end
         D_sed_2M = X(1e-4, 1e-4, 4e-3, 3e-3)
 
         for constraint in (MS.FixedDensityEnergy(), MS.FixedPressureEnthalpy())
-            for mp in (mp1, mp1_vd, mp1_kk)
+            for mp in (mp1, mp1_vd, mp1_kk, mp1_att)
                 step_1M = @inferred MS.coupled_step(
                     MS.Microphysics1Moment(), constraint, mp, tps, ρ[1], T[1], w[1], q_tot[1], q_1M, S_in_1M,
                     D_sed_1M, Δt,

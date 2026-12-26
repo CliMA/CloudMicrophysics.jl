@@ -1153,13 +1153,14 @@ end
     conv_q_sno_to_q_vap(::SublimationOnly, mp, tps, micro, thermo)
     conv_q_sno_to_q_vap(::DepositionAndSublimation, mp, tps, micro, thermo)
     conv_q_sno_to_q_vap(::DepositionWithoutCloudCondensate, mp, tps, micro, thermo)
+    conv_q_sno_to_q_vap(::DepositionWithLiquidAttenuation, mp, tps, micro, thermo)
 
 Returns the tendency due to snow sublimation or sublimation+deposition.
 Ventilation factor parameterization follows Seifert and Beheng (2006).
 
 # Arguments
-- `opt`: `nothing`, `SublimationOnly()`, `DepositionAndSublimation()`, or
-  `DepositionWithoutCloudCondensate()`
+- `opt`: `nothing`, `SublimationOnly()`, `DepositionAndSublimation()`,
+  `DepositionWithoutCloudCondensate()`, or `DepositionWithLiquidAttenuation()`
 - `mp`: 1-moment microphysics parameters
 - `tps`: thermodynamics parameters
 - `micro`: microphysics state `(; q_tot, q_lcl, q_icl, q_rai, q_sno)`
@@ -1197,10 +1198,23 @@ end
     thermo,
     sd = size_distr_parameters(mp, micro, thermo),
 )
-    rate = _snow_subl_dep_rate(mp, tps, micro, thermo, sd)
+    rate = _attenuate_snow_deposition(opt, mp, micro, thermo, _snow_subl_dep_rate(mp, tps, micro, thermo, sd))
     deposition_blocked = snow_deposition_blocked(opt, tps, micro, thermo)
     S = ifelse(deposition_blocked, min(zero(rate), rate), rate)
     return (; S, deposition_blocked)
+end
+
+# Vapor exchange rate of snow with the deposition (`rate > 0`) reduced by the option `opt`.
+@inline _attenuate_snow_deposition(opt, mp, micro, thermo, rate) = rate
+@inline function _attenuate_snow_deposition(opt::CMP.DepositionWithLiquidAttenuation, mp, micro, thermo, rate)
+    (; α_sup, T_cut, ΔT, q_ref) = CMP.process_params(mp, opt)
+    q_lcl = UT.clamp_to_nonneg(micro.q_lcl)
+    q_cloud = q_lcl + UT.clamp_to_nonneg(micro.q_icl) + q_ref
+    # The logistic function 1 / (1 + exp(-x)) as a tanh, which does not overflow at low T
+    x = (thermo.T - T_cut) / ΔT
+    g_T = (1 + tanh(x / 2)) / 2
+    g_L = q_lcl / max(q_cloud, UT.ϵ_numerics(q_cloud))
+    return ifelse(rate > zero(rate), (1 - α_sup * g_T * g_L) * rate, rate)
 end
 
 """
@@ -1208,16 +1222,18 @@ end
 
 Return `true` where the snow option `opt` suppresses vapor deposition onto snow: always
 `true` for `nothing` (process disabled) and `SublimationOnly`, above freezing for
-`DepositionAndSublimation` (ice does not grow by vapor deposition in the melting regime,
-even if the air is supersaturated over ice), and for `DepositionWithoutCloudCondensate`
-also where cloud liquid or cloud ice (`q_lcl`, `q_icl` [kg/kg]) exceeds the specific
-humidity minimum of `tps`.
+`DepositionAndSublimation` and `DepositionWithLiquidAttenuation` (ice does not grow by
+vapor deposition in the melting regime, even if the air is supersaturated over ice), and
+for `DepositionWithoutCloudCondensate` also where cloud liquid or cloud ice (`q_lcl`,
+`q_icl` [kg/kg]) exceeds the specific humidity minimum of `tps`.
 """
 @inline snow_deposition_blocked(::Nothing, tps, micro, thermo) = true
 @inline snow_deposition_blocked(::CMP.SublimationOnly, tps, micro, thermo) = true
 @inline snow_deposition_blocked(::CMP.DepositionAndSublimation, tps, micro, thermo) = thermo.T > TDI.T_freeze(tps)
 @inline snow_deposition_blocked(::CMP.DepositionWithoutCloudCondensate, tps, micro, thermo) =
     (thermo.T > TDI.T_freeze(tps)) | (max(micro.q_lcl, micro.q_icl) > TDI.TD.Parameters.q_min(tps))
+@inline snow_deposition_blocked(::CMP.DepositionWithLiquidAttenuation, tps, micro, thermo) =
+    thermo.T > TDI.T_freeze(tps)
 
 """Internal helper: snow sublimation/deposition physics kernel."""
 @inline function _snow_subl_dep_rate(mp, tps, micro, thermo, sd = size_distr_parameters(mp, micro, thermo))

@@ -587,6 +587,34 @@ function test_cell_step(FT)
             mp_dep_nocld, ρ_c, T_c, zero(FT), FT(0.75) * q_sat_ice(T_c, ρ_c) + sum(q_ice_sno), q_ice_sno,
         ).rates.S_phase_change_vap_sno < 0
 
+        # DepositionWithLiquidAttenuation: full rate for zero strength, reduced deposition, unchanged sublimation
+        mp_dep_att0 = CMP.Microphysics1MParams(FT; snow_deposition_sublimation = CMP.DepositionWithLiquidAttenuation())
+        mp_dep_att = CMP.Microphysics1MParams(
+            CP.create_toml_dict(
+                FT;
+                override_file = Dict(
+                    "snow_deposition_liquid_attenuation_strength" => Dict("value" => 0.5, "type" => "float"),
+                ),
+            );
+            snow_deposition_sublimation = CMP.DepositionWithLiquidAttenuation(),
+        )
+        T_mix = FT(264)
+        q_mix_sno = Q(4e-4, 1e-4, 0, 5e-4)
+        q_tot_sup_mix = FT(1.15) * q_sat_ice(T_mix, ρ_c) + sum(q_mix_sno)
+        s_def = check_step_invariants(mp, ρ_c, T_mix, zero(FT), q_tot_sup_mix, q_mix_sno)
+        s_att0 = check_step_invariants(mp_dep_att0, ρ_c, T_mix, zero(FT), q_tot_sup_mix, q_mix_sno)
+        s_att = check_step_invariants(mp_dep_att, ρ_c, T_mix, zero(FT), q_tot_sup_mix, q_mix_sno)
+        @test s_att0.rates.S_phase_change_vap_sno === s_def.rates.S_phase_change_vap_sno
+        @test 0 < s_att.rates.S_phase_change_vap_sno < s_def.rates.S_phase_change_vap_sno
+        @test check_step_invariants(
+            mp_dep_att, ρ_c, T_mix, zero(FT), FT(0.75) * q_sat_ice(T_mix, ρ_c) + sum(q_ice_sno), q_ice_sno,
+        ).rates.S_phase_change_vap_sno === check_step_invariants(
+            mp, ρ_c, T_mix, zero(FT), FT(0.75) * q_sat_ice(T_mix, ρ_c) + sum(q_ice_sno), q_ice_sno,
+        ).rates.S_phase_change_vap_sno
+        @test check_step_invariants(
+            mp_dep_att, ρ_c, T_mix, zero(FT), FT(0.75) * q_sat_ice(T_mix, ρ_c) + sum(q_ice_sno), q_ice_sno,
+        ).rates.S_phase_change_vap_sno < 0
+
         # 4. Cloud ice formation options (including TemperatureDependentIceNumber deposition gates)
         for opt_ice in (CMP.PrescribedIceNumber(), CMP.TemperatureDependent(), nothing)
             mp_ice = CMP.Microphysics1MParams(FT; cloud_ice_formation = opt_ice)

@@ -158,6 +158,12 @@ name_map(::Type{KesslerAcnv}) = (;
     :rain_autoconversion_velocity_scale => :w_0,
     :threshold_smooth_transition_steepness => :k,
 )
+name_map(::Type{SnowDepositionAttenuation}) = (;
+    :snow_deposition_liquid_attenuation_strength => :α_sup,
+    :snow_deposition_liquid_attenuation_temperature => :T_cut,
+    :snow_deposition_liquid_attenuation_temperature_width => :ΔT,
+    :snow_deposition_liquid_attenuation_reference_humidity => :q_ref,
+)
 
 # ═══════════════════════════════════════════════════════════════════
 # 1-moment process options
@@ -720,6 +726,7 @@ process_field(::CloudIceFormation) = :cloud_ice_formation
 process_field(::Union{Homogeneous, Heterogeneous, HomogeneousAndHeterogeneous}) = :cloud_liquid_freezing
 process_field(::RainAutoconversion) = :rain_autoconversion
 process_field(::SnowAutoconversion) = :snow_autoconversion
+process_field(::SnowDepositionSublimation) = :snow_deposition_sublimation
 process_field(::Union{CloudLiquidRainAccretion, KK2000Accretion}) = :cloud_liquid_rain_accretion
 process_field(::CloudLiquidSnowAccretion) = :cloud_liquid_snow_accretion
 process_field(::CloudIceRainAccretion) = :cloud_ice_rain_accretion
@@ -743,6 +750,7 @@ expected_process_params(::Type{PrescribedNd}) = VarTimescaleAcnv
 expected_process_params(::Type{KK2000Autoconversion}) = (:acnv, :Nc, :A_Nc)
 expected_process_params(::Type{NoSupersaturation}) = Acnv1M
 expected_process_params(::Type{KK2000Accretion}) = AccrKK2000
+expected_process_params(::Type{DepositionWithLiquidAttenuation}) = SnowDepositionAttenuation
 
 """
     process_params(mp, opt::MicrophysicsOption)
@@ -829,6 +837,7 @@ parameter_groups() = (
         (ParticleArea, Snow),
         VarTimescaleAcnv,
         KesslerAcnv,
+        SnowDepositionAttenuation,
     ),
     "1-moment process options" => (
         TemperatureDependent,
