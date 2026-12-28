@@ -412,7 +412,7 @@ function Chen2022VelocityCurve(velocity_params::CMP.TerminalVelocityType, ρₐ)
     (ai, bi, ci) = Chen2022_vel_coeffs(velocity_params, ρₐ)
     return Chen2022VelocityCurve(ai, bi, ci)
 end
-function Chen2022VelocityCurve(velocity_params::CMP.TerminalVelocityType, ρₐ, ρᵢ)
+@inline function Chen2022VelocityCurve(velocity_params::CMP.TerminalVelocityType, ρₐ, ρᵢ)
     (ai, bi, ci) = Chen2022_vel_coeffs(velocity_params, ρₐ, ρᵢ)
     return Chen2022VelocityCurve(ai, bi, ci)
 end
@@ -532,7 +532,7 @@ Needed for numerical integrals in the P3 scheme.
 !!! note
     We use the same terminal velocity parametrization for cloud and rain water.
 """
-particle_terminal_velocity(velocity_params::CMP.TerminalVelocityType, ρs...) =
+@inline particle_terminal_velocity(velocity_params::CMP.TerminalVelocityType, ρs...) =
     Chen2022VelocityCurve(velocity_params, ρs...)
 
 """
