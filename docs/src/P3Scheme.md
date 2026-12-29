@@ -62,7 +62,7 @@ With the weight ``w``, the area is continuous at ``D_{cr}``, as the mass is.
     | $ρ_d$     |                                         | $\text{kg m}^{-3}$       | bulk density of unrimed ice                                                                                                                                        |
     | $F_{rim}$ |                                         | --                       | rime mass fraction                                                                                                                                                 |
     | $β_{va}$  | 1.9                                     | --                       | dimensionless parameter from [BrownFrancis1995](@cite) (based on measurements of vapor diffusion and aggregation in midlatitude cirrus)                            |
-    | $α_{va}$  | $7.38 \; 10^{-11} \; 10^{6 β_{va} - 3}$ | $\text{kg m}^{-β_{va}}$  | parameter modified for units from [BrownFrancis1995](@cite) in base SI units (also based on measurements of vapor diffusion and aggregation in midlatitude cirrus) |
+    | $α_{va}$  | 0.0121                                  | $\text{kg m}^{-β_{va}}$  | coefficient of the mass law of [BrownFrancis1995](@cite) for the maximum dimension, converted from that for the mean dimension (0.0185) by [Hogan2012](@cite) |
     | $γ$       | $0.2285 \; 10^{2σ - 4}$                 | $\text{m}^{2-σ}$         | parameter modified for units, fit from aggregates of side planes, columns, bullets, and planar polycrystals; see Table 1 in [Mitchell1996](@cite)                  |
     | $σ$       | 1.88                                    | --                       | dimensionless parameter fit from aggregates of side planes, columns, bullets, and planar polycrystals; see Table 1 in [Mitchell1996](@cite)                        |
 
@@ -184,7 +184,8 @@ nothing # hide
 ```
 ![](P3Thresholds.svg)
 
-Below we show the ``m(D)`` and ``A(D)`` regimes replicating Figures 1 (a) and (b) from [MorrisonMilbrandt2015](@cite).
+Below we show the ``m(D)`` and ``A(D)`` regimes, as Figures 1 (a) and (b) of [MorrisonMilbrandt2015](@cite) do.
+The values differ from theirs because of the coefficient ``α_{va}`` and the weight ``w`` of the area of partially rimed ice.
 We also show the density as a function of ``D``.
 Note that because graupel is completely filled with rime, the density (``ρ_g``) is independent of ``D`` between ``D_{gr}`` and ``D_{cr}``.
 Following [MorrisonMilbrandt2015](@cite), for nonspherical particles ``ρ_{ice}`` is assumed to be equal to the mass of the particle
@@ -434,7 +435,7 @@ which is `solid_ice_diameter(particles, D)`, and the fall speed is
 v(D) = ϕ^{1/3} \, v_\mathrm{Chen}(D_v, ρ_i, ρ_a).
 ```
 ``D_v`` equals ``D`` for small spherical ice only.
-Unrimed ice of ``D = 3`` mm has ``D_v ≈ 0.85`` mm and falls at about 1.3 m/s at ``ρ_a = 1`` kg/m³.
+Unrimed ice of ``D = 3`` mm has ``D_v ≈ 0.74`` mm and falls at about 1.0 m/s at ``ρ_a = 1`` kg/m³.
 
 ### Aspect ratio
 
@@ -447,10 +448,10 @@ Its mass ``ρ_i \frac{π}{6} D_v^3 = \frac{4}{3} ρ_i ϕ \, a_i^{3/2} / \sqrt{π
 Small spherical ice (``D < D_{th}``) has ``ϕ = 1``.
 Graupel (``D_{gr} ≤ D < D_{cr}``) has the area of a sphere and the density ``ρ_g``, so that ``ϕ = ρ_g / ρ_i``.
 For unrimed ice above ``D_{th}``, ``ϕ`` decreases with ``D``.
-It is below 1 for ice larger than about 0.3 mm, whose fall speed the factor ``ϕ^{1/3}`` reduces.
+It is below 1 for ice larger than about 0.2 mm, whose fall speed the factor ``ϕ^{1/3}`` reduces.
 
 !!! note "Sizes with ``ϕ > 1`` above ``D_{th}``"
-    ``ϕ`` exceeds 1 from ``D_{th}`` (about 0.1 mm), where it is largest (about 2.8), to about 0.3 mm.
+    ``ϕ`` exceeds 1 from ``D_{th}`` (about 0.07 mm), where it is largest (about 2.6), to about 0.2 mm.
     The projected area drops at ``D_{th}`` from the spherical law ``(π/4) D^2`` to the nonspherical law ``γ D^σ``, while the mass is continuous.
     An area law that is continuous at ``D_{th}`` would remove these sizes.
 
