@@ -363,6 +363,49 @@ An alternative parameterization for $μ$ is a constant value:
 μ = μ_{const}
 ```
 
+## [P3 ice as a category of particles](@id P3-category)
+
+P3 describes all ice with one [`ParticleCategory`](@ref CloudMicrophysics.Parameters.ParticleCategory), as the 2-moment scheme does for the cloud droplets and the raindrops:
+
+| | Cloud droplets and raindrops | P3 ice |
+| :--- | :--- | :--- |
+| Particle of the category | [`SphericalParticle`](@ref CloudMicrophysics.Parameters.SphericalParticle) | [`IceParticleLaw`](@ref CloudMicrophysics.Parameters.IceParticleLaw) |
+| Particle for given moments | the same | [`IceParticle`](@ref CloudMicrophysics.P3Scheme.IceParticle), with the rime mass fraction and the rime density |
+| Shape | constants ``μ``, ``γ`` and ``Λ`` | [`GammaShape`](@ref CloudMicrophysics.Parameters.GammaShape) with ``γ = 1``, and ``μ`` and ``Λ`` from the state |
+| Moments | ``L``, ``N`` | ``L``, ``N``, ``L_{rim}``, ``B_{rim}`` |
+| Slope ``Λ`` from the mean mass | in closed form | from a solve |
+
+A [`SizeDistribution`](@ref CloudMicrophysics.SizeDistributions.SizeDistribution) stores the number and the mean particle mass.
+Both set the scales of the distribution ``n(D) \, dD = \overline{N} \, φ(D / D_x) \, dD / D_x``, with
+```math
+D_x = \left(\frac{6 \overline{x}}{π ρ_i}\right)^{1/3}.
+```
+``D`` is the maximum dimension of a particle, and ``D_x`` is the solid-equivalent diameter of the mean particle, a scale that needs no solve.
+The normalized distribution ``φ`` has the scaled slope ``Λ = λ D_x`` and the power exponent ``μ(λ)``.
+``Λ`` follows from the condition that the average mass of the particles is ``\overline{x}``.
+It depends on ``D_x / D_{th}``, ``F_{rim}`` and ``ρ_{rim} / ρ_i``.
+The size threshold ``D_{th}`` is a constant of the category. ``D_{gr}`` and ``D_{cr}`` depend on the rime of the state, and are computed only where they are needed.
+Where ``D_x`` is far below ``D_{th}``, all particles are solid spheres and ``φ`` is constant, as for drops.
+
+The multi-category version of P3 has several populations of this one category, called "free categories" in the literature.
+Each population has its own `SizeDistribution`.
+
+```@example P3-category
+import ClimaParams as CP
+import CloudMicrophysics.Parameters as CMP
+import CloudMicrophysics.SizeDistributions as SD
+
+toml_dict = CP.create_toml_dict(Float64)
+ice = CMP.ParticleCategory(CMP.ParametersP3(toml_dict); terminal_velocity = CMP.Chen2022VelType(toml_dict))
+
+# mass [kg/m³], number [1/m³], rime mass [kg/m³] and rime volume [m³/m³] per volume of air
+d = SD.SizeDistribution(ice, (; L = 3e-4, N = 2e4, L_rim = 1.5e-4, B_rim = 5e-7))
+(; D_x = SD.equivalent_diameter(d), d.x̄, d.particle.F_rim, d.particle.ρ_rim)
+```
+
+The process rates of P3 use [`P3State`](@ref CloudMicrophysics.P3Scheme.P3State), which solves for the slope and gives the same distribution.
+One case differs: for ice mass without number, `P3State` has no particles, and `SizeDistribution` has particles of the largest mean mass.
+
 ## [Terminal Velocity](@id P3-terminal-velocity)
 
 We use the Chen et al. [Chen2022](@cite) velocity parameterization,
