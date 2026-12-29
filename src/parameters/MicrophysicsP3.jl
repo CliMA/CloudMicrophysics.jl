@@ -226,7 +226,9 @@ $(DocStringExtensions.FIELDS)
 end
 function ((; a, b, c, ρ_ice)::LocalRimeDensity)(Rᵢ)
     # TODO: make the Rᵢ bounds ClimaParams parameters
-    Rᵢ = clamp(Rᵢ, 1, 12)  # P3 fortran code, microphy_p3.f90, Line 3315 clamps to 1 ≤ Rᵢ ≤ 12
+    # The limits of Rᵢ and the linear fit above 8 follow the P3 Fortran code,
+    # https://github.com/P3-microphysics/P3-microphysics/blob/v5.3.15/src/microphy_p3.f90#L3197-L3206
+    Rᵢ = clamp(Rᵢ, 1, 12)
 
     # Eq. 17 in Cober and List (1993), in [kg / m³], valid for 1 ≤ Rᵢ ≤ 8
     ρ′_rim_CL93(Rᵢ) = a + b * Rᵢ + c * Rᵢ^2
@@ -234,9 +236,7 @@ function ((; a, b, c, ρ_ice)::LocalRimeDensity)(Rᵢ)
     ρ′_rim = if Rᵢ ≤ 8
         ρ′_rim_CL93(Rᵢ)
     else
-        # following P3 fortran code, microphy_p3.f90, Line 3323
-        #   https://github.com/P3-microphysics/P3-microphysics/blob/main/src/microphy_p3.f90#L3323
-        # for 8 < Rᵢ ≤ 12, linearly interpolate between ρ′_rim(8) ≡ 611 kg/m³ and ρ_ice = 916.7 kg/m³
+        # linear between ρ′_rim(8) = 611 kg/m³ and ρ_ice = 916.7 kg/m³ at Rᵢ = 12, where the Fortran code has 900 kg/m³
         ρ′_rim8 = ρ′_rim_CL93(8)
         f_ρ_ice = (Rᵢ - 8) / (12 - 8)
         (1 - f_ρ_ice) * ρ′_rim8 + f_ρ_ice * ρ_ice  # Linear interpolation beyond 8.

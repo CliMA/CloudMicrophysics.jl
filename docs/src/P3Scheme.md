@@ -38,9 +38,17 @@ The mass ``m`` and projected area ``A`` of particles as a function of maximum pa
 |large, unrimed ice                    | $D_{th} < D$          | $L_{rim} = 0$  | $α_{va} D^{β_{va}}$                   | $γ D^{σ}$                                        |
 |dense nonspherical ice                | $D_{th} < D < D_{gr}$ | $L_{rim} > 0$  | $α_{va} D^{β_{va}}$                   | $γ D^{σ}$                                        |
 |graupel (completely rimed, spherical) | $D_{gr} < D < D_{cr}$ | $L_{rim} > 0$  | $\frac{π}{6} ρ_g D^3$                 | $\frac{π}{4} D^2$                                |
-|partially rimed ice                   | $D_{cr} < D$          | $L_{rim} > 0$  | $\frac{α_{va}}{1-F_{rim}} D^{β_{va}}$ | $F_{rim} \frac{π}{4} D^2 + (1-F_{rim})γ \ D^{σ}$ |
+|partially rimed ice                   | $D_{cr} < D$          | $L_{rim} > 0$  | $\frac{α_{va}}{1-F_{rim}} D^{β_{va}}$ | $w \frac{π}{4} D^2 + (1-w) \, γ D^{σ}$           |
 
 where $D_{th}$, $D_{gr}$, $D_{cr}$, and $ρ_g$ are determined by relations below; $ρ_i$, $β_{va}$, $α_{va}$, $γ$, and $σ$ are fixed.
+
+The weight ``w`` of the area of graupel for partially rimed ice is the position of the mass of the particle between the masses of unrimed ice and of graupel with the same ``D``:
+```math
+w = \frac{\frac{α_{va}}{1-F_{rim}} D^{β_{va}} - α_{va} D^{β_{va}}}{\frac{π}{6} ρ_g D^3 - α_{va} D^{β_{va}}}.
+```
+It is 1 at ``D_{cr}``, where the particle has the mass of graupel, and decreases with ``D``.
+The P3 Fortran code uses the same weight, while [MorrisonMilbrandt2015](@cite) use the rime fraction.
+With the weight ``w``, the area is continuous at ``D_{cr}``, as the mass is.
 
 !!! details "Symbol definitions"
     | Symbol    | Value                                   | Units                    | Description                                                                                                                                                        |
