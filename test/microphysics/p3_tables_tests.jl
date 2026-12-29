@@ -143,6 +143,10 @@ function test_table_construction(FT, ice, tables)
         toml = CP.create_toml_dict(FT)
         @test CMP.P3IceParams(toml; integration = tables).integration === tables
         @test CMP.Microphysics2MParams(toml; with_ice = true, integration = tables).ice.integration === tables
+        terminal_velocity = CMP.MitchellHeymsfield2005VelType(toml)
+        @test_throws ArgumentError CMP.Microphysics2MParams(
+            toml; with_ice = true, integration = tables, terminal_velocity,
+        )
         other_toml = CP.create_toml_dict(FT; override_file = Dict("SB2006_raindrops_max_mass" => Dict("value" => 4e-6)))
         @test_throws ArgumentError CMP.P3IceParams(other_toml; integration = tables)
         @test_throws ArgumentError CMP.P3IceParams(

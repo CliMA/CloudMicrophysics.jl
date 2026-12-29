@@ -404,6 +404,9 @@ name_map(::Type{Chen2022VelTypeRain}) = (;
     :Chen2022_table_B1_ci => :c,
     :Chen2022_rain_terminal_velocity_max => :v_max,
 )
+name_map(::Type{MitchellHeymsfield2005VelType}) = (;
+    :gravitational_acceleration => :grav,
+)
 
 name_map(::Type{Blk1MVelTypeRain}) = (;
     # TODO: rain's `r0` maps to `snow_flake_length_scale`, while the rain
@@ -893,6 +896,7 @@ parameter_groups() = (
         Chen2022VelTypeSmallIce,
         Chen2022VelTypeLargeIce,
         Chen2022VelTypeRain,
+        MitchellHeymsfield2005VelType,
         Blk1MVelTypeRain,
         Blk1MVelTypeSnow,
     ),

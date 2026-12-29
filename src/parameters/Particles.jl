@@ -120,7 +120,7 @@ $(DocStringExtensions.FIELDS)
     D_th::FT
     "Aspect-ratio factor of the terminal velocity, an [`AspectRatio`](@ref)"
     aspect_ratio::AR
-    "Terminal velocity law, a [`Chen2022VelType`](@ref)"
+    "Terminal velocity law, a [`Chen2022VelType`](@ref) or a [`MitchellHeymsfield2005VelType`](@ref)"
     terminal_velocity::V
 end
 
@@ -162,7 +162,8 @@ by default [`StokesRegimeVelType`](@ref) for the cloud droplets and [`Chen2022Ve
 
     ParticleCategory(params::ParametersP3; terminal_velocity)
 
-returns the P3 ice of the parameters `params`, with the terminal velocity law `terminal_velocity`, a [`Chen2022VelType`](@ref).
+returns the P3 ice of the parameters `params`, with the terminal velocity law `terminal_velocity`,
+a [`Chen2022VelType`](@ref) or a [`MitchellHeymsfield2005VelType`](@ref).
 
     ParticleCategory(particle, shape, limits)
 
