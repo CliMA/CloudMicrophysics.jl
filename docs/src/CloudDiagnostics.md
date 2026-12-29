@@ -38,17 +38,17 @@ See the particle size distribution section in [Microphysics 2M](@ref) for more d
 
 The radar reflectivity factor ``Z`` is used to measure the power returned
   by a radar signal when it encounters particles (cloud, rain droplets, etc),
-  and is defined as the sixth moment of the particles distributions ``n(r)``:
+  and is defined as the sixth moment of the particle size distribution ``n(D)`` in diameter [Marshall1948](@cite):
 
 ```math
 \begin{equation}
-Z = {\int_0^\infty r^{6} \, n(r) \, dr}.
+Z = {\int_0^\infty D^{6} \, n(D) \, dD}.
 \label{eq:Z}
 \end{equation}
 ```
 
 ``Z`` is typically normalized by radar reflectivity factor ``Z_0``
-of a drop of radius ``1 mm`` in a volume of ``1 m^3``, and is reported
+of a drop of diameter ``1 mm`` in a volume of ``1 m^3``, and is reported
 as a decimal logarithm to obtain the normalized
 logarithmic rain radar reflectivity ``L_Z``.
 ```math
@@ -75,15 +75,15 @@ where:
 
 For the [2-moment scheme](https://clima.github.io/CloudMicrophysics.jl/dev/Microphysics2M/)
   we take into consideration the effect of both cloud and rain droplets.
-The radar reflectivity, as written above is proportional to the 2nd moment cloud number distribution in mass
+The radar reflectivity, as written above, is proportional to the 2nd moment ``M_x^2`` of the cloud droplet number distribution in mass
 ```math
 \begin{equation}
 Z_c = M_x^2 / C^2
 \end{equation}
 ```
 where:
- - ``C = \frac{4}{3} π ρ_w``.
-The additional factor of ``C^2`` results in a radar reflectivity that equals the 6th moment in radius.
+ - ``C = \frac{π}{6} ρ_w``, with which a drop of diameter ``D`` has the mass ``x = C D^3``.
+The factor ``C^2`` gives the 6th moment in diameter.
 
 Similar for rain drop exponential distribution
 ```math

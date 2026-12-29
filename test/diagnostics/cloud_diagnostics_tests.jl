@@ -55,7 +55,7 @@ function test_cloud_diagnostics(FT)
         # the third cloud has a mean droplet mass below xc_min, so its droplets have that mass,
         # and its rain without number has drops of the largest mean mass,
         # a rain content that is below the presence threshold `ϵ_numerics` in Float32
-        rr = [FT(-12.559725319858543), FT(-12.579899), FT == Float32 ? FT(-150) : FT(-79.654236), FT(-150)]
+        rr = [FT(5.5020744), FT(5.4819007), FT == Float32 ? FT(-134.3453) : FT(-61.592436), FT(-150)]
         reff = [FT(2.3541444e-5), FT(6.91594e-5), FT(1.0559894e-6), FT(0)]
 
         for (qₗ, Nₗ, qᵣ, Nᵣ, rₑ, Z) in zip(q_lcl, N_lcl, q_rai, N_rai, reff, rr)
@@ -66,6 +66,12 @@ function test_cloud_diagnostics(FT)
             TT.@test rₑ_val ≈ rₑ atol = FT(1e-6)
             TT.@test Z_val ≈ Z atol = FT(1e-4)
         end
+
+        # Marshall and Palmer (1948), Table 1: Z = 296 mm⁶/m³ for n(D) = N₀ exp(-Λ D) at a rain rate of 1 mm/h
+        N₀, Λ = FT(8e6), FT(4100)
+        Nᵣ = N₀ / Λ
+        qᵣ = FT(π) * SB2006.pdf_r.ρw * Nᵣ / Λ^3 / ρₐ
+        TT.@test CMD.radar_reflectivity_2M(SB2006, FT(0), qᵣ, FT(0), Nᵣ, ρₐ) ≈ 10 * log10(FT(296)) atol = 0.01
 
         # outside the bounds of the mean mass, the diagnostics integrate the bounded distribution, which holds the
         # mass of the state: they are those of the bounded number

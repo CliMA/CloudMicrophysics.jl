@@ -55,9 +55,9 @@ end
  - `N_rai` - rain droplet number density
  - `ρ_air` - air density
 
-Returns logarithmic radar reflectivity for the 2-moment microphysics SB2006
-based on the assumed cloud and rain particle size distributions.
-Normalized by the reflectivity of a 1 millimeter drop in a volume of 1 m³.
+Returns logarithmic radar reflectivity for the 2-moment microphysics SB2006,
+the 6th moment in diameter of the assumed cloud and rain particle size distributions,
+normalized by the reflectivity of a drop of 1 millimeter diameter in a volume of 1 m³.
 The values are clipped at -150 dBZ.
 """
 function radar_reflectivity_2M((; pdf_c, pdf_r)::CMP.SB2006, q_lcl, q_rai, N_lcl, N_rai, ρ_air)
@@ -66,7 +66,7 @@ function radar_reflectivity_2M((; pdf_c, pdf_r)::CMP.SB2006, q_lcl, q_rai, N_lcl
     (; νc, μc) = pdf_c
     (; ρw) = pdf_r
     (νr, μr) = CM2._exponential_mass_exponents(FT)
-    C = FT(4 / 3 * π * ρw)
+    C = ρw * π / 6  # x = C D³
     log_10_Z₀ = -18
 
     notvalid(B) = iszero(B) || !isfinite(B)  # TODO: Verify that this is the right limit
@@ -77,7 +77,7 @@ function radar_reflectivity_2M((; pdf_c, pdf_r)::CMP.SB2006, q_lcl, q_rai, N_lcl
     N̄_rai = CM2.bounded_number(pdf_r, q_rai, ρ_air, N_rai)
     N̄_lcl = CM2.bounded_number(pdf_c, q_lcl, ρ_air, N_lcl)
 
-    # 2nd moment in mass = 6th moment in radius
+    # 2nd moment in mass = C² times the 6th moment in diameter
     n_mass = 2
     Zc = notvalid(Bc) ? FT(0) : DT.generalized_gamma_Mⁿ(νc, μc, Bc, N̄_lcl, n_mass) / C^n_mass
     Zr = notvalid(Br) ? FT(0) : DT.generalized_gamma_Mⁿ(νr, μr, Br, N̄_rai, n_mass) / C^n_mass
