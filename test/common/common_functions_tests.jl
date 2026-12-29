@@ -214,6 +214,12 @@ function test_Chen_coefficients(FT)
         TT.@test all(isapprox.(ciu, [0.0, 34.820462392120504], rtol = tol))
     end
 
+    TT.@testset "Chen large ice coefficients at the lowest density of the fit (B5)" begin
+        (; Hl, bi) = CO.Chen2022_large_ice_table(Ch2022.large_ice, FT(50))
+        TT.@test bi[2] ≈ 0.515453 - 0.0725042 * log(50) - 1.8681e19 * exp(-50)
+        TT.@test Hl ≈ -0.346044 - 7.17829e-11 * 50^(5 / 2) - 1.24394e20 * exp(-50)
+    end
+
     TT.@testset "Chen terminal velocity coefficients finite at ρ ≤ 0" begin
         for ρ0 in (FT(0), FT(-0.5))
             TT.@test all(all.(isfinite, CO.Chen2022_vel_coeffs(Ch2022.rain, ρ0)))

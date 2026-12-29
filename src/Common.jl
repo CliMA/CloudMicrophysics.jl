@@ -306,7 +306,7 @@ Compute the coefficients for the Chen 2022 terminal velocity parametrization.
     - [`CMP.Chen2022VelTypeSmallIce`](@ref): Fetch from Table B3
     - [`CMP.Chen2022VelTypeLargeIce`](@ref): Fetch from Table B5
  - `ρₐ`: air density [kg/m³]
- - `ρᵢ`: apparent density of ice particles [kg/m³],
+ - `ρᵢ`: density of the spheroid that represents the ice particle [kg/m³] (the apparent density in Tables B3 and B5),
     only used for [`CMP.Chen2022VelTypeSmallIce`](@ref) and [`CMP.Chen2022VelTypeLargeIce`](@ref)
  - `table`: the coefficients of [`CMP.Chen2022VelTypeLargeIce`](@ref) that depend only on `ρᵢ`
    ([`Chen2022_large_ice_table`](@ref)), for a caller that precomputes them
@@ -362,11 +362,15 @@ end
 """
     Chen2022_large_ice_table(coeffs, ρᵢ)
 
-The coefficients of Table B5 of Chen et al. (2022) for
-[`CMP.Chen2022VelTypeLargeIce`](@ref) that depend only on the apparent density
-of the ice particles `ρᵢ` [kg/m³]: `(; Al, Bl, El, Hl, bi, ciu, scale)`, with
-the exponents `bi`, the rates `ciu` in SI units, and the factors
-`scale = 1000 .^ bi` of the prefactors in SI units.
+Compute the coefficients of [`CMP.Chen2022VelTypeLargeIce`](@ref) that depend only on `ρᵢ`.
+
+# Arguments
+- `coeffs`: [`CMP.Chen2022VelTypeLargeIce`](@ref), with the values of Table B5 of Chen et al. (2022)
+- `ρᵢ`: density of the spheroid that represents the ice particle [kg/m³] (the apparent density in Table B5)
+
+# Returns
+- `(; Al, Bl, El, Hl, bi, ciu, scale)`, with the exponents `bi`, the rates `ciu` in SI units,
+   and the factors `scale = 1000 .^ bi` of the prefactors in SI units.
 """
 @inline function Chen2022_large_ice_table(coeffs::CMP.Chen2022VelTypeLargeIce, ρᵢ)
     FT = eltype(coeffs)
@@ -378,9 +382,11 @@ the exponents `bi`, the rates `ciu` in SI units, and the factors
     Bl = exp(B[1] + B[2] * log_ρᵢ^2 + B[3] * log_ρᵢ)
     Cl = exp(C[1] + C[2] / log_ρᵢ + C[3] / ρᵢ)
     El = E[1] + E[2] * log_ρᵢ * sqrt_ρᵢ + E[3] * sqrt_ρᵢ
-    Fl = F[1] + F[2] * log_ρᵢ - exp(log(-F[3]) - ρᵢ)
+    # In `Fl` and `Hl`, the terms with `exp(-ρᵢ)` are below the rounding error for `ρᵢ > 85` kg/m³.
+    exp_ρᵢ = exp(-ρᵢ)
+    Fl = F[1] + F[2] * log_ρᵢ + F[3] * exp_ρᵢ
     Gl = 1 / (G[1] + G[2] * log_ρᵢ * sqrt_ρᵢ + G[3] / sqrt_ρᵢ)
-    Hl = H[1] + H[2] * ρᵢ^2 * sqrt_ρᵢ + exp(log(-H[3]) - ρᵢ)  # ρᵢ^(5/2) = ρᵢ^2 * sqrt(ρᵢ)
+    Hl = H[1] + H[2] * ρᵢ^2 * sqrt_ρᵢ + H[3] * exp_ρᵢ  # ρᵢ^(5/2) = ρᵢ^2 * sqrt(ρᵢ)
     bi = (Cl, Fl)
     return (; Al, Bl, El, Hl, bi, ciu = (FT(0), Gl * 1000), scale = map(b -> 1000^b, bi))
 end
@@ -391,9 +397,9 @@ end
     Chen2022VelocityCurve(ai, bi, ci)
 
 Callable holding the Chen 2022 terminal-velocity coefficients `(ai, bi, ci)`,
-from [`Chen2022_vel_coeffs`](@ref) evaluated at air density `ρₐ` (and apparent
-ice density `ρᵢ` for the small/large-ice tables). Evaluating it at a diameter
-`D` returns `∑ₖ aₖ D^bₖ exp(-cₖ D)` [m/s].
+from [`Chen2022_vel_coeffs`](@ref) evaluated at air density `ρₐ` (and the density
+`ρᵢ` of the spheroid that represents the ice particle, for the small/large-ice tables).
+Evaluating it at a volume-equivalent diameter `D` returns `∑ₖ aₖ D^bₖ exp(-cₖ D)` [m/s].
 """
 struct Chen2022VelocityCurve{N, FT}
     ai::NTuple{N, FT}
@@ -406,7 +412,7 @@ function Chen2022VelocityCurve(velocity_params::CMP.TerminalVelocityType, ρₐ)
     (ai, bi, ci) = Chen2022_vel_coeffs(velocity_params, ρₐ)
     return Chen2022VelocityCurve(ai, bi, ci)
 end
-function Chen2022VelocityCurve(velocity_params::CMP.TerminalVelocityType, ρₐ, ρᵢ)
+@inline function Chen2022VelocityCurve(velocity_params::CMP.TerminalVelocityType, ρₐ, ρᵢ)
     (ai, bi, ci) = Chen2022_vel_coeffs(velocity_params, ρₐ, ρᵢ)
     return Chen2022VelocityCurve(ai, bi, ci)
 end
@@ -515,7 +521,7 @@ Return a function `v_term(D)` that computes the particle terminal velocity
 # Arguments
 - `velocity_params`: a struct with terminal velocity parameters from Chen 2022
 - `ρₐ`: air density [kg/m³]
-- `ρᵢ`: apparent density of ice particles [kg/m³],
+- `ρᵢ`: density of the spheroid that represents the ice particle [kg/m³] (the apparent density in Tables B3 and B5),
     only used for [`CMP.Chen2022VelTypeSmallIce`](@ref) and [`CMP.Chen2022VelTypeLargeIce`](@ref)
 
 # Returns
@@ -526,7 +532,7 @@ Needed for numerical integrals in the P3 scheme.
 !!! note
     We use the same terminal velocity parametrization for cloud and rain water.
 """
-particle_terminal_velocity(velocity_params::CMP.TerminalVelocityType, ρs...) =
+@inline particle_terminal_velocity(velocity_params::CMP.TerminalVelocityType, ρs...) =
     Chen2022VelocityCurve(velocity_params, ρs...)
 
 """
