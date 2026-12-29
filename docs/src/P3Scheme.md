@@ -55,7 +55,7 @@ where $D_{th}$, $D_{gr}$, $D_{cr}$, and $ρ_g$ are determined by relations below
     | $F_{rim}$ |                                         | --                       | rime mass fraction                                                                                                                                                 |
     | $β_{va}$  | 1.9                                     | --                       | dimensionless parameter from [BrownFrancis1995](@cite) (based on measurements of vapor diffusion and aggregation in midlatitude cirrus)                            |
     | $α_{va}$  | $7.38 \; 10^{-11} \; 10^{6 β_{va} - 3}$ | $\text{kg m}^{-β_{va}}$  | parameter modified for units from [BrownFrancis1995](@cite) in base SI units (also based on measurements of vapor diffusion and aggregation in midlatitude cirrus) |
-    | $γ$       | 0.2285                                  | $\text{m}^{2-σ}$         | parameter fit from aggregates of side planes, columns, bullets, and planar polycrystals; see Table 1 in [Mitchell1996](@cite)                                      |
+    | $γ$       | $0.2285 \; 10^{2σ - 4}$                 | $\text{m}^{2-σ}$         | parameter modified for units, fit from aggregates of side planes, columns, bullets, and planar polycrystals; see Table 1 in [Mitchell1996](@cite)                  |
     | $σ$       | 1.88                                    | --                       | dimensionless parameter fit from aggregates of side planes, columns, bullets, and planar polycrystals; see Table 1 in [Mitchell1996](@cite)                        |
 
 
@@ -430,23 +430,22 @@ material filling the spheroid falls short of a sphere of the same projected area
 density in this relation is therefore the density of the solid, which is constant
 within each mass regime, and $ϕ$ tracks $m_i / a_i^{3/2}$. In the spherical regimes
 ($D < D_{th}$, and graupel $D_{gr} ≤ D < D_{cr}$) the mass and area laws are exactly
-spherical and $ϕ = 1$. In the dense-nonspherical regime $ϕ < 1$ (oblate) and decreases
-with $D$, slowing large unrimed ice through the $\sqrt[3]{ϕ}$ factor in
-`ice_particle_terminal_velocity`.
+spherical and $ϕ = 1$. In the dense-nonspherical regime $ϕ$ decreases with $D$ and is below 1
+(oblate) for unrimed ice larger than about 0.3 mm, which slows this ice through the
+$\sqrt[3]{ϕ}$ factor in `ice_particle_terminal_velocity`.
 
-!!! note "Residual $ϕ > 1$ band just above $D_{th}$"
-    $ϕ$ can slightly exceed 1 (peak $≈ 1.2$) in a narrow size band immediately above
-    $D_{th}$. This is not a sign error: it is caused by the area discontinuity at
+!!! note "Sizes with $ϕ > 1$ above $D_{th}$"
+    $ϕ$ exceeds 1 from $D_{th}$ (about 0.1 mm), where it is largest ($≈ 2.8$), to about 0.3 mm. This is not a sign error: it is caused by the area discontinuity at
     $D_{th}$, where the projected area drops from the spherical law $(π/4) D^2$ to the
     nonspherical law $γ D^σ$ while the mass stays continuous. The smaller area inflates
     $m_i / a_i^{3/2}$ just past the threshold. $\sqrt[3]{ϕ}$ remains finite and bounded
-    there ($\sqrt[3]{1.2} ≈ 1.06$), so the value is used as-is. Making the area law
+    there ($\sqrt[3]{2.8} ≈ 1.4$), so the value is used as-is. Making the area law
     continuous at $D_{th}$, which would remove the band, is a property of the area
     power law itself.
 
 The figure below shows the implied aspect ratio for different particle size regimes.
 Note that $ϕ = 1$ corresponds to spherical particles (small spherical ice ($D < D_{th}$) and graupel ($D_{gr} < D < D_{cr}$)),
-and that $ϕ$ exceeds 1 in a narrow band just above $D_{th}$ (the area discontinuity noted above; a follow-on item).
+and that $ϕ$ exceeds 1 above $D_{th}$, up to about 0.3 mm (the area discontinuity noted above; a follow-on item).
 ```@example
 include("plots/P3AspectRatioPlot.jl")
 

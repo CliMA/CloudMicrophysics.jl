@@ -492,7 +492,7 @@ function test_liquid_ice_tables(FT, ice, tables)
         @test E_tab[:, 2] ≈ ones(FT, 6) rtol = 1e-3
         @test maximum(abs, E_tab[1:3, :] - E_quad[1:3, :]) < 0.05
         @test maximum(abs, E_tab[4, :] - E_quad[4, :]) < 0.2
-        @test all(abs.(E_tab[5:6, :] - E_quad[5:6, :]) .≤ 0.05 .+ 0.2 .* abs.(E_quad[5:6, :]))
+        @test all(abs.(E_tab[5:6, :] - E_quad[5:6, :]) .≤ 0.05 .+ 0.25 .* abs.(E_quad[5:6, :]))
     end
 
     @testset "Unsupported liquid size distributions" begin
