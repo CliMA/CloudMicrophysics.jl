@@ -57,8 +57,8 @@ With that said, the assumption about the shape of the particles is used three
   times when deriving the microphysics formulae:
 
 - The mass transfer equation (\ref{eq:mass_rate}) assumes spherical particles
-   for snow autoconversion, rain evaporation, and snow melt. Snow vapor
-   deposition and sublimation scale the spherical rate by the aggregate
+   for snow autoconversion and rain evaporation. Snow vapor deposition,
+   sublimation, and melting scale the spherical rate by the aggregate
    capacitance factor ``2 C / D_{\max}`` [Westbrook2008](@cite).
 - The geometric collision kernel used for deriving rain-snow accretion rate
    assumes that both colliding particles are spherical.
@@ -244,10 +244,11 @@ N_{Sc} = \frac{\nu_\text{air}}{D_\text{vapor}}
 ```
 
 where ``\nu_\text{air}`` is the kinematic viscosity of air and
-``D_\text{vapor}`` is the diffusivity of water vapor. Rain evaporation and snow
-melt use the constant reference values in `AirProperties`, whereas snow vapor
-deposition and sublimation evaluate ``\nu_\text{air}(T, \rho)`` and
-``D_\text{vapor}(T, p)`` locally as described below.
+``D_\text{vapor}`` is the diffusivity of water vapor. Rain evaporation uses the
+constant reference values in `AirProperties`, whereas snow vapor deposition and
+sublimation evaluate ``\nu_\text{air}(T, \rho)`` and ``D_\text{vapor}(T, p)``
+locally, and snow melting uses the local dry-air Prandtl number
+``N_{Pr} = c_{p,d} \mu_\text{air} / K_\text{thermo}`` as described below.
 
 The Reynolds number of a spherical drop is defined as:
 
@@ -856,16 +857,18 @@ The vapor diffusivity follows [HallPruppacher1976](@cite), dynamic viscosity
   and thermal conductivity follow Sutherland's law
   [Sutherland1893](@cite), [USStandardAtmosphere1976](@cite), and
   [White2006](@cite). The bulk snow ventilation fall speed ``v_0`` is scaled by
-  ``(\rho_\text{ref} / \rho)^{1/2}`` inside the exchange kernel only, keeping
-  the shared constant `AirProperties` struct, accretion, and snow melt separate.
-  Density and temperature inputs are floored at `Utilities.ϵ_numerics` before
-  division and square root inside `air_transport_properties` and ``G``.
+  ``(\rho_\text{ref} / \rho)^{1/2}`` inside the snow vapor-exchange and melting
+  kernels only, keeping the shared constant `AirProperties` struct and accretion
+  separate. Density and temperature inputs are floored at `Utilities.ϵ_numerics`
+  before division and square root inside `air_transport_properties` and ``G``.
 
 !!! note "Scope"
-    Rain evaporation, cloud-ice autoconversion with supersaturation, cloud-ice
-    melt, and snow melt use the constant reference transport properties in
-    `AirProperties` and spherical capacitance. The ventilation factor in snow
-    vapor exchange uses the same ventilation coefficients
+    Rain evaporation, cloud-ice autoconversion with supersaturation, and
+    cloud-ice melt use the constant reference transport properties in
+    `AirProperties` and spherical capacitance. Both snow vapor exchange and snow
+    melting share the aggregate capacitance ``2 C / D_{\max}``, local dry-air
+    transport properties, density-scaled ventilation fall speed
+    ``v_{0,\text{eff}}``, and ventilation coefficients
     ``(a_\text{vent}^{sno}, b_\text{vent}^{sno})``.
 
 ## Snow melt
@@ -885,27 +888,31 @@ For snow melt
 
 ```math
 \begin{equation}
-  \frac{dm(r)}{dt} = 4 \pi \, r \, \frac{K_\text{thermo}}{L_f} (T - T_\text{freeze}) \, F(r)
+  \frac{dm(r)}{dt} = 4 \pi \left(\frac{2 C}{D_{\max}}\right) r \,
+    \frac{K_\text{thermo}}{L_f} (T - T_\text{freeze}) \, F_h(r)
 \end{equation}
 ```
 
-where:
-
-- ``F(r)`` is the ventilation factor defined in (\ref{eq:ventil_factor})
-- ``L_f`` is the latent heat of freezing.
+where ``L_f`` is the latent heat of freezing and ``F_h(r)`` is the thermal
+ventilation factor obtained by replacing the Schmidt number in
+(\ref{eq:ventil_factor}) with the local dry-air Prandtl number
+``N_{Pr} = c_{p,d} \mu_\text{air} / K_\text{thermo}``, using the same local
+``(K_\text{thermo}, \mu_\text{air}, \nu_\text{air})`` and ``v_{0,\text{eff}}``
+as snow vapor exchange.
 
 If ``T > T_\text{freeze}``, we integrate (\ref{eq:snow_melt}) from ``0`` to ``\infty`` and find:
 
 ```math
 \begin{equation}
 \left. \frac{dq}{dt} \right|_\text{melt} =
+    \left(\frac{2 C}{D_{\max}}\right)
     \frac{4 \pi \, n_0 \, K_\text{thermo}}{\rho \, L_f} (T - T_\text{freeze}) \lambda^{-2}
     \left(
        a_\text{vent} +
        b_\text{vent} \,
-         \left( \frac{\nu_\text{air}}{D_\text{vapor}} \right)^{\frac{1}{3}} \,
+         \left( \frac{c_{p,d} \, \mu_\text{air}}{K_\text{thermo}} \right)^{\frac{1}{3}} \,
          \left( \frac{1}{r_0 \, \lambda} \right)^{\frac{v_e + \Delta_v}{2}} \,
-         \left( \frac{2 \, \chi_v \, v_0}{\nu_\text{air} \, \lambda} \right)^{\frac{1}{2}} \,
+         \left( \frac{2 \, \chi_v \, v_{0,\text{eff}}}{\nu_\text{air} \, \lambda} \right)^{\frac{1}{2}} \,
          \Gamma \left( \frac{v_e + \Delta_v + 5}{2} \right)
     \right)
 \end{equation}

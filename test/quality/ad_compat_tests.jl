@@ -246,7 +246,7 @@ function test_ad_compatibility_1M(FT)
         # air_transport_properties and _G_func_ice_local (no p_dry^2 underflow).
         exch = mp.precip.snow.exch
         for (ρ_bad, T_bad) in ((FT(0), FT(0)), (FT(-1), FT(-10)), (FT(0), FT(260)), (FT(1.2), FT(0)))
-            for fld in (:K_therm, :D_vapor, :ν_air, :v_rho_scale)
+            for fld in (:K_therm, :D_vapor, :μ_air, :ν_air, :v_rho_scale)
                 @test isfinite(
                     FD.derivative(
                         r -> getproperty(CO.air_transport_properties(exch, tps, r, T_bad), fld),
@@ -286,6 +286,24 @@ function test_ad_compatibility_1M(FT)
             fT(t) = CM1.conv_q_sno_to_q_vap(CMP.DepositionAndSublimation(), mp, tps, mic_s, (; ρ = 0.75, T = t))
             @test d_rho ≈ (fr(0.75 + h_r) - fr(0.75 - h_r)) / (2 * h_r) rtol = 1e-5
             @test d_T ≈ (fT(T_cold + h_T) - fT(T_cold - h_T)) / (2 * h_T) rtol = 1e-5
+            mic_m = (; mic_s..., q_sno = 2e-4)
+            T_melt = 276.0
+            mr(r) = CM1.conv_q_sno_to_q_rai(CMP.SnowMelt(), mp, tps, mic_m, (; ρ = r, T = T_melt))
+            mT(t) = CM1.conv_q_sno_to_q_rai(CMP.SnowMelt(), mp, tps, mic_m, (; ρ = 0.9, T = t))
+            @test FD.derivative(mr, 0.9) ≈ (mr(0.9 + h_r) - mr(0.9 - h_r)) / (2 * h_r) rtol = 1e-5
+            @test FD.derivative(mT, T_melt) ≈ (mT(T_melt + h_T) - mT(T_melt - h_T)) / (2 * h_T) rtol = 1e-5
+            @test isfinite(
+                FD.derivative(
+                    q -> CM1.conv_q_sno_to_q_rai(
+                        CMP.SnowMelt(),
+                        mp,
+                        tps,
+                        (; mic_m..., q_sno = q),
+                        (; ρ = 0.9, T = T_melt),
+                    ),
+                    0.0,
+                ),
+            )
         end
     end
 

@@ -258,8 +258,9 @@ end
 """
     SnowExchange{FT}
 
-Parameters for 1-moment snow vapor-exchange capacitance, local `(T, p)` dry-air
-transport properties, and density-scaled ventilation fall speed.
+Parameters for 1-moment snow vapor-exchange and melting capacitance, local
+`(T, p)` dry-air transport properties, and density-scaled ventilation fall
+speed.
 
 # Fields
 $(DocStringExtensions.FIELDS)
@@ -342,7 +343,7 @@ $(DocStringExtensions.FIELDS)
     gamma_aspect_oblate::FT
     "pre-computed gamma(α+4)/6 for prolate aspect ratio [-]"
     gamma_aspect_prolate::FT
-    "capacitance and local air-transport parameters for snow vapor exchange"
+    "capacitance and local air-transport parameters for snow exchange and melt"
     exch::EX
 end
 

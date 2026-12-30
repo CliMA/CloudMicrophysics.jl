@@ -104,7 +104,7 @@ end
     air_transport_properties(exch, tps, ρ, T)
 
 Return local dry-air transport properties
-`(; K_therm, D_vapor, ν_air, v_rho_scale)` at air density `ρ` [kg/m³] and
+`(; K_therm, D_vapor, μ_air, ν_air, v_rho_scale)` at air density `ρ` [kg/m³] and
 temperature `T` [K].
 
 Uses the dry-air ideal-gas approximation to total pressure, `p = ρ R_d T`,
@@ -117,15 +117,16 @@ division and `sqrt` so outputs and `ForwardDiff` partials stay finite at
 non-positive inputs.
 
 # Arguments
-- `exch`: snow vapor-exchange parameter struct (`SnowExchange`)
+- `exch`: snow vapor-exchange and melting parameter struct (`SnowExchange`)
 - `tps`: thermodynamics parameters struct
 - `ρ`: air density [kg/m³]
 - `T`: air temperature [K]
 
 # Returns
-NamedTuple `(; K_therm, D_vapor, ν_air, v_rho_scale)`:
+NamedTuple `(; K_therm, D_vapor, μ_air, ν_air, v_rho_scale)`:
 - `K_therm`: dry-air thermal conductivity [W/m/K]
 - `D_vapor`: water-vapor diffusivity in air [m²/s]
+- `μ_air`: dry-air dynamic viscosity [Pa s]
 - `ν_air`: dry-air kinematic viscosity [m²/s]
 - `v_rho_scale`: bulk fall-speed density factor `sqrt(ρ_0 / ρ)` [-]
 """
@@ -143,7 +144,7 @@ NamedTuple `(; K_therm, D_vapor, ν_air, v_rho_scale)`:
     D_vapor = D_v0 * (p_0 / (TDI.Rd(tps) * T_0)) * rT^(α_Dv - 1) / ρ_safe
     ν_air = μ_air / ρ_safe
     v_rho_scale = sqrt(ρ_0 / ρ_safe)
-    return (; K_therm, D_vapor, ν_air, v_rho_scale)
+    return (; K_therm, D_vapor, μ_air, ν_air, v_rho_scale)
 end
 
 # Thermodynamic growth factor G_ice [kg/m/s] evaluated from local scalar

@@ -1235,8 +1235,8 @@ end
 # F_v = F_v(v0_eff, λ_inv, ν_air, D_vapor), where 2 C / D_max converts from
 # sphere (C = r = D_max / 2) to aggregate capacitance (Westbrook et al. 2008).
 # Local (T, p) dry-air transport properties and density-scaled bulk fall speed
-# v0_eff = v0 sqrt(ρ_0 / ρ) apply here only; shared constant AirProperties,
-# accretion, and snow melt stay separate.
+# v0_eff = v0 sqrt(ρ_0 / ρ) are shared with `conv_q_sno_to_q_rai(::SnowMelt,
+# ...)` while keeping shared constant AirProperties and accretion separate.
 # The phase-change rate is c_exch * S_rel (relative supersaturation over ice).
 # `p_sat` is the saturation vapor pressure over ice at `T` [Pa].
 @inline function _snow_subl_dep_coeff(
@@ -1406,18 +1406,24 @@ Returns the tendency due to snow melt.
 )
     q_sno = micro.q_sno
     (; ρ, T) = thermo
-    (; pdf, mass, vent) = mp.precip.snow
+    (; mass, vent, exch) = mp.precip.snow
     vel = mp.terminal_velocity.snow
-    aps = mp.air_properties
     FT = eltype(ρ)
     T_freeze = TDI.T_freeze(tps)
 
-    (; ν_air, K_therm) = aps
+    loc = CO.air_transport_properties(exch, tps, ρ, T)
+    K_therm = loc.K_therm
+    ν_air = loc.ν_air
+    v0_eff = sd.v0_sno * loc.v_rho_scale
+    # Thermal conduction melting uses the dry-air Prandtl number
+    # Pr = c_{p,d} μ_air / K_therm rather than the vapor Schmidt number.
+    ϵ_K = UT.ϵ_numerics(UT.real_float_type(UT.promote_typeof(K_therm)))
+    pr_cbrt = cbrt(TDI.cp_d(tps) * loc.μ_air / max(K_therm, ϵ_K))
+    cap_scale = 2 * exch.cap_ratio
 
     L = TDI.Lf(tps, T)
 
     n0 = sd.n0_sno
-    v0 = sd.v0_sno
     λ_inv = sd.λ_inv_sno
 
     (; r0) = mass
@@ -1427,12 +1433,12 @@ Returns the tendency due to snow melt.
     b_vent = vent.b
 
     snow_melt_rate =
-        4 * FT(π) * n0 / ρ * K_therm / L * (T - T_freeze) * λ_inv^2 *
+        cap_scale * 4 * FT(π) * n0 / ρ * K_therm / L * (T - T_freeze) * λ_inv^2 *
         (
             a_vent +
-            b_vent * UT.precomputed(_cbrt_schmidt, aps) /
+            b_vent * pr_cbrt /
             (r0 / λ_inv)^((ve + Δv) / 2) *
-            sqrt(2 * v0 * χv / ν_air * λ_inv) *
+            sqrt(2 * v0_eff * χv / ν_air * λ_inv) *
             gamma_vent
         )
 

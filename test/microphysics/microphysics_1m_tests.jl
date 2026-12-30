@@ -1047,7 +1047,7 @@ function test_microphysics1M(FT)
         micro_sno = (; q_tot = FT(1e-2), q_lcl = FT(0), q_icl = FT(0), q_rai = FT(0), q_sno)
         thermo_sno = (; ρ, T)
         (melt_rate) = CM1.conv_q_sno_to_q_rai(CMP.SnowMelt(), mp, tps, micro_sno, thermo_sno)
-        TT.@test melt_rate ≈ FT(9.516553267013085e-6)
+        TT.@test melt_rate ≈ FT(5.061257626317532e-6)
 
         # no snow -> no snow melt
         T = T_freeze + FT(2)
@@ -1315,8 +1315,8 @@ function test_microphysics1M(FT)
             TT.@test CMP.SnowExchange(_td_override(k_zero, 0.0)) isa CMP.SnowExchange{FT}
         end
 
-        # Rate scales linearly with C / D_max for deposition and sublimation,
-        # while accretion, rain evaporation, and snow melt stay invariant.
+        # Rate scales linearly with C / D_max for deposition, sublimation, and
+        # snow melt, while accretion and rain evaporation stay invariant.
         mp_sph = CMP.Microphysics1MParams(_td_override("snow_capacitance_to_diameter_ratio", 0.5))
         for (q_tot_v, T_v, want_pos) in ((FT(3e-4), FT(260), false), (FT(5e-3), FT(260), true))
             mic = (; q_tot = q_tot_v, q_lcl = FT(1e-4), q_icl = FT(1e-5), q_rai = FT(1e-4), q_sno = FT(2e-4))
@@ -1333,8 +1333,15 @@ function test_microphysics1M(FT)
         end
         mic_w = (; q_tot = FT(5e-3), q_lcl = FT(0), q_icl = FT(0), q_rai = FT(0), q_sno = FT(2e-4))
         th_w = (; ρ = FT(0.9), T = FT(276))
-        TT.@test CM1.conv_q_sno_to_q_rai(CMP.SnowMelt(), mp, tps, mic_w, th_w) ===
-                 CM1.conv_q_sno_to_q_rai(CMP.SnowMelt(), mp_sph, tps, mic_w, th_w)
+        m_agg = TT.@inferred CM1.conv_q_sno_to_q_rai(CMP.SnowMelt(), mp, tps, mic_w, th_w)
+        m_sph = CM1.conv_q_sno_to_q_rai(CMP.SnowMelt(), mp_sph, tps, mic_w, th_w)
+        TT.@test m_agg isa FT && m_agg > 0
+        TT.@test m_agg ≈ FT(0.5) * m_sph rtol = FT(1e-6)
+        # Thermal ventilation uses local Pr = cp_d * μ_air / K_therm
+        loc_w = CMC.air_transport_properties(exch, tps, th_w.ρ, th_w.T)
+        TT.@test loc_w.μ_air ≈ loc_w.ν_air * th_w.ρ rtol = FT(1e-5)
+        Pr_w = TDI.cp_d(tps) * loc_w.μ_air / loc_w.K_therm
+        TT.@test FT(0.68) < Pr_w < FT(0.75)
 
         # Validation rejects invalid signs and non-finite inputs directly on
         # SnowExchange as well as via Snow.
@@ -1368,6 +1375,10 @@ function test_microphysics1M(FT)
                 @allocated CM1.exchange_q_sno_to_q_vap(CMP.DepositionAndSublimation(), m, t, mi, th)
             _alloc_snow_exch(mp, tps, mic_a, th_a)
             TT.@test _alloc_snow_exch(mp, tps, mic_a, th_a) == 0
+            @noinline _alloc_snow_melt(m, t, mi, th) =
+                @allocated CM1.conv_q_sno_to_q_rai(CMP.SnowMelt(), m, t, mi, th)
+            _alloc_snow_melt(mp, tps, mic_w, th_w)
+            TT.@test _alloc_snow_melt(mp, tps, mic_w, th_w) == 0
         end
     end
 
