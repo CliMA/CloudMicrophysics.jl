@@ -39,6 +39,7 @@ function test_common_types_broadcasts(FT)
         CMP.ParticleMass{FT},
         CMP.ParticleArea{FT},
         CMP.Ventilation{FT},
+        CMP.SnowExchange{FT},
         CMP.Acnv1M{FT},
         CMP.KesslerAcnv{FT},
         CMP.CloudLiquid{FT},
@@ -68,7 +69,7 @@ end
 
 TT.@testset "Showing parameter values ($FT)" for FT in (Float64, Float32)
     # one struct for the compact method and one, with more than 7 fields, for the verbose method
-    for params in (CMP.AirProperties(FT), CMP.AerosolActivationParameters(FT))
+    for params in (CMP.AirProperties(FT), CMP.SnowExchange(FT), CMP.AerosolActivationParameters(FT))
         compact_str = sprint(show, params)
         verbose_str = sprint(show, MIME("text/plain"), params)
         for name in propertynames(params)

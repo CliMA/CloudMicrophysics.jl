@@ -573,9 +573,9 @@ thermodynamics of `constraint`. The step is taken once per call.
 
     | $n$ | `FixedDensityEnergy` | `FixedPressureEnthalpy` |
     |:--- |:--- |:--- |
-    | 1 | 0.054, 0.101, 0.919 | 0.033, 0.089, 0.855 |
-    | 2 | 0.018, 0.033, 0.226 | 0.018, 0.029, 0.171 |
-    | 4 | 0.009, 0.016, 0.090 | 0.009, 0.014, 0.090 |
+    | 1 | 0.039, 0.115, 1.39 | 0.037, 0.088, 0.960 |
+    | 2 | 0.019, 0.040, 0.337 | 0.019, 0.042, 0.572 |
+    | 4 | 0.010, 0.018, 0.091 | 0.009, 0.019, 0.181 |
 
     The largest errors are those of the snow that melts at 70% relative humidity 0.5 K above
     freezing in a step of 60 s or more: the evaporation cools the cell below freezing within the

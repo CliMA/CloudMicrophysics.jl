@@ -1,4 +1,4 @@
-export CloudLiquid, CloudIce, Rain, Snow, VarTimescaleAcnv, KesslerAcnv
+export CloudLiquid, CloudIce, Rain, Snow, SnowExchange, VarTimescaleAcnv, KesslerAcnv
 
 """
     ParticlePDFSnow{FT}
@@ -256,14 +256,74 @@ function ParticleArea(::Type{Rain}, td::CP.ParamDict)
 end
 
 """
-    Snow{FT, PD, MS, AR, VT, AP}
+    SnowExchange{FT}
+
+Parameters for 1-moment snow vapor-exchange capacitance, local `(T, p)` dry-air
+transport properties, and density-scaled ventilation fall speed.
+
+# Fields
+$(DocStringExtensions.FIELDS)
+"""
+@params struct SnowExchange{FT} <: ParametersType
+    "electrostatic capacitance to maximum-dimension ratio C / D_max [-]"
+    cap_ratio::FT
+    "water-vapor diffusivity in air at T_0 and p_0 [m²/s]"
+    D_v0::FT
+    "temperature power-law exponent for water-vapor diffusivity [-]"
+    α_Dv::FT
+    "dry-air dynamic viscosity at T_0 [Pa s]"
+    μ_0::FT
+    "Sutherland temperature constant for dry-air dynamic viscosity [K]"
+    S_μ::FT
+    "dry-air thermal conductivity at T_0 [W/m/K]"
+    K_0::FT
+    "Sutherland temperature constant for dry-air thermal conductivity [K]"
+    S_K::FT
+    "reference pressure [Pa]; reads mean_sea_level_pressure (pair with D_v0)"
+    p_0::FT
+    "reference freezing temperature for diffusivity and Sutherland laws [K]"
+    T_0::FT
+    "reference surface air density for ventilation fall-speed scaling [kg/m³]"
+    ρ_0::FT
+end
+
+ShowMethods.field_units(::SnowExchange) = (;
+    D_v0 = "m²/s",
+    μ_0 = "Pa s",
+    S_μ = "K",
+    K_0 = "W/m/K",
+    S_K = "K",
+    p_0 = "Pa",
+    T_0 = "K",
+    ρ_0 = "kg/m³",
+)
+
+function SnowExchange(td::CP.ParamDict)
+    p = make_params(td, name_map(SnowExchange))
+    for k in keys(p)
+        v = getproperty(p, k)
+        isfinite(v) || throw(ArgumentError("SnowExchange.$k must be finite, got $v"))
+    end
+    for k in (:cap_ratio, :α_Dv, :S_μ, :S_K)
+        v = getproperty(p, k)
+        v >= 0 || throw(ArgumentError("SnowExchange.$k must be non-negative, got $v"))
+    end
+    for k in (:D_v0, :μ_0, :K_0, :p_0, :T_0, :ρ_0)
+        v = getproperty(p, k)
+        v > 0 || throw(ArgumentError("SnowExchange.$k must be positive, got $v"))
+    end
+    return SnowExchange(; p...)
+end
+
+"""
+    Snow{FT, PD, MS, AR, VT, AP, EX}
 
 The parameters and type for snow
 
 # Fields
 $(DocStringExtensions.FIELDS)
 """
-@params struct Snow{FT, PD, MS, AR, VT, AP} <: PrecipitationType
+@params struct Snow{FT, PD, MS, AR, VT, AP, EX} <: PrecipitationType
     "a struct with size distribution parameters"
     pdf::PD
     "a struct with mass size relation parameters"
@@ -282,6 +342,8 @@ $(DocStringExtensions.FIELDS)
     gamma_aspect_oblate::FT
     "pre-computed gamma(α+4)/6 for prolate aspect ratio [-]"
     gamma_aspect_prolate::FT
+    "capacitance and local air-transport parameters for snow vapor exchange"
+    exch::EX
 end
 
 function Snow(toml_dict::CP.ParamDict)
@@ -289,6 +351,7 @@ function Snow(toml_dict::CP.ParamDict)
 
     mass = ParticleMass(Snow, toml_dict)
     area = ParticleArea(Snow, toml_dict)
+    exch = SnowExchange(toml_dict)
     FT = CP.float_type(toml_dict)
 
     # Pre-compute gamma aspect ratio for oblate and prolate shapes
@@ -307,6 +370,7 @@ function Snow(toml_dict::CP.ParamDict)
         p.ρᵢ_bulk,
         gamma_aspect_oblate = SF.gamma(α_oblate + 4) / SF.gamma(FT(4)),
         gamma_aspect_prolate = SF.gamma(α_prolate + 4) / SF.gamma(FT(4)),
+        exch,
     )
 end
 

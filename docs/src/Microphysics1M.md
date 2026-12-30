@@ -56,10 +56,10 @@ The goal is to allow easy flexibility when calibrating the scheme.
 With that said, the assumption about the shape of the particles is used three
   times when deriving the microphysics formulae:
 
-- The mass transfer equation (\ref{eq:mass_rate}) used in snow autoconversion,
-   rain evaporation, snow sublimation and snow melt rates is derived assuming
-   spherical particle shapes. To correct for non-spherical shape it should be
-   multiplied by a function of the particle aspect ratio.
+- The mass transfer equation (\ref{eq:mass_rate}) assumes spherical particles
+   for snow autoconversion, rain evaporation, and snow melt. Snow vapor
+   deposition and sublimation scale the spherical rate by the aggregate
+   capacitance factor ``2 C / D_{\max}`` [Westbrook2008](@cite).
 - The geometric collision kernel used for deriving rain-snow accretion rate
    assumes that both colliding particles are spherical.
    It does not take into account the reduced cross-section of snow particles
@@ -208,6 +208,14 @@ They consist of:
 |``K_\text{thermo}``         | thermal conductivity of air                                 | ``\frac{J}{m \; s \; K}``| ``2.4 \cdot 10^{-2}``  |                                  |
 |``\nu_\text{air}``          | kinematic viscosity of air                                  | ``\frac{m^2}{s}``        | ``1.6 \cdot 10^{-5}``  |                                  |
 |``D_\text{vapor}``          | diffusivity of water vapor                                  | ``\frac{m^2}{s}``        | ``2.26 \cdot 10^{-5}`` |                                  |
+|``C / D_{\max}``            | snow aggregate capacitance to maximum-dimension ratio       | -                               | ``0.25``                           | [Westbrook2008](@cite)                                        |
+|``D_{v0}, \alpha_{D_v}``    | reference vapor diffusivity and exponent at ``T_0, p_0``    | ``\frac{m^2}{s}``, -            | ``2.11 \cdot 10^{-5}``, ``1.94``   | [HallPruppacher1976](@cite)                                   |
+|``\mu_0, S_\mu``            | dry-air viscosity and Sutherland constant at ``T_0``        | ``\text{Pa s}``, ``K``          | ``1.716 \cdot 10^{-5}``, ``110.4`` | [Sutherland1893](@cite), [USStandardAtmosphere1976](@cite)    |
+|``K_0, S_K``                | dry-air conductivity and Sutherland constant at ``T_0``     | ``\frac{J}{m \; s \; K}``, ``K``| ``0.0241``, ``194.0``              | [White2006](@cite)                                            |
+|``\rho_\text{ref}``         | reference air density for snow ventilation fall speed       | ``\frac{kg}{m^3}``              | ``1.225``                          | [USStandardAtmosphere1976](@cite)                             |
+
+Here ``T_0 = 273.15\,\text{K}`` and ``p_0 = 101325\,\text{Pa}`` (see snow vapor
+  deposition and sublimation below).
 
 ## Ventilation factor
 
@@ -229,16 +237,17 @@ where:
 - ``N_{Sc}`` is the Schmidt number,
 - ``N_{Re}`` is the Reynolds number of a falling particle.
 
-The Schmidt number is assumed constant:
+The Schmidt number is
 
 ```math
 N_{Sc} = \frac{\nu_\text{air}}{D_\text{vapor}}
 ```
 
-where:
-
-- ``\nu_\text{air}`` is the kinematic viscosity of air,
-- ``D_\text{vapor}`` is the diffusivity of water.
+where ``\nu_\text{air}`` is the kinematic viscosity of air and
+``D_\text{vapor}`` is the diffusivity of water vapor. Rain evaporation and snow
+melt use the constant reference values in `AirProperties`, whereas snow vapor
+deposition and sublimation evaluate ``\nu_\text{air}(T, \rho)`` and
+``D_\text{vapor}(T, p)`` locally as described below.
 
 The Reynolds number of a spherical drop is defined as:
 
@@ -814,13 +823,50 @@ The final integral is:
 \end{align}
 ```
 
-For the case of rain we only consider evaporation (``S - 1 < 0``).
-For the case of snow we consider both the source term due to vapor deposition
- on snow (``S - 1 > 0``) and the sink due to vapor sublimation (``S - 1 < 0``).
+For rain, we consider only evaporation (``S - 1 < 0``) and evaluate the
+  shared constant `AirProperties` values (``K_\text{thermo}``,
+  ``D_\text{vapor}``, ``\nu_\text{air}``) with spherical capacitance.
 
-!!! note
-    We should take into account the non-spherical snow shape.
-    Modify the Reynolds number and growth equation.
+For snow, we consider both vapor deposition (``S - 1 > 0``) and sublimation
+  (``S - 1 < 0``) symmetrically, replacing the spherical radius ``r`` in the
+  diffusive prefactor with the aggregate electrostatic capacitance
+  ``C = (C / D_{\max}) D_{\max} = (2 C / D_{\max}) r``
+  (`cap_ratio = 0.25`, giving ``2 C / D_{\max} = 0.5``; a sphere has
+  `cap_ratio = 0.5`) [Westbrook2008](@cite). Because snow exchange spans both
+  the warm boundary layer and the cold, low-pressure upper troposphere, it
+  evaluates local dry-air transport properties using the dry-air ideal-gas
+  approximation to total pressure, ``p = \rho R_d T``, with
+  ``T_0 = 273.15\,\text{K}`` and ``p_0 = 101325\,\text{Pa}`` (read from
+  `mean_sea_level_pressure`; pair any override with ``D_{v0}``):
+
+```math
+\begin{align}
+  D_\text{vapor}(T, p) &= D_{v0} \left(\frac{T}{T_0}\right)^{\alpha_{D_v}}
+    \frac{p_0}{p}, \\
+  \mu_\text{air}(T) &= \mu_0 \left(\frac{T}{T_0}\right)^{3/2}
+    \frac{T_0 + S_\mu}{T + S_\mu}, \qquad
+    \nu_\text{air} = \frac{\mu_\text{air}}{\rho}, \\
+  K_\text{thermo}(T) &= K_0 \left(\frac{T}{T_0}\right)^{3/2}
+    \frac{T_0 + S_K}{T + S_K}, \qquad
+    v_{0,\text{eff}} = v_0 \left(\frac{\rho_\text{ref}}{\rho}\right)^{1/2}.
+\end{align}
+```
+
+The vapor diffusivity follows [HallPruppacher1976](@cite), dynamic viscosity
+  and thermal conductivity follow Sutherland's law
+  [Sutherland1893](@cite), [USStandardAtmosphere1976](@cite), and
+  [White2006](@cite). The bulk snow ventilation fall speed ``v_0`` is scaled by
+  ``(\rho_\text{ref} / \rho)^{1/2}`` inside the exchange kernel only, keeping
+  the shared constant `AirProperties` struct, accretion, and snow melt separate.
+  Density and temperature inputs are floored at `Utilities.ϵ_numerics` before
+  division and square root inside `air_transport_properties` and ``G``.
+
+!!! note "Scope"
+    Rain evaporation, cloud-ice autoconversion with supersaturation, cloud-ice
+    melt, and snow melt use the constant reference transport properties in
+    `AirProperties` and spherical capacitance. The ventilation factor in snow
+    vapor exchange uses the same ventilation coefficients
+    ``(a_\text{vent}^{sno}, b_\text{vent}^{sno})``.
 
 ## Snow melt
 

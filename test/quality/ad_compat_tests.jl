@@ -140,6 +140,10 @@ function test_ad_compatibility_1M(FT)
                 CM1.accretion_snow_rain(CMP.RainSnowAccretion(), mp, tps, state(q), (; ρ = ρ0, T = T_cold)).S_rai_sno,
         ),
         ("snow melt", q -> CM1.conv_q_sno_to_q_rai(CMP.SnowMelt(), mp, tps, state(q), (; ρ = ρ0, T = T_warm))),
+        (
+            "snow dep/subl",
+            q -> CM1.conv_q_sno_to_q_vap(CMP.DepositionAndSublimation(), mp, tps, state(q), (; ρ = ρ0, T = T_cold)),
+        ),
         ("cloud ice melt", q -> CM1.conv_q_icl_to_q_lcl(CMP.CloudIceMelt(), mp, tps, state(q), (; ρ = ρ0, T = T_warm))),
         (
             "rain autoconversion",
@@ -218,6 +222,71 @@ function test_ad_compatibility_1M(FT)
         @test isfinite(FD.derivative(r -> CM1.get_v0(mp.terminal_velocity.rain, r), FT(0)))
         @test isfinite(FD.derivative(r -> CM1.get_v0(mp.terminal_velocity.rain, r), ρw))
         @test isfinite(FD.derivative(r -> CM1.get_v0(mp.terminal_velocity.rain, r), 2 * ρw))
+        mic_s = (; q_tot = FT(5e-3), q_lcl = FT(1e-4), q_icl = FT(1e-5), q_rai = FT(0), q_sno = FT(1e-4))
+        d_rho = FD.derivative(
+            r -> CM1.conv_q_sno_to_q_vap(CMP.DepositionAndSublimation(), mp, tps, mic_s, (; ρ = r, T = T_cold)),
+            FT(0.75),
+        )
+        d_T = FD.derivative(
+            t -> CM1.conv_q_sno_to_q_vap(CMP.DepositionAndSublimation(), mp, tps, mic_s, (; ρ = FT(0.75), T = t)),
+            T_cold,
+        )
+        d_q0 = FD.derivative(
+            q -> CM1.conv_q_sno_to_q_vap(
+                CMP.DepositionAndSublimation(),
+                mp,
+                tps,
+                (; mic_s..., q_sno = q),
+                (; ρ = FT(0.75), T = T_cold),
+            ),
+            FT(0),
+        )
+        @test isfinite(d_rho) && isfinite(d_T) && isfinite(d_q0)
+        # Non-positive (ρ, T) guards must keep ForwardDiff partials finite in
+        # air_transport_properties and _G_func_ice_local (no p_dry^2 underflow).
+        exch = mp.precip.snow.exch
+        for (ρ_bad, T_bad) in ((FT(0), FT(0)), (FT(-1), FT(-10)), (FT(0), FT(260)), (FT(1.2), FT(0)))
+            for fld in (:K_therm, :D_vapor, :ν_air, :v_rho_scale)
+                @test isfinite(
+                    FD.derivative(
+                        r -> getproperty(CO.air_transport_properties(exch, tps, r, T_bad), fld),
+                        ρ_bad,
+                    ),
+                )
+                @test isfinite(
+                    FD.derivative(
+                        t -> getproperty(CO.air_transport_properties(exch, tps, ρ_bad, t), fld),
+                        T_bad,
+                    ),
+                )
+            end
+            for p_vs_e in (FT(0), FT(100))
+                @test isfinite(
+                    FD.derivative(
+                        r -> let loc = CO.air_transport_properties(exch, tps, r, T_bad)
+                            CO._G_func_ice_local(loc.K_therm, loc.D_vapor, tps, T_bad, p_vs_e)
+                        end,
+                        ρ_bad,
+                    ),
+                )
+                @test isfinite(
+                    FD.derivative(
+                        t -> let loc = CO.air_transport_properties(exch, tps, ρ_bad, t)
+                            CO._G_func_ice_local(loc.K_therm, loc.D_vapor, tps, t, p_vs_e)
+                        end,
+                        T_bad,
+                    ),
+                )
+            end
+        end
+        if FT === Float64
+            h_r = 1e-6
+            h_T = 1e-4
+            fr(r) = CM1.conv_q_sno_to_q_vap(CMP.DepositionAndSublimation(), mp, tps, mic_s, (; ρ = r, T = T_cold))
+            fT(t) = CM1.conv_q_sno_to_q_vap(CMP.DepositionAndSublimation(), mp, tps, mic_s, (; ρ = 0.75, T = t))
+            @test d_rho ≈ (fr(0.75 + h_r) - fr(0.75 - h_r)) / (2 * h_r) rtol = 1e-5
+            @test d_T ≈ (fT(T_cold + h_T) - fT(T_cold - h_T)) / (2 * h_T) rtol = 1e-5
+        end
     end
 
     # Process rates must stay concretely typed with Dual state and plain

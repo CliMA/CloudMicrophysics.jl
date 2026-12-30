@@ -1230,28 +1230,36 @@ humidity minimum of `tps`.
     return ifelse(cond, C * S, zero(C * S))
 end
 
-# Internal helper: ventilation-integral prefactor C for snow sublimation/deposition.
-# Returns 4π n0/ρ · G(T) · λ_inv² · vent(n0, v0, λ_inv).
-# The phase-change rate is C · S_rel (relative supersaturation over ice).
-# `p_sat` is the saturation vapor pressure over ice at `T`.
+# Internal helper: ventilation-integral prefactor c_exch for snow sublimation
+# and deposition, c_exch = 4π (2 C / D_max) (n0 / ρ) G λ_inv² F_v, with
+# F_v = F_v(v0_eff, λ_inv, ν_air, D_vapor), where 2 C / D_max converts from
+# sphere (C = r = D_max / 2) to aggregate capacitance (Westbrook et al. 2008).
+# Local (T, p) dry-air transport properties and density-scaled bulk fall speed
+# v0_eff = v0 sqrt(ρ_0 / ρ) apply here only; shared constant AirProperties,
+# accretion, and snow melt stay separate.
+# The phase-change rate is c_exch * S_rel (relative supersaturation over ice).
+# `p_sat` is the saturation vapor pressure over ice at `T` [Pa].
 @inline function _snow_subl_dep_coeff(
     mp, tps, ρ::FT, T, n0, v0, λ_inv, p_sat = TDI.saturation_vapor_pressure_over_ice(tps, T),
 ) where {FT}
-    (; mass, vent) = mp.precip.snow
+    (; mass, vent, exch) = mp.precip.snow
     vel = mp.terminal_velocity.snow
-    aps = mp.air_properties
-    (; ν_air) = aps
-    G = CO.G_func_ice(aps, tps, T, p_sat)
+    loc = CO.air_transport_properties(exch, tps, ρ, T)
+    G = CO._G_func_ice_local(loc.K_therm, loc.D_vapor, tps, T, p_sat)
+    ν_air = loc.ν_air
+    v0_eff = v0 * loc.v_rho_scale
+    sc_cbrt = cbrt(ν_air / max(loc.D_vapor, UT.ϵ_numerics(loc.D_vapor)))
+    cap_scale = 2 * exch.cap_ratio
     (; r0) = mass
     (; χv, ve, Δv, gamma_vent) = vel
     a_vent = vent.a
     b_vent = vent.b
-    return 4 * FT(π) * n0 / ρ * G * λ_inv^2 *
+    return cap_scale * 4 * FT(π) * n0 / ρ * G * λ_inv^2 *
            (
                a_vent +
-               b_vent * UT.precomputed(_cbrt_schmidt, aps) /
+               b_vent * sc_cbrt /
                (r0 / λ_inv)^((ve + Δv) / 2) *
-               sqrt(2 * v0 * χv / ν_air * λ_inv) *
+               sqrt(2 * v0_eff * χv / ν_air * λ_inv) *
                gamma_vent
            )
 end

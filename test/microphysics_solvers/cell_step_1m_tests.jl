@@ -873,21 +873,22 @@ cell_statistics(errors) =
 
 # Statistics of the error over the 27 cells and 3 step widths, per number of
 # steps n = 1, 2, 4, measured with this file in `Float64` for the default
-# `Microphysics1MParams` (ClimaParams 1.3.14). The test allows 10% above them.
+# `Microphysics1MParams` (ClimaParams > 1.3.16, adding the snow vapor-exchange
+# parameter keys). The test allows 10% above them.
 # The largest errors are those of the snow that melts at 70% relative humidity
 # 0.5 K above freezing: the evaporation cools the cell below freezing within a
 # step of 60 s or 300 s, where the collected rain freezes, and one step holds the
 # rates of its start.
 const CELL_ERRORS = (;
     FixedDensityEnergy = (;
-        median = (0.0537, 0.0181, 0.00854),
-        mean = (0.101, 0.0328, 0.0164),
-        max = (0.919, 0.226, 0.0897),
+        median = (0.0393, 0.0195, 0.00988),
+        mean = (0.115, 0.0398, 0.0177),
+        max = (1.39, 0.337, 0.0905),
     ),
     FixedPressureEnthalpy = (;
-        median = (0.0328, 0.0176, 0.00866),
-        mean = (0.0885, 0.0290, 0.0142),
-        max = (0.855, 0.171, 0.0895),
+        median = (0.0370, 0.0194, 0.00866),
+        mean = (0.0879, 0.0421, 0.0187),
+        max = (0.960, 0.572, 0.181),
     ),
 )
 
@@ -915,7 +916,7 @@ const CELL_SCAN_ERRORS = (;
 function test_cell_step_accuracy()
     cases = (
         # cells, pinned statistics, bound on the error of the reference
-        (accuracy_cells, CELL_ERRORS, 1e-3),      # measured 1.0e-4
+        (accuracy_cells, CELL_ERRORS, 1e-3),      # measured 2.1e-4
         (scan_cells, CELL_SCAN_ERRORS, 3e-3),     # measured 7.1e-4
     )
     @testset "accuracy against a reference of many steps" begin

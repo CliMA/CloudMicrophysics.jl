@@ -965,9 +965,9 @@ function test_microphysics1M(FT)
 
         cnt = 0
         ref_val = [
-            FT(-1.9756907119482267e-7),
+            FT(-1.0266556620174861e-7),
             FT(0),
-            FT(-1.6641552112891826e-7),
+            FT(-8.5696570260856837e-8),
             FT(0),
         ]
         # some example values
@@ -1004,10 +1004,10 @@ function test_microphysics1M(FT)
         # suppressed (zero), while sublimation stays active.
         cnt = 0
         ref_val = [
-            FT(-1.9756907119482267e-7),
+            FT(-1.0266556620174861e-7),
             FT(0),
-            FT(-1.6641552112891826e-7),
-            FT(1.663814937710236e-7),
+            FT(-8.5696570260856837e-8),
+            FT(8.6028345621641585e-8),
         ]
         # some example values
         T_freeze = TDI.TD.Parameters.T_freeze(tps)
@@ -1223,6 +1223,151 @@ function test_microphysics1M(FT)
             TT.@test exch.S === CM1.conv_q_sno_to_q_vap(opt, mp_sno, tps, mic, th)
             TT.@test exch.deposition_blocked === (TT.@inferred CM1.snow_deposition_blocked(opt, tps, mic, th))
             exch.deposition_blocked && TT.@test exch.S <= zero(FT)
+        end
+    end
+
+    TT.@testset "SnowExchange capacitance and local air transport" begin
+        exch = snow.exch
+        TT.@test exch.cap_ratio == FT(0.25)
+        TT.@test exch.ρ_0 == FT(1.225)
+
+        # At T = T_0 and ideal-gas p = p_0, recover D_v0, μ_0, and K_0
+        ρ_ref = exch.p_0 / (TDI.Rd(tps) * exch.T_0)
+        loc_ref = TT.@inferred CMC.air_transport_properties(exch, tps, ρ_ref, exch.T_0)
+        TT.@test all(v -> v isa FT, values(loc_ref))
+        TT.@test loc_ref.D_vapor ≈ exch.D_v0 rtol = FT(1e-5)
+        TT.@test loc_ref.ν_air * ρ_ref ≈ exch.μ_0 rtol = FT(1e-5)
+        TT.@test loc_ref.K_therm ≈ exch.K_0 rtol = FT(1e-5)
+        TT.@test loc_ref.v_rho_scale ≈ sqrt(exch.ρ_0 / ρ_ref) rtol = FT(1e-5)
+
+        # Upper-tropospheric scaling: lower pressure boosts D_vapor as 1/p
+        T_ut = FT(233.15)
+        ρ_ut = FT(0.35)
+        loc_ut = CMC.air_transport_properties(exch, tps, ρ_ut, T_ut)
+        p_ut = ρ_ut * TDI.Rd(tps) * T_ut
+        rT = T_ut / exch.T_0
+        TT.@test loc_ut.D_vapor ≈ exch.D_v0 * rT^exch.α_Dv * (exch.p_0 / p_ut) rtol = FT(1e-5)
+        TT.@test loc_ut.D_vapor > 2 * aps.D_vapor
+        TT.@test loc_ut.K_therm ≈ exch.K_0 * rT^(FT(1.5)) * (exch.T_0 + exch.S_K) / (T_ut + exch.S_K) rtol = FT(1e-5)
+        TT.@test loc_ut.ν_air ≈
+                 exch.μ_0 * rT^(FT(1.5)) * (exch.T_0 + exch.S_μ) / (T_ut + exch.S_μ) / ρ_ut rtol = FT(1e-5)
+        TT.@test loc_ut.v_rho_scale ≈ sqrt(exch.ρ_0 / ρ_ut) rtol = FT(1e-5)
+
+        # Guards keep helpers finite (positive transport properties,
+        # non-negative G) at non-positive ρ and T
+        for ρ_e in (FT(0), FT(-1), FT(1e-20), FT(1.2)), T_e in (FT(0), FT(-10), FT(150), FT(280))
+            le = CMC.air_transport_properties(exch, tps, ρ_e, T_e)
+            TT.@test isfinite(le.K_therm) && le.K_therm > 0
+            TT.@test isfinite(le.D_vapor) && le.D_vapor > 0
+            TT.@test isfinite(le.ν_air) && le.ν_air > 0
+            TT.@test isfinite(le.v_rho_scale) && le.v_rho_scale > 0
+            ge = CMC._G_func_ice_local(le.K_therm, le.D_vapor, tps, T_e, FT(0))
+            TT.@test isfinite(ge) && ge >= 0
+        end
+
+        _td_override(k::String, v::Real) =
+            CP.create_toml_dict(FT; override_file = Dict(k => Dict("value" => Float64(v), "type" => "float")))
+
+        # Rate-level upper-tropospheric check against an independent formula so
+        # dropping any local transport factor or v_rho_scale fails tightly.
+        p_sat_ut = TDI.saturation_vapor_pressure_over_ice(tps, T_ut)
+        TT.@test CMC.G_func_ice(aps, tps, T_ut, p_sat_ut) ===
+                 CMC._G_func_ice_local(aps.K_therm, aps.D_vapor, tps, T_ut, p_sat_ut)
+        q_sno_ut = FT(1e-4)
+        q_sat_ut = p_sat_ut / (ρ_ut * TDI.Rᵥ(tps) * T_ut)
+        mic_ut =
+            (; q_tot = FT(1.2) * q_sat_ut + q_sno_ut, q_lcl = FT(0), q_icl = FT(0), q_rai = FT(0), q_sno = q_sno_ut)
+        th_ut = (; ρ = ρ_ut, T = T_ut)
+        rate_ut = CM1.conv_q_sno_to_q_vap(CMP.DepositionAndSublimation(), mp, tps, mic_ut, th_ut)
+        D_exp = exch.D_v0 * rT^exch.α_Dv * (exch.p_0 / p_ut)
+        K_exp = exch.K_0 * rT^FT(1.5) * (exch.T_0 + exch.S_K) / (T_ut + exch.S_K)
+        ν_exp = exch.μ_0 * rT^FT(1.5) * (exch.T_0 + exch.S_μ) / (T_ut + exch.S_μ) / ρ_ut
+        L_s = TDI.Lₛ(tps, T_ut)
+        R_v = TDI.Rᵥ(tps)
+        G_exp = inv(L_s / (K_exp * T_ut) * (L_s / (R_v * T_ut) - 1) + R_v * T_ut / (D_exp * p_sat_ut))
+        sd_ut = CM1.size_distr_parameters(mp, mic_ut, th_ut)
+        vel_s = mp.terminal_velocity.snow
+        S_ut = TDI.supersaturation_over_ice(tps, mic_ut.q_tot, FT(0), q_sno_ut, ρ_ut, T_ut, p_sat_ut)
+        pref_ut = 2 * exch.cap_ratio * 4 * FT(π) * sd_ut.n0_sno / ρ_ut * G_exp * sd_ut.λ_inv_sno^2 * S_ut
+        vent_b_ut =
+            snow.vent.b * cbrt(ν_exp / D_exp) /
+            (snow.mass.r0 / sd_ut.λ_inv_sno)^((vel_s.ve + vel_s.Δv) / 2) *
+            sqrt(2 * (sd_ut.v0_sno * sqrt(exch.ρ_0 / ρ_ut)) * vel_s.χv / ν_exp * sd_ut.λ_inv_sno) *
+            vel_s.gamma_vent
+        TT.@test rate_ut ≈ pref_ut * (snow.vent.a + vent_b_ut) rtol = FT(1e-5)
+
+        # Quadrupling ρ_0 doubles v_rho_scale and scales the b_vent term by √2.
+        mp_4rho = CMP.Microphysics1MParams(
+            _td_override("snow_terminal_velocity_reference_air_density", 4 * exch.ρ_0),
+        )
+        rate_4rho = CM1.conv_q_sno_to_q_vap(CMP.DepositionAndSublimation(), mp_4rho, tps, mic_ut, th_ut)
+        TT.@test rate_4rho ≈ pref_ut * (snow.vent.a + sqrt(FT(2)) * vent_b_ut) rtol = FT(1e-5)
+
+        # Zero capacitance disables exchange; zero exponents/Sutherland
+        # constants are accepted.
+        mp_zero_cap = CMP.Microphysics1MParams(_td_override("snow_capacitance_to_diameter_ratio", 0.0))
+        TT.@test CM1.conv_q_sno_to_q_vap(CMP.DepositionAndSublimation(), mp_zero_cap, tps, mic_ut, th_ut) === zero(FT)
+        for k_zero in (
+            "water_vapor_diffusivity_temperature_exponent",
+            "air_dynamic_viscosity_sutherland_temperature",
+            "air_thermal_conductivity_sutherland_temperature",
+        )
+            TT.@test CMP.SnowExchange(_td_override(k_zero, 0.0)) isa CMP.SnowExchange{FT}
+        end
+
+        # Rate scales linearly with C / D_max for deposition and sublimation,
+        # while accretion, rain evaporation, and snow melt stay invariant.
+        mp_sph = CMP.Microphysics1MParams(_td_override("snow_capacitance_to_diameter_ratio", 0.5))
+        for (q_tot_v, T_v, want_pos) in ((FT(3e-4), FT(260), false), (FT(5e-3), FT(260), true))
+            mic = (; q_tot = q_tot_v, q_lcl = FT(1e-4), q_icl = FT(1e-5), q_rai = FT(1e-4), q_sno = FT(2e-4))
+            th = (; ρ = FT(0.85), T = T_v)
+            r_agg = TT.@inferred CM1.conv_q_sno_to_q_vap(CMP.DepositionAndSublimation(), mp, tps, mic, th)
+            r_sph = CM1.conv_q_sno_to_q_vap(CMP.DepositionAndSublimation(), mp_sph, tps, mic, th)
+            TT.@test r_agg isa FT
+            TT.@test want_pos ? (r_agg > 0) : (r_agg < 0)
+            TT.@test r_agg ≈ FT(0.5) * r_sph rtol = FT(1e-6)
+            TT.@test CM1.accretion(CMP.CloudLiquidSnowAccretion(), mp, tps, mic, th) ===
+                     CM1.accretion(CMP.CloudLiquidSnowAccretion(), mp_sph, tps, mic, th)
+            TT.@test CM1.conv_q_rai_to_q_vap(CMP.RainEvaporation(), mp, tps, mic, th) ===
+                     CM1.conv_q_rai_to_q_vap(CMP.RainEvaporation(), mp_sph, tps, mic, th)
+        end
+        mic_w = (; q_tot = FT(5e-3), q_lcl = FT(0), q_icl = FT(0), q_rai = FT(0), q_sno = FT(2e-4))
+        th_w = (; ρ = FT(0.9), T = FT(276))
+        TT.@test CM1.conv_q_sno_to_q_rai(CMP.SnowMelt(), mp, tps, mic_w, th_w) ===
+                 CM1.conv_q_sno_to_q_rai(CMP.SnowMelt(), mp_sph, tps, mic_w, th_w)
+
+        # Validation rejects invalid signs and non-finite inputs directly on
+        # SnowExchange as well as via Snow.
+        for (k_bad, v_bad) in (
+            ("snow_capacitance_to_diameter_ratio", -0.1),
+            ("snow_capacitance_to_diameter_ratio", Inf),
+            ("snow_capacitance_to_diameter_ratio", NaN),
+            ("water_vapor_diffusivity_temperature_exponent", -0.5),
+            ("water_vapor_diffusivity_temperature_exponent", NaN),
+            ("water_vapor_diffusivity_temperature_exponent", Inf),
+            ("snow_terminal_velocity_reference_air_density", 0.0),
+            ("water_vapor_diffusivity_at_freezing", -1.0),
+            ("air_dynamic_viscosity_at_freezing", 0.0),
+            ("air_thermal_conductivity_at_freezing", -1.0),
+            ("air_dynamic_viscosity_sutherland_temperature", -1.0),
+            ("air_dynamic_viscosity_sutherland_temperature", Inf),
+            ("air_thermal_conductivity_sutherland_temperature", -1.0),
+            ("mean_sea_level_pressure", 0.0),
+            ("temperature_water_freeze", 0.0),
+        )
+            td_bad = _td_override(k_bad, v_bad)
+            TT.@test_throws ArgumentError CMP.SnowExchange(td_bad)
+            TT.@test_throws ArgumentError CMP.Snow(td_bad)
+        end
+
+        # Zero-allocation sentinel under --check-bounds=no
+        if Base.JLOptions().check_bounds != 1
+            mic_a = (; q_tot = FT(5e-3), q_lcl = FT(1e-4), q_icl = FT(1e-5), q_rai = FT(0), q_sno = FT(1e-4))
+            th_a = (; ρ = FT(0.75), T = FT(260))
+            @noinline _alloc_snow_exch(m, t, mi, th) =
+                @allocated CM1.exchange_q_sno_to_q_vap(CMP.DepositionAndSublimation(), m, t, mi, th)
+            _alloc_snow_exch(mp, tps, mic_a, th_a)
+            TT.@test _alloc_snow_exch(mp, tps, mic_a, th_a) == 0
         end
     end
 

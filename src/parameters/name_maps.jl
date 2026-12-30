@@ -118,6 +118,18 @@ name_map(::Type{ParticleArea}, ::Type{Rain}) = (;
     :rain_cross_section_size_relation_coefficient_dela => :Δa,
     :rain_cross_section_size_relation_coefficient_chia => :χa,
 )
+name_map(::Type{SnowExchange}) = (;
+    :snow_capacitance_to_diameter_ratio => :cap_ratio,
+    :water_vapor_diffusivity_at_freezing => :D_v0,
+    :water_vapor_diffusivity_temperature_exponent => :α_Dv,
+    :air_dynamic_viscosity_at_freezing => :μ_0,
+    :air_dynamic_viscosity_sutherland_temperature => :S_μ,
+    :air_thermal_conductivity_at_freezing => :K_0,
+    :air_thermal_conductivity_sutherland_temperature => :S_K,
+    :mean_sea_level_pressure => :p_0,
+    :temperature_water_freeze => :T_0,
+    :snow_terminal_velocity_reference_air_density => :ρ_0,
+)
 name_map(::Type{Snow}) = (;
     :snow_apparent_density => :ρᵢ,
     :density_ice_water => :ρᵢ_bulk,
@@ -839,6 +851,7 @@ parameter_groups() = (
         (ParticleMass, Rain),
         (ParticleArea, Rain),
         Snow,
+        SnowExchange,
         (ParticleMass, Snow),
         (ParticleArea, Snow),
         VarTimescaleAcnv,
