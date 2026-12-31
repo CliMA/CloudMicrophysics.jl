@@ -176,6 +176,7 @@ end
 end
 
 @testset "1M kernels are concretely typed under mixed Dual/plain args" begin
+    tps = TDI.TD.Parameters.ThermodynamicsParameters(FT64)
     mp1 = CMP.Microphysics1MParams(FT64)
     chen = CMP.Chen2022VelType(FT64)
     rain, snow, ice = mp1.precip.rain, mp1.precip.snow, mp1.cloud.ice
@@ -204,6 +205,12 @@ end
     # and their argument-computing wrappers
     @test concrete_for_all_mixes(CM1.accretion_rain_sink, (P(rain), P(ice), P(velr)), 4)
     @test concrete_for_all_mixes(CM1.accretion_snow_rain, (P(snow), P(rain), P(vels), P(velr)), 5)
+    # snow vapor exchange and local air-transport helpers
+    @test concrete_for_all_mixes(CO.air_transport_properties, (P(snow.exch.air), P(tps)), 2)
+    @test concrete_for_all_mixes((t, k, d, T, p_vs) -> CO._G_func_ice_local(k, d, t, T, p_vs), (P(tps),), 4)
+    @test concrete_for_all_mixes(CM1._snow_subl_dep_coeff, (P(mp1), P(tps)), 3)
+    @test concrete_for_all_mixes(CM1._snow_subl_dep_coeff, (P(mp1), P(tps)), 5)
+    @test concrete_for_all_mixes(CM1._snow_subl_dep_coeff, (P(mp1), P(tps)), 6)
     # non-equilibrium ice relaxation with the temperature-dependent ice number N_ice(T)
     fit = CMP.IceNumberTemperatureFit(FT64)
     aps = mp1.air_properties

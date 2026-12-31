@@ -47,6 +47,17 @@ name_map(::Type{AirProperties}) = (;
     :kinematic_viscosity_of_air => :ν_air,
 )
 
+name_map(::Type{AirTransport}) = (;
+    :water_vapor_diffusivity_at_freezing => :D_v0,
+    :water_vapor_diffusivity_temperature_exponent => :α_Dv,
+    :air_dynamic_viscosity_at_freezing => :μ_0,
+    :air_dynamic_viscosity_sutherland_temperature => :S_μ,
+    :thermal_conductivity_of_air => :K_0,
+    :air_thermal_conductivity_sutherland_temperature => :S_K,
+    :mean_sea_level_pressure => :p_0,
+    :temperature_water_freeze => :T_0,
+)
+
 name_map(::Type{WaterProperties}) = (; :density_liquid_water => :ρw, :density_ice_water => :ρi)
 
 # ═══════════════════════════════════════════════════════════════════
@@ -117,6 +128,10 @@ name_map(::Type{ParticleArea}, ::Type{Rain}) = (;
     :rain_cross_section_size_relation_coefficient_ae => :ae,
     :rain_cross_section_size_relation_coefficient_dela => :Δa,
     :rain_cross_section_size_relation_coefficient_chia => :χa,
+)
+name_map(::Type{SnowExchange}) = (;
+    :snow_capacitance_to_diameter_ratio => :cap_ratio,
+    :SB2006_reference_air_density => :ρ_0,
 )
 name_map(::Type{Snow}) = (;
     :snow_apparent_density => :ρᵢ,
@@ -823,6 +838,7 @@ constructors such as `(ParticleMass, Rain)`.
 parameter_groups() = (
     "Air and water properties" => (
         AirProperties,
+        AirTransport,
         WaterProperties,
     ),
     "0-moment microphysics" => (
@@ -839,6 +855,7 @@ parameter_groups() = (
         (ParticleMass, Rain),
         (ParticleArea, Rain),
         Snow,
+        SnowExchange,
         (ParticleMass, Snow),
         (ParticleArea, Snow),
         VarTimescaleAcnv,

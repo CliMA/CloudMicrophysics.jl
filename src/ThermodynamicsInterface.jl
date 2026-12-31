@@ -11,6 +11,7 @@ T_freeze(tps::PS) = TD.Parameters.T_freeze(tps)
 
 Rᵥ(tps::PS) = TD.Parameters.R_v(tps)
 Rd(tps::PS) = TD.Parameters.R_d(tps)
+cp_d(tps::PS) = TD.Parameters.cp_d(tps)
 Rd_over_Rv(tps::PS) = 1 / TD.Parameters.Rv_over_Rd(tps)
 
 # Gas constant for moist air

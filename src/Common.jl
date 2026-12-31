@@ -87,25 +87,68 @@ numerical robustness.
 - G function for ice [kg/m/s]
 
 # Notes
-- Division by `K_therm`, `D_vapor`, and `p_vs` are guarded with `max(value, UT.ϵ_numerics(FT))`
+- Division by `K_therm`, `D_vapor`, `p_vs`, and `T` is guarded with
+  `max(value, UT.ϵ_numerics(...))` using the promoted real float type
 - This prevents NaN/Inf propagation from near-zero denominators
 """
 @inline function G_func_ice(
-    (; K_therm, D_vapor)::CMP.AirProperties{FT},
+    (; K_therm, D_vapor)::CMP.AirProperties,
     tps::TDI.PS,
     T,
     p_vs = TDI.saturation_vapor_pressure_over_ice(tps, T),
-) where {FT}
+)
+    return _G_func_ice_local(K_therm, D_vapor, tps, T, p_vs)
+end
+
+"""
+    air_transport_properties(air, tps, ρ, T)
+
+Evaluate dry-air transport at local temperature and density.
+
+Hall and Pruppacher (1976) give `D_vapor = D_v0 (T / T_0)^α_Dv (p_0 / p)`.
+Approximate total pressure by `p = ρ R_d T` and use Sutherland's law for
+viscosity and thermal conductivity.
+
+# Arguments
+- `air`: reference properties (`AirTransport`)
+- `tps`: thermodynamics parameters
+- `ρ`: air density [kg/m³]
+- `T`: air temperature [K]
+
+# Returns
+- `K_therm`: thermal conductivity [W/m/K]
+- `D_vapor`: water-vapor diffusivity [m²/s]
+- `μ_air`: dynamic viscosity [Pa s]
+- `ν_air`: kinematic viscosity [m²/s]
+"""
+@inline function air_transport_properties(air, tps::TDI.PS, ρ, T)
+    (; D_v0, α_Dv, μ_0, S_μ, K_0, S_K, p_0, T_0) = air
+    ϵ = UT.ϵ_numerics(UT.real_float_type(UT.promote_typeof(T_0, ρ, T)))
+    ρ_safe = max(ρ, ϵ)
+    T_safe = max(T, ϵ)
+    rT = T_safe / T_0
+    rT_32 = rT * sqrt(rT)
+    μ_air = μ_0 * rT_32 * (T_0 + S_μ) / (T_safe + S_μ)
+    K_therm = K_0 * rT_32 * (T_0 + S_K) / (T_safe + S_K)
+    # Cancel T_safe against ideal-gas p_dry = ρ_safe R_d T_safe so no
+    # denominator is O(ϵ²) and ForwardDiff partials stay finite at ρ, T ≤ 0.
+    D_vapor = D_v0 * (p_0 / (TDI.Rd(tps) * T_0)) * rT^(α_Dv - 1) / ρ_safe
+    ν_air = μ_air / ρ_safe
+    return (; K_therm, D_vapor, μ_air, ν_air)
+end
+
+# Thermodynamic growth factor G_ice [kg/m/s] evaluated from local scalar
+# K_therm and D_vapor, avoiding runtime @params construction in type mode.
+@inline function _G_func_ice_local(K_therm, D_vapor, tps::TDI.PS, T, p_vs)
     R_v = TDI.Rᵥ(tps)
-    L = TDI.Lₛ(tps, T)
-
-    # Guard against division by zero
-    p_vs_safe = max(p_vs, UT.ϵ_numerics(FT))
-    D_vapor_safe = max(D_vapor, UT.ϵ_numerics(FT))
-    K_therm_safe = max(K_therm, UT.ϵ_numerics(FT))
-
+    ϵ = UT.ϵ_numerics(UT.real_float_type(UT.promote_typeof(K_therm, D_vapor, T, p_vs)))
+    p_vs_safe = max(p_vs, ϵ)
+    D_vapor_safe = max(D_vapor, ϵ)
+    K_therm_safe = max(K_therm, ϵ)
+    T_safe = max(T, ϵ)
+    L = TDI.Lₛ(tps, T_safe)
     return 1 /
-           (L / K_therm_safe / T * (L / R_v / T - 1) + R_v * T / D_vapor_safe / p_vs_safe)
+           (L / K_therm_safe / T_safe * (L / R_v / T_safe - 1) + R_v * T_safe / D_vapor_safe / p_vs_safe)
 end
 
 """

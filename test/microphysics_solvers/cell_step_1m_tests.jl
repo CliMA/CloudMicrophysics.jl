@@ -873,49 +873,45 @@ cell_statistics(errors) =
 
 # Statistics of the error over the 27 cells and 3 step widths, per number of
 # steps n = 1, 2, 4, measured with this file in `Float64` for the default
-# `Microphysics1MParams` (ClimaParams 1.3.14). The test allows 10% above them.
-# The largest errors are those of the snow that melts at 70% relative humidity
-# 0.5 K above freezing: the evaporation cools the cell below freezing within a
-# step of 60 s or 300 s, where the collected rain freezes, and one step holds the
-# rates of its start.
+# `Microphysics1MParams`. The test allows 10% above them.
+# The largest one-step errors occur in melting snow at 70% relative humidity
+# 0.5 K above freezing. Evaporation and sublimation cool the cell below freezing
+# within 60 s or 300 s. The reference then freezes collected rain, but a single
+# step uses the initial temperature to decide whether rain freezes.
 const CELL_ERRORS = (;
     FixedDensityEnergy = (;
-        median = (0.0537, 0.0181, 0.00854),
-        mean = (0.101, 0.0328, 0.0164),
-        max = (0.919, 0.226, 0.0897),
+        median = (0.0315, 0.0167, 0.00816),
+        mean = (0.103, 0.0399, 0.0171),
+        max = (1.10, 0.374, 0.0894),
     ),
     FixedPressureEnthalpy = (;
-        median = (0.0328, 0.0176, 0.00866),
-        mean = (0.0885, 0.0290, 0.0142),
-        max = (0.855, 0.171, 0.0895),
+        median = (0.0372, 0.0194, 0.00854),
+        mean = (0.0823, 0.0397, 0.0179),
+        max = (0.873, 0.461, 0.143),
     ),
 )
 
 # The same statistics over the `CELL_SCAN_SIZE` cells of `scan_cells`, each with
-# its own step width of 10 to 600 s. The errors above 1 are those of two kinds
-# of cells. In subsaturated cells with precipitation and a little cloud
-# condensate, the joint relaxation lets the cloud condensate relax the vapor
-# beyond its pool (`_joint_vapor_transfers`), and one step evaporates a fraction
-# of the precipitation that the reference evaporates. In cold supersaturated
-# cells without cloud ice, the deposition of one step goes to the cloud ice,
-# most of which the reference converts to snow within the step.
+# its own step width of 10 to 600 s. The largest one-step error occurs in a dry
+# cell where incoming snow melts and the reference evaporates more rain than
+# the cell initially contains.
 const CELL_SCAN_ERRORS = (;
     FixedDensityEnergy = (;
-        median = (0.144, 0.0447, 0.0189),
-        mean = (0.244, 0.112, 0.0578),
-        max = (3.19, 2.33, 0.999),
+        median = (0.122, 0.0361, 0.0135),
+        mean = (0.213, 0.0725, 0.0308),
+        max = (1.63, 0.674, 0.379),
     ),
     FixedPressureEnthalpy = (;
-        median = (0.128, 0.0440, 0.0187),
-        mean = (0.244, 0.112, 0.0548),
-        max = (3.39, 2.16, 0.978),
+        median = (0.112, 0.0356, 0.0144),
+        mean = (0.211, 0.0720, 0.0302),
+        max = (1.63, 0.673, 0.379),
     ),
 )
 
 function test_cell_step_accuracy()
     cases = (
         # cells, pinned statistics, bound on the error of the reference
-        (accuracy_cells, CELL_ERRORS, 1e-3),      # measured 1.0e-4
+        (accuracy_cells, CELL_ERRORS, 1e-3),      # measured 1.5e-4
         (scan_cells, CELL_SCAN_ERRORS, 3e-3),     # measured 7.1e-4
     )
     @testset "accuracy against a reference of many steps" begin

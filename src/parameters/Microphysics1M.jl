@@ -1,4 +1,4 @@
-export CloudLiquid, CloudIce, Rain, Snow, VarTimescaleAcnv, KesslerAcnv
+export CloudLiquid, CloudIce, Rain, Snow, SnowExchange, VarTimescaleAcnv, KesslerAcnv
 
 """
     ParticlePDFSnow{FT}
@@ -256,14 +256,40 @@ function ParticleArea(::Type{Rain}, td::CP.ParamDict)
 end
 
 """
-    Snow{FT, PD, MS, AR, VT, AP}
+    SnowExchange{FT, AT}
+
+Parameters for snow vapor exchange and conductive melting.
+
+# Fields
+$(DocStringExtensions.FIELDS)
+"""
+@params struct SnowExchange{FT, AT} <: ParametersType
+    "electrostatic capacitance to maximum-dimension ratio C / D_max [-]"
+    cap_ratio::FT
+    "reference air density for snow ventilation [kg/m³]"
+    ρ_0::FT
+    "local air transport parameters"
+    air::AT
+end
+ShowMethods.field_units(::SnowExchange) = (; ρ_0 = "kg/m³")
+
+function SnowExchange(td::CP.ParamDict)
+    p = make_params(td, name_map(SnowExchange))
+    isfinite(p.cap_ratio) && p.cap_ratio >= 0 ||
+        throw(ArgumentError("Snow capacitance ratio must be finite and non-negative"))
+    isfinite(p.ρ_0) && p.ρ_0 > 0 || throw(ArgumentError("Reference air density must be finite and positive"))
+    return SnowExchange(; p..., air = AirTransport(td))
+end
+
+"""
+    Snow{FT, PD, MS, AR, VT, AP, EX}
 
 The parameters and type for snow
 
 # Fields
 $(DocStringExtensions.FIELDS)
 """
-@params struct Snow{FT, PD, MS, AR, VT, AP} <: PrecipitationType
+@params struct Snow{FT, PD, MS, AR, VT, AP, EX} <: PrecipitationType
     "a struct with size distribution parameters"
     pdf::PD
     "a struct with mass size relation parameters"
@@ -282,6 +308,8 @@ $(DocStringExtensions.FIELDS)
     gamma_aspect_oblate::FT
     "pre-computed gamma(α+4)/6 for prolate aspect ratio [-]"
     gamma_aspect_prolate::FT
+    "capacitance and local air-transport parameters for snow exchange and melt"
+    exch::EX
 end
 
 function Snow(toml_dict::CP.ParamDict)
@@ -289,6 +317,7 @@ function Snow(toml_dict::CP.ParamDict)
 
     mass = ParticleMass(Snow, toml_dict)
     area = ParticleArea(Snow, toml_dict)
+    exch = SnowExchange(toml_dict)
     FT = CP.float_type(toml_dict)
 
     # Pre-compute gamma aspect ratio for oblate and prolate shapes
@@ -307,6 +336,7 @@ function Snow(toml_dict::CP.ParamDict)
         p.ρᵢ_bulk,
         gamma_aspect_oblate = SF.gamma(α_oblate + 4) / SF.gamma(FT(4)),
         gamma_aspect_prolate = SF.gamma(α_prolate + 4) / SF.gamma(FT(4)),
+        exch,
     )
 end
 

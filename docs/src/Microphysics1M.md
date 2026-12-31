@@ -56,10 +56,10 @@ The goal is to allow easy flexibility when calibrating the scheme.
 With that said, the assumption about the shape of the particles is used three
   times when deriving the microphysics formulae:
 
-- The mass transfer equation (\ref{eq:mass_rate}) used in snow autoconversion,
-   rain evaporation, snow sublimation and snow melt rates is derived assuming
-   spherical particle shapes. To correct for non-spherical shape it should be
-   multiplied by a function of the particle aspect ratio.
+- The mass transfer equation (\ref{eq:mass_rate}) assumes spherical particles
+   for snow autoconversion and rain evaporation. Snow vapor deposition,
+   sublimation, and melting scale the spherical rate by the aggregate
+   capacitance factor ``2 C / D_{\max}`` [Westbrook2008](@cite).
 - The geometric collision kernel used for deriving rain-snow accretion rate
    assumes that both colliding particles are spherical.
    It does not take into account the reduced cross-section of snow particles
@@ -208,13 +208,26 @@ They consist of:
 |``K_\text{thermo}``         | thermal conductivity of air                                 | ``\frac{J}{m \; s \; K}``| ``2.4 \cdot 10^{-2}``  |                                  |
 |``\nu_\text{air}``          | kinematic viscosity of air                                  | ``\frac{m^2}{s}``        | ``1.6 \cdot 10^{-5}``  |                                  |
 |``D_\text{vapor}``          | diffusivity of water vapor                                  | ``\frac{m^2}{s}``        | ``2.26 \cdot 10^{-5}`` |                                  |
+|``C / D_{\max}``            | snow aggregate capacitance to maximum-dimension ratio       | -                               | ``0.25``                           | [Westbrook2008](@cite)                                        |
+|``D_{v0}, \alpha_{D_v}``    | reference vapor diffusivity and exponent at ``T_0, p_0``    | ``\frac{m^2}{s}``, -            | ``2.11 \cdot 10^{-5}``, ``1.94``   | [HallPruppacher1976](@cite)                                   |
+|``\mu_0, S_\mu``            | dry-air viscosity and Sutherland constant at ``T_0``        | ``\text{Pa s}``, ``K``          | ``1.716 \cdot 10^{-5}``, ``110.4`` | [Sutherland1893](@cite), [USStandardAtmosphere1976](@cite)    |
+|``S_K``                     | Sutherland constant for thermal conductivity                 | ``K``                    | ``194``                | [White2006](@cite)               |
+|``\rho_\text{ref}``         | reference density for snow ventilation                      | ``\frac{kg}{m^3}``       | ``1.225``              | [USStandardAtmosphere1976](@cite) |
+
+The six additional parameters are the capacitance ratio and five transport
+  coefficients (``D_{v0}, \alpha_{D_v}, \mu_0, S_\mu, S_K``).
+`snow.exch` is a `SnowExchange` with fields `cap_ratio`, `ρ_0`, and `air`.
+The `AirTransport` parameters in `snow.exch.air` use the shared
+  reference conductivity ``K_0`` from
+  `thermal_conductivity_of_air` (``0.024\,\mathrm{W\,m^{-1}\,K^{-1}}``),
+  the same value as in `AirProperties`. The ventilation reference
+  density ``\rho_\text{ref}`` (`snow.exch.ρ_0`) uses
+  `SB2006_reference_air_density`.
 
 ## Ventilation factor
 
-The ventilation factor parameterizes the increase in the mass and heat exchange
-  for falling particles.
-Following [SeifertBeheng2006](@cite)
-  eq. 24  the ventilation factor is defined as:
+Ventilation accounts for air motion past a falling particle. For vapor
+  transfer, the ventilation factor is [SeifertBeheng2006](@cite), eq. 24:
 
 ```math
 \begin{equation}
@@ -229,24 +242,26 @@ where:
 - ``N_{Sc}`` is the Schmidt number,
 - ``N_{Re}`` is the Reynolds number of a falling particle.
 
-The Schmidt number is assumed constant:
+The Schmidt number is
 
 ```math
 N_{Sc} = \frac{\nu_\text{air}}{D_\text{vapor}}
 ```
 
-where:
+where ``\nu_\text{air}`` is the kinematic viscosity of air and
+``D_\text{vapor}`` is the diffusivity of water vapor. For heat transfer in
+snow melt, the thermal ventilation factor ``F_h`` replaces ``N_{Sc}`` with the
+Prandtl number ``N_{Pr} = c_{p,d} \mu_\text{air} / K_\text{thermo}``, where
+``c_{p,d}`` is the specific heat of dry air at constant pressure. The two
+factors use the same snow coefficients but describe different diffusivities.
 
-- ``\nu_\text{air}`` is the kinematic viscosity of air,
-- ``D_\text{vapor}`` is the diffusivity of water.
-
-The Reynolds number of a spherical drop is defined as:
+The Reynolds number uses the particle diameter ``2r``:
 
 ```math
 N_{Re} = \frac{2 \, r \, v_\text{term}(r)}{\nu_\text{air}}
 ```
 
-Applying the terminal velocity(radius) relationship results in
+For the power-law fall speed, the vapor ventilation factor becomes
 
 ```math
 \begin{equation}
@@ -749,121 +764,130 @@ Below freezing, all collected cloud ice forms snow, while the rain collected by 
 With ``T_\text{snow}`` at or above freezing, all collected rain freezes below freezing;
   a lower ``T_\text{snow}`` ramps the freezing of collected rain linearly to zero at freezing.
 
-## Rain evaporation and snow sublimation
+## Rain evaporation and snow vapor exchange
 
-We start from a similar equation as when computing snow autoconversion rate
-but integrate it from ``0`` to ``\infty``.
-
-```math
-\begin{equation}
-  \left. \frac{dq}{dt} \right|_\text{evap_subl} =
-    \frac{1}{\rho} \int_{0}^{\infty} \frac{dm(r)}{dt} n(r) dr
-\end{equation}
-```
-
-In contrast to eq.(\ref{eq:mass_rate}), now we are taking into account
-  ventilation effects:
+The vapor exchange rate of a particle with capacitance ``C`` is
 
 ```math
 \begin{equation}
-  \frac{dm}{dt} = 4 \pi \, r \, (S - 1) \, G(T) \, F(r)
+  \frac{dm}{dt} = 4 \pi C (S - 1) G F(r).
 \label{eq:mass_rate2}
 \end{equation}
 ```
 
-where:
+Here ``S`` is the saturation ratio and ``G`` is the growth factor in
+  (\ref{eq:mass_rate}), evaluated over liquid water for rain and ice for snow.
+Rain evaporates only for ``S < 1``. Snow gains mass by deposition for ``S > 1``
+  and loses mass by sublimation for ``S < 1``. Deposition is suppressed above
+  freezing. `SublimationOnly` suppresses all deposition, and
+  `DepositionWithoutCloudCondensate` suppresses it when either cloud liquid
+  or cloud ice exceeds the minimum specific humidity. Neither restriction
+  affects sublimation.
 
-- ``F(r)`` is the rain drop ventilation factor
-   defined in (\ref{eq:ventil_factor})
-- saturation S is computed over water or ice
+We take ``D_{\max} = 2r``. For spherical raindrops, ``C = r``. For snow,
+  we approximate ``C / D_{\max}`` by a constant, ``0.25`` for aggregates
+  [Westbrook2008](@cite). Thus ``C/r = 2 C / D_{\max}`` is ``0.5`` for the
+  default snow model and ``1`` for a sphere.
 
-For snow, both deposition (``S > 1``) and sublimation (``S < 1``) are
-  allowed by default, except that deposition is suppressed above freezing,
-  where ice does not grow by vapor deposition.
-A `SublimationOnly` option
-  clamps the rate to be non-positive (sublimation only) at all temperatures.
-A `DepositionWithoutCloudCondensate` option suppresses
-  deposition where cloud liquid or cloud ice is present,
-  while keeping the sublimation unchanged.
+### Air properties and fall speed
 
-The final integral is:
+Rain evaporation, cloud-ice growth in snow autoconversion, and cloud-ice melt
+  use constant transport properties from `AirProperties`. Cloud-ice relaxation
+  based on ice number also uses the constant vapor diffusivity.
+Snow vapor exchange and snow melt use local air properties.
+We approximate total pressure by
+  ``p = \rho R_d T`` (dry air) and use reference values
+  ``T_0 = 273.15\,\mathrm{K}`` and ``p_0 = 101325\,\mathrm{Pa}``.
+The reference temperature uses `temperature_water_freeze`.
+The vapor diffusivity follows [HallPruppacher1976](@cite). Dynamic viscosity
+  and thermal conductivity follow Sutherland's law [Sutherland1893](@cite):
 
 ```math
 \begin{align}
-\left. \frac{dq}{dt} \right|_\text{evap_subl} & =
-    \frac{4 \pi n_0}{\rho} (S - 1) G(T)
-    \int_0^\infty
-    \left(
-       a_\text{vent} +
-       b_\text{vent} \,
-         \left(\frac{\nu_\text{air}}{D_\text{vapor}} \right)^{\frac{1}{3}} \,
-         \left(\frac{r}{r_0} \right)^{\frac{v_e + \Delta_v}{2}} \,
-         \left(\frac{2 \, \chi_v \, v_0 \, r}{\nu_\text{air}} \right)^{\frac{1}{2}}
-    \right)
-    r \, \exp(-\lambda r) dr \\
-    & =
-    \frac{4 \pi n_0}{\rho} (S - 1) G(T) \lambda^{-2}
-    \left(
-       a_\text{vent} +
-       b_\text{vent} \,
-         \left(\frac{\nu_\text{air}}{D_\text{vapor}} \right)^{\frac{1}{3}} \,
-         \left(\frac{1}{r_0 \, \lambda} \right)^{\frac{v_e + \Delta_v}{2}} \,
-         \left(\frac{2 \, \chi_v \, v_0}{\nu_\text{air} \, \lambda} \right)^{\frac{1}{2}} \,
-         \Gamma\left( \frac{v_e + \Delta_v + 5}{2} \right)
-    \right)
+  D_\text{vapor}(T, p) &= D_{v0} \left(\frac{T}{T_0}\right)^{\alpha_{D_v}}
+    \frac{p_0}{p}, \\
+  \mu_\text{air}(T) &= \mu_0 \left(\frac{T}{T_0}\right)^{3/2}
+    \frac{T_0 + S_\mu}{T + S_\mu}, \qquad
+    \nu_\text{air} = \frac{\mu_\text{air}}{\rho}, \\
+  K_\text{thermo}(T) &= K_0 \left(\frac{T}{T_0}\right)^{3/2}
+    \frac{T_0 + S_K}{T + S_K}.
 \end{align}
 ```
 
-For the case of rain we only consider evaporation (``S - 1 < 0``).
-For the case of snow we consider both the source term due to vapor deposition
- on snow (``S - 1 > 0``) and the sink due to vapor sublimation (``S - 1 < 0``).
+The diffusivity depends on the product ``D_{v0} p_0``. An override of
+  `mean_sea_level_pressure` therefore affects snow vapor exchange unless
+  ``D_{v0}`` changes inversely.
 
-!!! note
-    We should take into account the non-spherical snow shape.
-    Modify the Reynolds number and growth equation.
+For snow ventilation, we approximate the effect of air density on fall speed
+  by balancing weight against drag at fixed drag coefficient. This replaces
+  the power-law speed coefficient ``v_0`` in (\ref{eq:vent_factor}) by
+  ``v_{0,\text{eff}} = v_0 \sqrt{\rho_\text{ref} / \rho}``.
+This density correction applies to vapor exchange and conductive melting,
+  not to sedimentation or accretion.
 
-## Snow melt
+### Bulk rates
 
-If snow occurs in temperatures above freezing it is melting into rain.
-The sink for snow is parameterized again as
+For the exponential distribution, define the ventilation factor weighted by
+  particle radius, with ``X = N_{Sc}`` for vapor and ``X = N_{Pr}`` for heat.
+Let ``u = v_0`` for rain and ``u = v_{0,\text{eff}}`` for snow. Then
+
+```math
+\begin{align}
+  \overline F(X) &= \lambda^2 \int_0^\infty r F_X(r) e^{-\lambda r}\,dr \\
+    &= a_\text{vent} + b_\text{vent} X^{1/3}
+       \left(\frac{1}{r_0 \lambda}\right)^{(v_e + \Delta_v)/2}
+       \left(\frac{2 \chi_v u}{\nu_\text{air} \lambda}\right)^{1/2}
+       \Gamma\left(\frac{v_e + \Delta_v + 5}{2}\right),
+\end{align}
+```
+
+where ``F_X`` denotes ``F`` or ``F_h``, respectively. Integrating
+  (\ref{eq:mass_rate2}) gives the signed tendency of rain or snow before
+  applying the deposition and evaporation restrictions:
 
 ```math
 \begin{equation}
-  \left. \frac{dq}{dt} \right|_\text{melt} =
-    \frac{1}{\rho} \int_{0}^{\infty} \frac{dm(r)}{dt} n(r) dr
+  \left.\frac{dq}{dt}\right|_\text{vapor} =
+    \frac{1}{\rho}\int_0^\infty \frac{dm}{dt} n(r)\,dr =
+    \frac{4\pi n_0}{\rho \lambda^2} \frac{2 C}{D_{\max}}
+    (S - 1) G \, \overline F(N_{Sc}).
+\end{equation}
+```
+
+## Snow melt
+
+Above freezing, we approximate conductive heat transfer with the same
+  capacitance as for vapor exchange. Dividing the heat input by the latent
+  heat of fusion ``L_f`` gives the mass of snow melted per unit time:
+
+```math
+\begin{equation}
+  \dot m_\text{melt}(r) = 4 \pi C \frac{K_\text{thermo}}{L_f}
+    (T - T_\text{freeze}) F_h(r).
+\end{equation}
+```
+
+The bulk melt rate is a source of rain and an equal sink of snow:
+
+```math
+\begin{equation}
+  \left.\frac{dq_{rai}}{dt}\right|_\text{melt} =
+  -\left.\frac{dq_{sno}}{dt}\right|_\text{melt} =
+    \frac{4\pi n_0}{\rho \lambda^2} \frac{2 C}{D_{\max}}
+    \frac{K_\text{thermo}}{L_f} \max(T - T_\text{freeze}, 0)
+    \, \overline F(N_{Pr}).
   \label{eq:snow_melt}
 \end{equation}
 ```
 
-For snow melt
+!!! note "Calibrating snow exchange"
+    Both rates depend on the products of `cap_ratio` with each of the two
+    snow ventilation coefficients. Multiplying `cap_ratio` by a positive
+    factor and dividing both coefficients by it leaves both rates unchanged.
+    These rates alone cannot identify all three parameters. The forced term
+    also scales with the fourth root of the reference density. Keep that
+    density fixed when estimating the ventilation coefficients.
 
-```math
-\begin{equation}
-  \frac{dm(r)}{dt} = 4 \pi \, r \, \frac{K_\text{thermo}}{L_f} (T - T_\text{freeze}) \, F(r)
-\end{equation}
-```
-
-where:
-
-- ``F(r)`` is the ventilation factor defined in (\ref{eq:ventil_factor})
-- ``L_f`` is the latent heat of freezing.
-
-If ``T > T_\text{freeze}``, we integrate (\ref{eq:snow_melt}) from ``0`` to ``\infty`` and find:
-
-```math
-\begin{equation}
-\left. \frac{dq}{dt} \right|_\text{melt} =
-    \frac{4 \pi \, n_0 \, K_\text{thermo}}{\rho \, L_f} (T - T_\text{freeze}) \lambda^{-2}
-    \left(
-       a_\text{vent} +
-       b_\text{vent} \,
-         \left( \frac{\nu_\text{air}}{D_\text{vapor}} \right)^{\frac{1}{3}} \,
-         \left( \frac{1}{r_0 \, \lambda} \right)^{\frac{v_e + \Delta_v}{2}} \,
-         \left( \frac{2 \, \chi_v \, v_0}{\nu_\text{air} \, \lambda} \right)^{\frac{1}{2}} \,
-         \Gamma \left( \frac{v_e + \Delta_v + 5}{2} \right)
-    \right)
-\end{equation}
-```
 ## Cloud liquid freezing
 
 Cloud liquid droplets can freeze to cloud ice through
