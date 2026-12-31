@@ -271,19 +271,11 @@ function rain_evaporation(
 )
     S = TDI.supersaturation_over_liquid(tps, q_tot, q_lcl + q_rai, q_icl + q_sno, ρ, T)
 
-    (; ν_air, D_vapor) = aps
-    (; α, β, ρ0, a_vent_1, b_vent_1) = evap
     G = CO.G_func_liquid(aps, tps, T)
-
-    (; m̄) = d_rai
-    D_eq = SD.equivalent_diameter(d_rai)
-
-    N_Re = α * m̄^β * sqrt(ρ0 / ρ) * D_eq / ν_air
-    N_Sc = ν_air / max(D_vapor, UT.ϵ_numerics(D_vapor))
-    F̄_v = a_vent_1 + b_vent_1 * cbrt(N_Sc) * sqrt(N_Re)
+    (; D_eq, F̄_v) = rain_ventilation(evap, d_rai, aps, ρ)
 
     # Mass rate of the bounded distribution with the number Ñ_r, and number rate at the mean drop mass of the state:
-    #   ∂L_r/∂t = 2π G S Ñ_r D_eq F̄_v,   ∂N_r/∂t = (N_r / L_r) ∂L_r/∂t
+    #   ∂L_r/∂t = 2π G S ∫ D F_v(D) N′(D) dD = 2π G S Ñ_r D_eq F̄_v,   ∂N_r/∂t = (N_r / L_r) ∂L_r/∂t
     dL_rai_dt = 2 * (π * G * S * d_rai.Ñ * D_eq * F̄_v)  # `2π * G` would be a `Float64` also in `Float32`
     dN_rai_dt = d_rai.N / max(d_rai.L, UT.ϵ_numerics(d_rai.L)) * dL_rai_dt
 
@@ -292,6 +284,40 @@ function rain_evaporation(
     dL_rai_dt = ifelse(cond, zero(dL_rai_dt), dL_rai_dt)
 
     return (; dL_rai_dt, dN_rai_dt)
+end
+
+"""
+    rain_ventilation(evap, d_rai, aps, ρ)
+
+Return the factors `(; D_eq, F̄_v)` of the ventilation integral of the raindrops, `∫ D F_v(D) N′(D) dD = Ñ_r D_eq F̄_v`.
+
+The heat and the vapor that the raindrops exchange with the air are proportional to this integral.
+`F_v(D)` is the ventilation factor of a drop of the diameter `D`, and `Ñ_r` is the number of the size distribution.
+The factors are
+
+  - `D_eq`: diameter of a drop of the mean mass [m].
+  - `F̄_v`: mean of `F_v(D)` over the drops, weighted with their diameter,
+    times the ratio `6^(-1/3)` of the mean diameter to `D_eq` [-].
+
+`F̄_v` assumes a power law of the drop mass for the fall speed, see [Rain evaporation](@ref).
+
+# Arguments
+  - `evap`: evaporation parameters, [`CMP.EvaporationSB2006`](@ref)
+  - `d_rai`: Size distribution of the raindrops, [`SD.ExponentialDistribution`](@ref)
+  - `aps`: air properties, [`CMP.AirProperties`](@ref)
+  - `ρ`: air density [kg m⁻³]
+"""
+@inline function rain_ventilation(
+    evap::CMP.EvaporationSB2006, d_rai::SD.ExponentialDistribution, aps::CMP.AirProperties, ρ,
+)
+    (; α, β, ρ0, a_vent_1, b_vent_1) = evap
+    (; ν_air, D_vapor) = aps
+    (; m̄) = d_rai
+    D_eq = SD.equivalent_diameter(d_rai)
+    N_Re = α * m̄^β * sqrt(ρ0 / ρ) * D_eq / ν_air
+    N_Sc = ν_air / D_vapor
+    F̄_v = a_vent_1 + b_vent_1 * cbrt(N_Sc) * sqrt(N_Re)
+    return (; D_eq, F̄_v)
 end
 
 """

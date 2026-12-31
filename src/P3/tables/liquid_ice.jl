@@ -1,7 +1,7 @@
 """
     collision_point(params, vel, category, generator, (logλ, w, ρ_rim, logρₐ, logm̄))
 
-Return the collected rates of one liquid species at a point of its collision table, without the freeze and shed partition.
+Return the collected rates of one liquid species at a point of its collision table.
 
 The value is an `SVector` of the first three elements of [`collection_integrals`](@ref): the
 collected number rate per unit ice number and per unit liquid number [m³/s], the collected mass
@@ -15,15 +15,27 @@ function collision_point(params, vel, category, generator, (logλ, w, ρ_rim, lo
 end
 
 """
-    rime_density_point(params, vel, category, generator, logR, (logλ, w, ρ_rim, logρₐ, logm̄))
+    RIME_DENSITY_REFERENCE
+
+The rime density `ρ_rim` of the ice and the air density `ρₐ` [kg/m³] at which the rime density tables are evaluated.
+
+At a given impact ratio, the mean local rime density of the collected mass depends little on them.
+"""
+const RIME_DENSITY_REFERENCE = (; ρ_rim = 500, ρₐ = 0.6)
+
+"""
+    rime_density_point(params, vel, category, generator, logR, (logλ, w, logm̄))
 
 Return the mean local rime density [kg/m³] of the mass of one liquid species that the ice collects, at each point of `logR`.
 
 A point of `logR` stands for the temperature `T = -exp(log κ̄ - logR)` [°C] at the impact
 scale `log κ̄` of [`collection_integrals`](@ref).
+The ice and the air have the densities [`RIME_DENSITY_REFERENCE`](@ref).
 """
-function rime_density_point(params, vel, category, generator, logR, (logλ, w, ρ_rim, logρₐ, logm̄))
+function rime_density_point(params, vel, category, generator, logR, (logλ, w, logm̄))
     K = Val(length(logR))
+    ρ_rim = oftype(logλ, RIME_DENSITY_REFERENCE.ρ_rim)
+    logρₐ = log(oftype(logλ, RIME_DENSITY_REFERENCE.ρₐ))
     args = (params, vel, category, generator, logλ, w, ρ_rim, logρₐ, logm̄)
     log_impact = collection_integrals(args..., ())[3]
     r = collection_integrals(args..., ntuple(k -> -exp(log_impact - logR[k]), K))
@@ -33,7 +45,7 @@ end
 """
     collection_integrals(params, vel, category, generator, logλ, w, ρ_rim, logρₐ, logm̄, T°Cs)
 
-Return the collected rates of one liquid species by the ice of [`table_state`](@ref), without the freeze and shed partition.
+Return the collected rates of one liquid species by the ice of [`table_state`](@ref).
 
 The result is an `SVector` of
 1. the number rate per unit ice number and per unit liquid number [m³/s],
@@ -42,7 +54,7 @@ The result is an `SVector` of
 4. the rime volume rate per unit ice number and per unit liquid mass at each temperature of
    `T°Cs` [m⁶/(kg s)].
 
-The integrals are those of [`∫liquid_ice_collisions`](@ref) with the rule `generator`, with the
+The integrals are those of [`collected_liquid`](@ref) with the rule `generator`, with the
 rates of one ice particle of [`particle_collection`](@ref).
 
 # Arguments
@@ -99,10 +111,10 @@ function particle_collection(params, particles, liquid, T°Cs, generator)
         inner = D -> begin
             Δv = abs(v_i_at_Dᵢ - v_l(D))
             ∂ₜN = evalpoly(D, coeffs) * Δv * N′_l(D)
-            ∂ₜM = ∂ₜN * m_liq(D)
+            ∂ₜm = ∂ₜN * m_liq(D)
             log_κ = log(max(impact_scale(D, Δv), floatmin(Δv)))
-            B = ntuple(k -> ∂ₜM / rime_density_at(ρ′s[k], Δv, D), K)
-            return SA.SVector(∂ₜN, ∂ₜM, ∂ₜM * log_κ, B...)
+            B = ntuple(k -> ∂ₜm / rime_density_at(ρ′s[k], Δv, D), K)
+            return SA.SVector(∂ₜN, ∂ₜm, ∂ₜm * log_κ, B...)
         end
         return integrate(inner, crossing_integral_bounds(bounds_l, v_l, v_i_at_Dᵢ), generator)
     end
@@ -178,12 +190,9 @@ The rime density tables are read at `logR = log κ̄ - log|T - T_freeze|`, see
 end
 
 """
-    tabulated_collection(collision, rime_density, key, d, logT)
+    tabulated_collection(collision, rime_density, key, d, logT, ρn)
 
-Return the collected rates of one liquid species per unit ice number from its liquid-ice tables, without the partition.
-
-The result is a `NamedTuple` with the mass rate `M` [kg/s], the number rate `N` [1/s], the mean
-local rime density `ρ′` [kg/m³], and the `mass` and `logm̄` of [`liquid_table_scales`](@ref).
+Return the collected rates of one liquid species from its liquid-ice tables, a `NamedTuple` as in [`collected_liquid`](@ref).
 
 # Arguments
 - `collision`: the collision table of the species, see [`collision_point`](@ref)
@@ -191,68 +200,24 @@ local rime density `ρ′` [kg/m³], and the `mass` and `logm̄` of [`liquid_tab
 - `key`: the ice coordinates of [`ice_table_key`](@ref)
 - `d`: the size distribution of the liquid, a [`SD.SizeDistribution`](@ref)
 - `logT`: the temperature coordinate of [`table_log_temperature`](@ref)
+- `ρn`: number of the ice size distribution [1/m³]
 """
-@inline function tabulated_collection(collision, rime_density, key, d, logT)
+@inline function tabulated_collection(collision, rime_density, key, d, logT, ρn)
     (; present, logm̄, mass, number) = liquid_table_scales(d)
     (log_number, log_mass, log_impact) = lookup_or(present, 0, collision, key..., logm̄)
-    return (;
-        M = exp(log_mass) * mass,
-        N = exp(log_number) * number,
-        ρ′ = lookup_or(present, 1, rime_density, log_impact - logT, key..., logm̄)[1],
-        mass,
-        logm̄,
-        present,
-    )
+    (logλ, w) = key
+    ρ′ = lookup_or(present, 1, rime_density, log_impact - logT, logλ, w, logm̄)[1]
+    ∂ₜL_col = ρn * (exp(log_mass) * mass)
+    return (; ∂ₜN_col = ρn * (exp(log_number) * number), ∂ₜL_col, ∂ₜB_col = ∂ₜL_col / ρ′)
 end
 
-"""
-    ∫liquid_ice_collisions(d_c, d_r, aps, tps, vel, state::TabulatedP3State, ρₐ, T)
-
-Return the liquid-ice collision rates of [`∫liquid_ice_collisions`](@ref) from the tables, as an `SVector` in the same order.
-
-The collected rates come from [`tabulated_collection`](@ref), and the freeze and shed partition
-from [`tabulated_wet_set`](@ref). Above the freezing temperature every collected particle sheds,
-and below `T_freeze - L_f / cp_l` every one freezes.
-"""
-@inline function ∫liquid_ice_collisions(
-    d_c, d_r, aps, tps, vel, state::TabulatedP3State, ρₐ, T,
-)
+@inline function collected_liquid(d_c, d_r, vel, state::TabulatedP3State, ρₐ, T)
     (; particles, dist) = state
-    tables = state.integration
-    (; groups) = tables
+    (; groups) = state.integration
     key = ice_table_key(state, ρₐ)
-    (; heat, denom, T_frz) = max_freeze_rate_scalars(aps, tps, ρₐ, T)
     logT = table_log_temperature(T, particles.params.T_freeze)
-    cloud = tabulated_collection(groups.cloud_collision, groups.cloud_rime_density, key, d_c, logT)
-    rain = tabulated_collection(groups.rain_collision, groups.rain_rime_density, key, d_r, logT)
-    (a, b) = CO.ventilation_coefficients(particles.params.vent, aps)
-    A = 2 * (π * heat) / denom
-    ρn, M_c, M_r, N_c_col, N_r_col, B_c, B_r, c₁, c₂ = promote(
-        dist.ρn, cloud.M, rain.M, cloud.N, rain.N, cloud.M / cloud.ρ′, rain.M / rain.ρ′, A * a, A * b,
-    )
-    R = typeof(ρn)
-
-    # Above freezing everything sheds, and without a limit to the freezing nothing does
-    warm = primal_value(T) ≥ primal_value(T_frz)
-    partial = !warm & (primal_value(denom) > 0) & (primal_value(M_c + M_r) > 0)
-    wet =
-        partial ?
-        tabulated_wet_set(tables, state, key, (; cloud..., M = M_c), (; rain..., M = M_r), (c₁, c₂), logT) :
-        (;
-            cloud_frozen = M_c,
-            rain_frozen = M_r,
-            cloud_shed = zero(R),
-            rain_shed = zero(R),
-            cloud_rime = B_c,
-            rain_rime = B_r,
-        )
-    QCFRZ = ifelse(warm, zero(R), ρn * wet.cloud_frozen)
-    QRFRZ = ifelse(warm, zero(R), ρn * wet.rain_frozen)
-    QCSHD = ifelse(warm, ρn * M_c, ρn * wet.cloud_shed)
-    QRSHD = ifelse(warm, ρn * M_r, ρn * wet.rain_shed)
-    return SA.SVector(
-        QCFRZ, QCSHD, ρn * N_c_col,
-        QRFRZ, QRSHD, ρn * N_r_col,
-        ρn * M_c + ρn * M_r, ifelse(warm, zero(R), ρn * wet.cloud_rime), ifelse(warm, zero(R), ρn * wet.rain_rime),
+    return (;
+        cloud = tabulated_collection(groups.cloud_collision, groups.cloud_rime_density, key, d_c, logT, dist.ρn),
+        rain = tabulated_collection(groups.rain_collision, groups.rain_rime_density, key, d_r, logT, dist.ρn),
     )
 end

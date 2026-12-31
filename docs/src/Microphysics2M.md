@@ -553,6 +553,8 @@ with
   b_{vent} &= b_v 6^{-1/2-\beta_r/2} \Gamma(5/2+3\beta_r/2).
 \end{align}
 ```
+The ventilation integral also sets the heat that the raindrops lose while they freeze on ice,
+see [Collisions with liquid droplets](@ref P3-collisions).
 
 Evaporation removes raindrops in proportion to the rain mass, so the mean drop mass of the state stays the same:
 ```math

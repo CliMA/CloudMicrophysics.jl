@@ -15,6 +15,8 @@ They are the number and the mass of the droplets that freeze per unit time, whic
 - `N` and `L` are the number and the mass of the cloud droplets of the state.
 
 The rates are not zero above the freezing temperature, so the caller must apply them only below it.
+See [Immersion freezing](@ref P3-immersion-freezing).
+
 # Arguments
 - `aerosol`: aerosol parameters, [`CMP.DesertDust`](@ref), [`CMP.Illite`](@ref) or [`CMP.Kaolinite`](@ref)
 - `d_lcl`: size distribution of the cloud droplets, [`SD.SizeDistribution`](@ref)
@@ -72,8 +74,6 @@ end
     ice_melt(velocity_params, aps, tps, state, ρₐ, Tₐ)
 
 Compute the melting rates of ice content and number concentration.
-
-The rates are QIMLT in [MorrisonMilbrandt2015](@cite).
 
 # Arguments
  - `velocity_params`: [`CMP.Chen2022VelType`](@ref)

@@ -1308,11 +1308,7 @@ function test_gpu(FT)
             ice = (; logλ = 16, w = 5, ρ_rim = 3, logρₐ = 3),
             cloud_collision = (; logλ = 8, w = 3, ρ_rim = 2, logρₐ = 2, cloud_logm̄ = 4),
             rain_collision = (; logλ = 8, w = 3, ρ_rim = 2, logρₐ = 2, rain_logm̄ = 3),
-            rime_density = (; logλ = 4, w = 2, ρ_rim = 2, logρₐ = 2, cloud_logm̄ = 3, rain_logm̄ = 2, logR = 8),
-            wet_set = (;
-                logλ = 4, w = 3, ρ_rim = 2, logρₐ = 2, cloud_logm̄ = 3, rain_logm̄ = 2,
-                logD = 8, number_logit = 9, μ = 8,
-            ),
+            rime_density = (; logλ = 4, w = 2, cloud_logm̄ = 3, rain_logm̄ = 2, logR = 8),
         )
         mp_host = P3.with_tables(mp_2m_p3, Array; grid)
         mp_device = P3.with_tables(mp_2m_p3, ArrayType; grid)
