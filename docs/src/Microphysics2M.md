@@ -681,6 +681,41 @@ rain_SB2006 = CMP.ParticleCategory(CMP.Rain, Float64; terminal_velocity = CMP.SB
 TV.terminal_velocity(SD.SizeDistribution(rain_SB2006, (; L, N)), ρₐ)  # mean terminal velocities [m/s]
 ```
 
+#### Table of the mean terminal velocities
+
+The mean terminal velocities ``v_n`` and ``v_m`` of a category of drops depend only on two quantities:
+the mean particle mass ``\overline{m}``, which is within its limits, and the air density ``ρ_a``.
+For the raindrops, a [`VelocityTable`](@ref CloudMicrophysics.TerminalVelocities.VelocityTable)
+replaces the powers and exponentials of the closed form by one bilinear interpolation.
+It stores
+```math
+\begin{align}
+    \left(v_n \sqrt{ρ_a}, \; v_m \sqrt{ρ_a}\right)
+    \quad \text{on a uniform grid of} \quad \left(\ln \overline{m}, \; ρ_a^{1/4}\right).
+\end{align}
+```
+The factor ``\sqrt{ρ_a}`` removes most of the dependence on the air density.
+The fourth root places more points at low densities, where the velocities change fastest.
+Outside the density range of the table, the velocities are those at the nearest edge ``ρ_e``,
+times ``\sqrt{ρ_e / ρ_a}``.
+
+The keyword `points` sets the numbers of points in ``\overline{m}`` and ``ρ_a``, by default 64 × 24.
+The largest relative difference from the closed form decreases with the square of the point spacing.
+For all mean masses within the limits and ``ρ_a`` from 0.005 to 1.7 kg/m³, it is:
+
+| Points | Law of [Chen2022](@cite) | Law of [SeifertBeheng2006](@cite) |
+|:---------|:-------|:-------|
+| 32 × 12  | 0.53 % | 1.24 % |
+| 64 × 24  | 0.13 % | 0.31 % |
+| 128 × 48 | 0.03 % | 0.08 % |
+
+For the cloud droplets, use the closed form of the Stokes law, which has no power or exponential to replace.
+
+```@example categories
+table = TV.VelocityTable(rain)
+(; closed_form = TV.terminal_velocity(d, ρₐ), table = TV.terminal_velocity(d, ρₐ, table))
+```
+
 ## Additional 2-moment microphysics options
 
 The other autoconversion and accretion rates in the `Microphysics2M.jl` module

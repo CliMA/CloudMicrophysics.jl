@@ -180,6 +180,7 @@ Utilities.is_absent(::SizeDistributions.SizeDistribution)
 ```@docs
 TerminalVelocities
 TerminalVelocities.terminal_velocity
+TerminalVelocities.VelocityTable
 ```
 
 # Microphysics solvers

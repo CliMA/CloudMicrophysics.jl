@@ -228,6 +228,11 @@ end
     output[i] = (; S_KK2000, S_B1994, S_TC1980)
 end
 
+@kernel inbounds = true function test_velocity_table_kernel!(table, output, L, N, ρₐ)
+    i = @index(Global, Linear)
+    output[i] = TV.terminal_velocity(SD.SizeDistribution(table.category, (; L = L[i], N = N[i])), ρₐ[i], table)
+end
+
 function SB2006_2M_kernel(aps, tps, processes, (cloud, rain, rain_sb), qt, ql, qr, Nl, Nr, ρ, T)
     FT = eltype(aps)
     d_lcl = SD.SizeDistribution(cloud, (; L = ρ * ql, N = Nl))
@@ -934,6 +939,15 @@ function test_gpu(FT)
         TT.@test isapprox(rain_evap.dL_rai_dt, FT(-5.19547476e-5), rtol = 1e-6)
         # the number per kg of air, bounded by the mean drop mass m_min
         TT.@test isapprox(num_mass_limit, FT(5e-4 / 2.6e-10), rtol = 1e-5)
+
+        # a table gives the same mean terminal velocities on the device and on the host, also without rain
+        L, N, ρₐ = FT[0, 1e-6, 1e-4, 3e-3], FT[0, 1e2, 1e3, 1e4], FT[0.1, 0.4, 0.8, 1.2]
+        (; output, ndrange) = setup_output(length(L), @NamedTuple{v_n::FT, v_m::FT})
+        kernel! = test_velocity_table_kernel!(backend, work_groups)
+        kernel!(TV.VelocityTable(rain_2m, ArrayType), output, ArrayType(L), ArrayType(N), ArrayType(ρₐ); ndrange)
+        table = TV.VelocityTable(rain_2m)
+        host = map((L, N, ρₐ) -> TV.terminal_velocity(SD.SizeDistribution(rain_2m, (; L, N)), ρₐ, table), L, N, ρₐ)
+        TT.@test all(map((a, b) -> all(isapprox.(values(a), values(b); rtol = 1e-4)), Array(output), host))
     end
 
     TT.@testset "Common Kernels" begin

@@ -37,7 +37,7 @@ Before making changes that are externally visible or scientifically consequentia
 | `src/CloudDiagnostics.jl` | Radar reflectivity and effective radius diagnostics |
 | `src/LookupTables.jl` | Tables of any function on a uniform grid, read by multilinear interpolation |
 | `src/SizeDistributions.jl` | Size distributions of the particle categories, their moments and quantiles |
-| `src/TerminalVelocities.jl` | Mean terminal velocities of the cloud droplets and the raindrops |
+| `src/TerminalVelocities.jl` | Mean terminal velocities of the cloud droplets and the raindrops, in closed form and from a table |
 | `src/Quadrature.jl` | Gauss–Legendre and Chebyshev–Gauss quadrature rules |
 | `src/ThermodynamicsInterface.jl` | Thin wrapper around Thermodynamics.jl |
 | `src/Utilities.jl` | Numerical utilities (`clamp_to_nonneg`, `ϵ_numerics`) |

@@ -269,7 +269,14 @@ function rain_evaporation(
     evap::CMP.EvaporationSB2006, d_rai::SD.ExponentialDistribution, aps::CMP.AirProperties, tps::TDI.PS,
     q_tot, q_lcl, q_icl, q_rai, q_sno, ρ, T,
 )
+    # the early returns have the type of the rates
+    FT = UT.promote_typeof(
+        q_tot, q_lcl, q_icl, q_rai, q_sno, ρ, d_rai.N, T, evap.α, aps.ν_air, TDI.Rᵥ(tps), d_rai.particle.ρ,
+    )
+    none = (; dL_rai_dt = zero(FT), dN_rai_dt = zero(FT))
+    UT.is_absent(d_rai) && return none
     S = TDI.supersaturation_over_liquid(tps, q_tot, q_lcl + q_rai, q_icl + q_sno, ρ, T)
+    S ≥ 0 && return none
 
     G = CO.G_func_liquid(aps, tps, T)
     (; D_eq, F̄_v) = rain_ventilation(evap, d_rai, aps, ρ)
@@ -277,12 +284,7 @@ function rain_evaporation(
     # Mass rate of the bounded distribution with the number Ñ_r, and number rate at the mean drop mass of the state:
     #   ∂L_r/∂t = 2π G S ∫ D F_v(D) N′(D) dD = 2π G S Ñ_r D_eq F̄_v,   ∂N_r/∂t = (N_r / L_r) ∂L_r/∂t
     dL_rai_dt = 2 * (π * G * S * d_rai.Ñ * D_eq * F̄_v)  # `2π * G` would be a `Float64` also in `Float32`
-    dN_rai_dt = d_rai.N / max(d_rai.L, UT.ϵ_numerics(d_rai.L)) * dL_rai_dt
-
-    cond = UT.is_absent(d_rai) | (S ≥ 0)
-    dN_rai_dt = ifelse(cond, zero(dN_rai_dt), dN_rai_dt)
-    dL_rai_dt = ifelse(cond, zero(dL_rai_dt), dL_rai_dt)
-
+    dN_rai_dt = d_rai.N / d_rai.L * dL_rai_dt
     return (; dL_rai_dt, dN_rai_dt)
 end
 

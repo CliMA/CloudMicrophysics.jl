@@ -118,6 +118,34 @@ function test_ad_compatibility(FT)
         end
     end
 
+    @testset "rain_evaporation has derivatives with respect to its parameters ($FT)" begin
+        (; processes, air_properties, rain) = mp
+        # the evaporation rate for the density `ρw` of water and the latent heat of vaporization `LH_v0`
+        function rate(ρw, LH_v0, q_tot)
+            particle = CMP.SphericalParticle(; ρ = ρw, rain.particle.terminal_velocity)
+            category = CMP.ParticleCategory(particle, rain.shape, rain.limits)
+            d_rai = SD.SizeDistribution(category, (; L = FT(1e-4), N = FT(4e4)))
+            tps_LH = TDI.TD.Parameters.ThermodynamicsParameters(
+                promote((name === :LH_v0 ? LH_v0 : getproperty(tps, name) for name in fieldnames(typeof(tps)))...)...,
+            )
+            z = FT(0)
+            return CM2.rain_evaporation(
+                processes.evaporation, d_rai, air_properties, tps_LH, q_tot, z, z, FT(1e-4), z, FT(1), FT(288),
+            ).dL_rai_dt
+        end
+        (ρw, LH_v0) = (rain.particle.ρ, tps.LH_v0)
+        for q_tot in (FT(0.005), FT(0.02))  # subsaturated, and supersaturated with the early return
+            @test rate(D(ρw, 1), LH_v0, q_tot) isa FD.Dual
+            @test rate(ρw, D(LH_v0, 1), q_tot) isa FD.Dual
+        end
+        q_tot = FT(0.005)
+        (hρ, hL) = (FT(10), FT(2e4))
+        @test FD.derivative(ρ -> rate(ρ, LH_v0, q_tot), ρw) ≈
+              (rate(ρw + hρ, LH_v0, q_tot) - rate(ρw - hρ, LH_v0, q_tot)) / 2hρ rtol = 1e-2
+        @test FD.derivative(L -> rate(ρw, L, q_tot), LH_v0) ≈
+              (rate(ρw, LH_v0 + hL, q_tot) - rate(ρw, LH_v0 - hL, q_tot)) / 2hL rtol = 1e-2
+    end
+
     @testset "terminal velocity promotes mixed coefficient tuples ($FT)" begin
         # A Dual air or ice density makes only some Chen 2022 coefficients Dual
         vel = mp.ice.particle.terminal_velocity

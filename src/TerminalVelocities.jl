@@ -1,16 +1,24 @@
 """
     TerminalVelocities
 
-Mean terminal velocities of the cloud droplets and the raindrops, the terminal velocity law of a particle integrated over its size distribution.
+Mean terminal velocities of the cloud droplets and the raindrops.
+
+They are the means of the terminal velocity law of a particle over the size distribution.
+[`terminal_velocity`](@ref) evaluates them in closed form, or reads them from a [`VelocityTable`](@ref).
 """
 module TerminalVelocities
+
+import Adapt
+import DocStringExtensions: FIELDS
+import StaticArrays as SA
 
 import ..Utilities as UT
 import ..Parameters as CMP
 import ..Common as CO
 import ..SizeDistributions as SD
+import ..LookupTables: UniformTable, table_axis, lookup
 
-export terminal_velocity
+export terminal_velocity, VelocityTable
 
 """
     terminal_velocity(d, ρₐ)
@@ -67,6 +75,79 @@ end
     v₃_over_v₀ = map((b, c) -> (b + 1) * (b + 2) * (b + 3) / (6 * (1 + c * D_mean)^3), bi, ciu)
     v₃ = map(*, v₀, v₃_over_v₀)  # mass-weighted
     return (; v_n = max(0, sum(v₀)), v_m = max(0, sum(v₃)))
+end
+
+"""
+    VelocityTable{C, T}
+    VelocityTable(category, ArrayType = Array; points = (64, 24), ρₐ_bounds = (0.005, 1.7))
+
+A table of the number-weighted and the mass-weighted mean terminal velocities of the particles of `category`.
+
+[`terminal_velocity`](@ref)`(d, ρₐ, table)` reads it.
+It spans the mean particle masses between the limits of the category, and the air densities between `ρₐ_bounds`.
+The section [Table of the mean terminal velocities](@ref) gives its accuracy for three choices of `points`.
+
+# Arguments
+- `category`: [`CMP.ParticleCategory`](@ref CloudMicrophysics.Parameters.ParticleCategory), such as the raindrops
+- `ArrayType`: the array type of the table, such as `Array`
+
+# Keyword Arguments
+- `points`: number of points along the mean particle mass and along the air density
+- `ρₐ_bounds`: air densities at the ends of the table [kg/m³]
+
+# Fields
+$(FIELDS)
+"""
+struct VelocityTable{C <: CMP.ParticleCategory, T}
+    "Category of the particles"
+    category::C
+    "Values `v_n √ρₐ` and `v_m √ρₐ` at the coordinates `(log m̄, ρₐ^(1/4))`"
+    values::T
+end
+Adapt.@adapt_structure VelocityTable
+Base.broadcastable(table::VelocityTable) = tuple(table)
+
+function VelocityTable(
+    category::CMP.ParticleCategory,
+    ArrayType::Type{<:AbstractArray} = Array;
+    points = (64, 24),
+    ρₐ_bounds = (0.005, 1.7),
+)
+    FT = eltype(category)
+    (; m_min, m_max) = category.limits
+    axes = (table_axis(FT, log(m_min), log(m_max), points[1]), table_axis(FT, (ρₐ_bounds .^ (1 / 4))..., points[2]))
+    # The air density is the fourth power of the second coordinate
+    function scaled_velocities((logm̄, r))
+        d = SD.SizeDistribution(category, (; L = one(logm̄), N = exp(-logm̄)))
+        (; v_n, v_m) = terminal_velocity(d, r^4)
+        return SA.SVector(v_n, v_m) * r^2
+    end
+    return VelocityTable(category, UniformTable(scaled_velocities, axes, ArrayType))
+end
+
+"""
+    terminal_velocity(d, ρₐ, table::VelocityTable)
+
+Return the mean terminal velocities `(; v_n, v_m)` [m/s] of the particles `d` from the `table` of their category.
+
+Both are zero where the particles are absent.
+Outside the table, the velocities follow from those at its nearest end:
+- For a mean particle mass outside the table, they are those at the end.
+- For an air density `ρₐ` outside the table, they are those at the end `ρ_e`, times `√(ρ_e / ρₐ)`.
+
+`d` must be a distribution of the category of the table.
+If its particle or its shape has another type, the call throws a `MethodError`.
+It does not compare the limits of the mean particle mass.
+"""
+@inline function terminal_velocity(
+    d::SD.SizeDistribution{P, S}, ρₐ, (; values)::VelocityTable{<:CMP.ParticleCategory{P, S}},
+) where {P, S}
+    sqrt_ρₐ = sqrt(ρₐ)
+    (v_n, v_m) = lookup(values, log(d.m̄), sqrt(sqrt_ρₐ)) / sqrt_ρₐ
+    # A lookup takes the first point of an axis for a coordinate that is not a number
+    return map((; v_n, v_m)) do v
+        ifelse(UT.is_absent(d), zero(v), ifelse(isnan(d.m̄), oftype(v, NaN), v))
+    end
 end
 
 end # module TerminalVelocities

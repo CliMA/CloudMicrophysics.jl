@@ -396,6 +396,7 @@ function benchmark_test(FT)
     rain_sb = CMP.ParticleCategory(CMP.Rain, toml_dict; terminal_velocity = sb2006vel)
     d_rai_sb = SD.SizeDistribution(rain_sb, (; L = ρ_air * q_rai, N = N_rai))
     FallSpeeds = @NamedTuple{v_n::FT, v_m::FT}
+    bench_press(FallSpeeds, TV.terminal_velocity, (d_rai, ρ_air, TV.VelocityTable(rain_2m)), 200)
     bench_press(FallSpeeds, TV.terminal_velocity, (d_rai_sb, ρ_air), 700)
     bench_press(FallSpeeds, TV.terminal_velocity, (d_rai, ρ_air), 2200)
     bench_press(FallSpeeds, TV.terminal_velocity, (d_lcl, ρ_air), 2000)

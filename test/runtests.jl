@@ -36,6 +36,7 @@ TT.@testset "All tests" begin
     include("diagnostics/precipitation_susceptibility_tests.jl")
 
     # Shared helpers, parameters, distributions, and math utilities
+    include("common/velocity_tables_tests.jl")
     include("common/common_functions_tests.jl")
     include("common/common_types_tests.jl")
     include("common/parameter_name_maps_tests.jl")
