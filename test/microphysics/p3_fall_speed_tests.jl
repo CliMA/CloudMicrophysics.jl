@@ -60,6 +60,13 @@ function test_p3_fall_speeds(FT)
         st = P3.P3State(params, mp.ice.integration, FT(1e-4), FT(1e4), FT(2e-5), FT(2e-5 / 500))
         (; v_n, v_m) = @inferred P3.ice_terminal_velocities(mh, st, FT(1))
         @test 0 < v_n < v_m < 3
+        # the raindrops fall with the same law in the sedimentation and in the collisions with ice
+        slow_rain = Dict("Chen2022_table_B1_ai" => Dict("value" => toml["Chen2022_table_B1_ai"] ./ 2))
+        law = CMP.Chen2022VelType(CP.create_toml_dict(FT; override_file = slow_rain))
+        for with_ice in (false, true)
+            (; rain) = CMP.Microphysics2MParams(toml; with_ice, terminal_velocity = law)
+            @test rain.particle.terminal_velocity === law.rain !== chen.rain
+        end
     end
 end
 
@@ -74,13 +81,13 @@ function test_p3_mean_fall_speeds_mm2015()
         CMP.MitchellHeymsfield2005VelType(toml),
         CMP.Chen2022VelType(toml),
     )
-        V_m(F_rim, ρ_rim, D_m) =
+        v_m(F_rim, ρ_rim, D_m) =
             P3.ice_terminal_velocities(vel, state_at_D_m(params, quad, F_rim, ρ_rim, D_m), ρ).v_m
         # The ranges of their p. 294 at 600 hPa and -20 °C, with a margin of 20 percent
-        @test all(D -> 0.8 * 1.5 < V_m(0.2, 400.0, D) < 1.2 * 2, (2e-3, 3.5e-3, 5e-3, 7e-3))  # rimed snow
-        @test all(F -> all(D -> 0.8 * 1.5 < V_m(F, 400.0, D) < 1.2 * 3, (2e-3, 5e-3, 7e-3)), (0.5, 0.7))  # graupel
-        @test all(D -> V_m(0.99, 900.0, D) > 0.8 * 8, (5e-3, 7e-3))  # hail
-        @test all(D -> issorted([V_m(F, 400.0, D) for F in (0.0, 0.2, 0.5, 0.7, 0.99)]), (2e-3, 5e-3))
+        @test all(D -> 0.8 * 1.5 < v_m(0.2, 400.0, D) < 1.2 * 2, (2e-3, 3.5e-3, 5e-3, 7e-3))  # rimed snow
+        @test all(F -> all(D -> 0.8 * 1.5 < v_m(F, 400.0, D) < 1.2 * 3, (2e-3, 5e-3, 7e-3)), (0.5, 0.7))  # graupel
+        @test all(D -> v_m(0.99, 900.0, D) > 0.8 * 8, (5e-3, 7e-3))  # hail
+        @test all(D -> issorted([v_m(F, 400.0, D) for F in (0.0, 0.2, 0.5, 0.7, 0.99)]), (2e-3, 5e-3))
     end
 end
 

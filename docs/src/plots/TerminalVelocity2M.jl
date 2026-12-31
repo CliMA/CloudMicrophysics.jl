@@ -2,14 +2,15 @@ import CairoMakie as MK
 import Random
 
 import ClimaParams as CP
-import CloudMicrophysics.Microphysics2M as CM2
+import CloudMicrophysics.SizeDistributions as SD
+import CloudMicrophysics.TerminalVelocities as TV
 import CloudMicrophysics.Parameters as CMP
 
 FT = Float64
 
 const rain = CMP.Rain(FT)
-const SB2006 = CMP.SB2006(FT)
-const SB2006Vel = CMP.SB2006VelType(FT)
+# raindrops that fall with the law of Seifert and Beheng (2006)
+const rain_sb = CMP.ParticleCategory(CMP.Rain, FT; terminal_velocity = CMP.SB2006VelType(FT))
 
 ρ_air = 1.2
 # random q and N values for plotting vt vs. mean radius
@@ -23,8 +24,8 @@ r_mean =
 #! format: off
 
 # SB2006 terminal velocities for random combinations of q and N
-SB_rain_bN_rm = [CM2.rain_terminal_velocity(SB2006, SB2006Vel, q_rain_random[i], ρ_air, N_rain_random[i])[1] for i in 1:length(q_rain_random)]
-SB_rain_bM_rm = [CM2.rain_terminal_velocity(SB2006, SB2006Vel, q_rain_random[i], ρ_air, N_rain_random[i])[2] for i in 1:length(q_rain_random)]
+SB_rain_bN_rm = [TV.terminal_velocity(SD.SizeDistribution(rain_sb, (; L = ρ_air * q_rain_random[i], N = N_rain_random[i])), ρ_air).v_n for i in 1:length(q_rain_random)]
+SB_rain_bM_rm = [TV.terminal_velocity(SD.SizeDistribution(rain_sb, (; L = ρ_air * q_rain_random[i], N = N_rain_random[i])), ρ_air).v_m for i in 1:length(q_rain_random)]
 
 #! format: on
 

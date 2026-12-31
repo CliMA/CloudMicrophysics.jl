@@ -4,8 +4,8 @@ CurrentModule = CloudMicrophysics
 
 # P3 internals
 
-This page is a reference for the building blocks of the P3 functions on the [API](API.md) page, grouped by what they compute.
-Their names, arguments, and behavior can change without notice, so models should call the API functions instead.
+This page describes the building blocks of the P3 functions on the [API](API.md) page, grouped by what they compute.
+They can change in any release, so a host model should call the functions on the API page instead.
 
 ## Mass relation
 
@@ -148,12 +148,12 @@ P3Scheme.primal_value
 - A component that scales as a power of the coordinates is stored as its logarithm, with `logs`, so that the interpolation is accurate and the value stays positive.
 - With `inner = true`, the point function evaluates every point of the first axis at once and returns their values as an `SVector`, so that the points share the expensive part of the integral.
   The rime density tables evaluate the points of `logR` in this way, and the fraction tables those of [`P3Scheme.number_logit`](@ref).
-- The coordinates are uniform in the logarithm of a quantity that varies over orders of magnitude, `logλ`, `logρₐ`, `logx̄`, `logR` and `logD`.
+- The coordinates are uniform in the logarithm of a quantity that varies over orders of magnitude, `logλ`, `logρₐ`, `logm̄`, `logR` and `logD`.
 - The rime coordinate `w = 1 - √(1 - F_rim)` of [`P3Scheme.rime_coordinate`](@ref) replaces `F_rim`, because the particle properties change fastest near `F_rim = 1`.
 - [`P3Scheme.ice_table_key`](@ref) takes the primal value of `logλ`, so that a `ForwardDiff.Dual` state is differentiated through the other coordinates only, as in the quadrature.
 - [`P3Scheme.lookup`](@ref) moves a coordinate outside an axis to the nearest end of the axis.
 - The tables are in the float type of the parameters, and `Adapt` moves them to a device with the parameters.
-- The fingerprint of `P3Tables` hashes the parameters that the tables depend on, and the constructors of the parameters from a parameter dictionary check it, see [`P3Scheme.tables_are_current`](@ref).
+- The fingerprint of `P3Tables` hashes the parameters that the tables depend on, and the constructors of [`Parameters.Microphysics2MParams`](@ref) check it.
 
 ```@docs
 P3Scheme.rime_coordinate
@@ -174,10 +174,10 @@ A new table group needs
 
 ### Inverse slope table
 
-The tables use the slope ``λ`` as their coordinate, rather than the mean particle mass ``\bar{x} = L/N``.
+The tables use the slope ``λ`` as their coordinate, rather than the mean particle mass ``\bar{m} = L/\tilde{N}``.
 The shape parameter ``μ`` changes steeply in a narrow range of the mean mass, so a table on the mean mass would need many points there.
 The left panel shows the slope table at the rime density 400 kg/m³: the mean mass decreases monotonically with the slope, so the table has an inverse.
-The right panel shows the shape parameter against the mean mass, and the range where its slope against ``\log \bar{x}`` exceeds half of its largest value, in gray.
+The right panel shows the shape parameter against the mean mass, and the range where its slope against ``\log \bar{m}`` exceeds half of its largest value, in gray.
 
 ```@example
 include("plots/P3SlopeTable.jl")
@@ -211,7 +211,7 @@ P3Scheme.tabulated_ice_integrals
 ### Liquid-ice tables
 
 [`P3Scheme.collision_point`](@ref) evaluates the collected number and mass of cloud or rain per unit ice number and per unit liquid number or mass, on the four ice axes and the liquid mean mass, without the freeze and shed partition.
-A liquid size distribution is its number times a shape that depends only on its mean mass, see [`P3Scheme.liquid_table_scales`](@ref), so the collected rates per unit liquid number or mass depend on the liquid only through `logx̄`.
+A liquid size distribution is its number times a shape that depends only on its mean mass, see [`P3Scheme.liquid_table_scales`](@ref), so the collected rates per unit liquid number or mass depend on the liquid only through `logm̄`.
 The local rime density depends on the temperature through the ratio `Rᵢ` of the impact scale to the temperature, so [`P3Scheme.rime_density_point`](@ref) evaluates the mean rime density on the log of that ratio at the mean impact scale `log κ̄` of the collected mass.
 [`P3Scheme.tabulated_collection`](@ref) reads the tables for a state, at `logR = log κ̄ - log|T - T_freeze|`.
 

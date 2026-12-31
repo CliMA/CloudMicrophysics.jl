@@ -1,4 +1,4 @@
-import CloudMicrophysics.DistributionTools: size_distribution
+import CloudMicrophysics.SizeDistributions: size_distribution
 
 # Callable returned by `logN′ice`: evaluates `log(N′(D))` for a fixed distribution.
 # We store `λ = exp(logλ)` (computed once when the functor is built) rather than `logλ`
@@ -32,7 +32,7 @@ function logN′ice((; μ, logλ, logN₀))
     return P3LogNumberFunctor(promote(logN₀, μ, exp(logλ))...)
 end
 
-# Callable returned by `size_distribution`: `n(D) = exp(logN′(D))`.
+# Callable returned by `size_distribution`: `N′(D) = exp(logN′(D))`.
 struct P3SizeDistributionFunctor{F} <: Function
     logN′::F
 end
@@ -41,9 +41,9 @@ end
 """
     size_distribution(dist::P3Distribution)
 
-Return `n(D)`, the ice size distribution of the [`P3Distribution`](@ref) `dist` at diameter `D`.
+Return `N′(D)`, the ice size distribution of the [`P3Distribution`](@ref) `dist` at diameter `D`.
 """
-DT.size_distribution(dist::P3Distribution) = P3SizeDistributionFunctor(logN′ice(dist))
+SD.size_distribution(dist::P3Distribution) = P3SizeDistributionFunctor(logN′ice(dist))
 
 ### ------------------------------------------------ ###
 ### ----- Obtaining P3 distribution parameters ----- ###
@@ -142,8 +142,8 @@ Compute the shape parameter μ.
 get_μ((; a, b, c, μ_max)::CMP.SlopePowerLaw, logλ) = clamp(a * exp(logλ)^b - c, 0, μ_max)
 function get_μ((; a, b, c, μ_max, κ)::CMP.SmoothSlopePowerLaw, logλ)
     p = a * exp(logλ)^b - c
-    M₀ = LogExpFunctions.log1pexp(κ * p) / κ
-    return μ_max - LogExpFunctions.log1pexp(κ * (μ_max - M₀)) / κ
+    μ_nonneg = LogExpFunctions.log1pexp(κ * p) / κ  # a smooth `max(p, 0)`
+    return μ_max - LogExpFunctions.log1pexp(κ * (μ_max - μ_nonneg)) / κ  # a smooth `min(μ_nonneg, μ_max)`
 end
 get_μ((; μ)::CMP.SlopeConstant, logλ...) = μ
 
@@ -176,16 +176,17 @@ function logmass_gamma_moment(particles, μ, logλ; n = 0)
 end
 
 """
-    logLdivN(particles, logλ)
+    logLdivN(particles, logλ, [slope])
 
 Compute `log(L/N)` given the `particles` and `logλ`.
 
 # Arguments
 - `particles`: [`P3Particles`](@ref)
 - `logλ`: The log of the slope parameter [log(1/m)]
+- `slope`: The slope law, a [`CMP.SlopeLaw`](@ref). By default, that of the parameters of the `particles`.
 """
-function logLdivN(particles, logλ)
-    μ = get_μ(particles.params.slope, logλ)
+function logLdivN(particles, logλ, slope = particles.params.slope)
+    μ = get_μ(slope, logλ)
     logLdivN₀ = logmass_gamma_moment(particles, μ, logλ; n = 0)
     logNdivN₀ = loggamma_moment(μ, logλ; k = 0)
     return logLdivN₀ - logNdivN₀
@@ -317,8 +318,12 @@ function get_distribution_logλ(particles, ρq_ice, ρn_ice)
 
     # Two logs instead of the log of the ratio, which can underflow to zero in Float32
     target_log_LdN = log(ρq_ice) - log(ρn_ice)
+    return _solve_logλ(particles, particles.params.slope, target_log_LdN, lo, hi)
+end
 
-    shape_problem(logλ) = logLdivN(particles, logλ) - target_log_LdN
+# The `logλ` in `[lo, hi]` with the log mean particle mass `logm̄`, or the nearer bound
+function _solve_logλ(particles, slope, logm̄::FT, lo::FT, hi::FT) where {FT}
+    shape_problem(logλ) = logLdivN(particles, logλ, slope) - logm̄
     f_lo, f_hi = shape_problem(lo), shape_problem(hi)
     if !isfinite(f_lo) || !isfinite(f_hi) || f_lo * f_hi > 0
         return abs(f_lo) ≤ abs(f_hi) ? lo : hi

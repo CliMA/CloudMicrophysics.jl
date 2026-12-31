@@ -1,26 +1,30 @@
 """
-    het_ice_nucleation(aerosol, tps, q_lcl, N_lcl, RH, T, ρₐ)
+    het_ice_nucleation(aerosol, d_lcl, tps, RH, T)
 
-Calculate the ice nucleation rate from heterogeneous freezing due to some `aerosol`.
+Compute the rates of change `(; ∂ₜN_ice, ∂ₜL_ice)` of the ice number and the ice mass by immersion freezing of cloud droplets.
 
+`∂ₜN_ice` [1/m³/s] and `∂ₜL_ice` [kg/m³/s] are at least zero.
+They are the number and the mass of the droplets that freeze per unit time, which the cloud water loses:
+
+    ∂ₜN_ice = J A N,    ∂ₜL_ice = J A L
+
+- `J` is the nucleation rate coefficient of the `aerosol`, [`CM_HetIce.ABIFM_J`](@ref) [1/m²/s].
+  It depends on the difference between the water activity of the droplets, taken as `RH`, and that of ice at `T`.
+  Where it is not finite, both rates are zero.
+- `A = 10⁻¹⁰ m²` is the surface area of the aerosol in each droplet.
+- `N` and `L` are the number and the mass of the cloud droplets of the state.
+
+The rates are not zero above the freezing temperature, so the caller must apply them only below it.
 # Arguments
-  - `aerosol`: aerosol parameters (supported types: desert dust, illite, kaolinite)
-  - `tps`: thermodynamics parameters
-  - `q_lcl`: cloud liquid water specific content
-  - `N_lcl`: cloud droplet number concentration
-  - `RH`: relative humidity
-  - `T`: temperature
-  - `ρₐ`: air density
-
-# Returns
-- A `NamedTuple` with the fields:
-  - `dNdt`: ice number concentration change rate [m⁻³ s⁻¹]
-  - `dLdt`: ice content change rate [kg m⁻³ s⁻¹]
+- `aerosol`: aerosol parameters, [`CMP.DesertDust`](@ref), [`CMP.Illite`](@ref) or [`CMP.Kaolinite`](@ref)
+- `d_lcl`: size distribution of the cloud droplets, [`SD.SizeDistribution`](@ref)
+- `tps`: thermodynamics parameters
+- `RH`: relative humidity over liquid water, as a fraction [-]
+- `T`: temperature [K]
 """
 function het_ice_nucleation(
     aerosol::Union{CMP.DesertDust, CMP.Illite, CMP.Kaolinite},
-    tps::TDI.PS,
-    q_lcl, N_lcl, RH, T, ρₐ,
+    d_lcl, tps::TDI.PS, RH, T,
 )
     FT = eltype(tps)
     #TODO - Also consider rain freezing
@@ -38,10 +42,10 @@ function het_ice_nucleation(
     # the physical limit of an unresolvable state.
     JA_aer = ifelse(isfinite(J), J * A_aer, zero(J))
 
-    dNdt = max(0, JA_aer * N_lcl)
-    dLdt = max(0, JA_aer * q_lcl * ρₐ)
+    ∂ₜN_ice = max(0, JA_aer * d_lcl.N)
+    ∂ₜL_ice = max(0, JA_aer * d_lcl.L)
 
-    return (; dNdt, dLdt)
+    return (; ∂ₜN_ice, ∂ₜL_ice)
 end
 
 """

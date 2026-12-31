@@ -57,9 +57,10 @@ end
 
 function test_table_grid(FT)
     @testset "P3TableGrid bounds from the parameters" begin
-        ice = CMP.P3IceParams(CP.create_toml_dict(FT))
+        mp = CMP.Microphysics2MParams(CP.create_toml_dict(FT); with_ice = true)
+        ice = mp.ice
         params = ice.scheme
-        grid = P3.P3TableGrid(ice)
+        grid = P3.P3TableGrid(mp)
         (; slope, ice_axes, cloud_collision, rain_collision, cloud_rime_density, cloud_fraction, capacity) =
             (; grid.groups..., ice_axes = grid.groups.ice)
         @test all(a -> a isa P3.TableAxis{FT}, Iterators.flatten(values(grid.groups)))
@@ -73,20 +74,20 @@ function test_table_grid(FT)
         @test P3.get_distribution_logλ(rimed, P3.ice_mean_particle_mass_max(params), FT(1)) > ice_axes[1].lo
         @test cloud_collision[1].lo == ice_axes[1].lo == cloud_fraction[2].lo
         @test all(exp.((ice_axes[4].lo, ice_axes[4].hi)) .≈ (0.005, 1.7))
-        @test exp(cloud_collision[5].lo) ≈ ice.cloud_pdf.xc_min
-        @test exp(rain_collision[5].hi) ≈ ice.rain_pdf.xr_max
-        @test exp(rain_collision[5].lo) ≈ ice.rain_pdf.xr_min
+        @test exp(cloud_collision[5].lo) ≈ mp.cloud.limits.m_min
+        @test exp(rain_collision[5].hi) ≈ mp.rain.limits.m_max
+        @test exp(rain_collision[5].lo) ≈ mp.rain.limits.m_min
         @test cloud_rime_density[1].lo == -6 && cloud_rime_density[1].hi ≈ log(12) + 6
-        for (pdf, axis) in ((ice.cloud_pdf, cloud_collision[5]), (ice.rain_pdf, rain_collision[5]))
-            for logx̄ in P3.axis_points(axis), ρₐ in (0.05, 1.35)
-                (L, N) = P3.reference_liquid(pdf, exp(logx̄))
-                @test P3.liquid_table_scales(pdf, L, N, ρₐ).logx̄ ≈ logx̄ atol = 1e-5
+        for (pdf, axis) in ((mp.cloud, cloud_collision[5]), (mp.rain, rain_collision[5]))
+            for logm̄ in P3.axis_points(axis), ρₐ in (FT(0.05), FT(1.35))
+                (L, N) = (FT(1e-6) * ρₐ, FT(1e-6) * ρₐ / exp(logm̄))
+                @test P3.liquid_table_scales(SD.SizeDistribution(pdf, (; L, N))).logm̄ ≈ logm̄ atol = 1e-5
             end
             # mass without number has the largest mean mass
-            (L, _) = P3.reference_liquid(pdf, exp(axis.hi))
-            scales = P3.liquid_table_scales(pdf, L, zero(L), FT(1))
+            L = FT(1e-6)
+            scales = P3.liquid_table_scales(SD.SizeDistribution(pdf, (; L, N = zero(L))))
             @test scales.present
-            @test scales.logx̄ ≈ axis.hi atol = 1e-5
+            @test scales.logm̄ ≈ axis.hi atol = 1e-5
         end
         p = P3.liquid_ice_collision_quantile(FT)
         @test cloud_fraction[1].hi ≈ -cloud_fraction[1].lo ≈ log((1 - p) / p)
@@ -97,10 +98,8 @@ function test_table_grid(FT)
             @test capacity[1].lo ≤ P3.collision_logξ_lo(μ) - logλ + 1e-5
             @test P3.collision_logξ_hi(μ) - logλ ≤ capacity[1].hi + 1e-5
         end
-        @test P3.P3TableGrid(ice; slope = (; logλ = 32, w = 4, ρ_rim = 3)).groups.slope[3].n == 3
-        @test_throws ArgumentError P3.P3TableGrid(ice; liquid_ice = TEST_GRID.cloud_collision)
-        mp = CMP.Microphysics2MParams(CP.create_toml_dict(FT); with_ice = true)
-        @test P3.P3TableGrid(mp) == grid
+        @test P3.P3TableGrid(mp; slope = (; logλ = 32, w = 4, ρ_rim = 3)).groups.slope[3].n == 3
+        @test_throws ArgumentError P3.P3TableGrid(mp; liquid_ice = TEST_GRID.cloud_collision)
 
         @test_throws ArgumentError P3.liquid_mass_bounds(CMP.Rain(FT))
         @test_throws ArgumentError P3.P3TableGrid(CMP.Microphysics2MParams(CP.create_toml_dict(FT)))
@@ -111,9 +110,9 @@ function test_table_grid(FT)
     end
 end
 
-function test_table_construction(FT, ice, tables)
-    grid = P3.P3TableGrid(ice; TEST_GRID...)
-    groups = P3.table_groups(ice, grid, P3.GaussLegendre(FT, 16))
+function test_table_construction(FT, mp, tables)
+    grid = P3.P3TableGrid(mp; TEST_GRID...)
+    groups = P3.table_groups(mp, grid, P3.GaussLegendre(FT, 16))
 
     @testset "Point functions of the table groups" begin
         @test keys(groups) == keys(grid.groups)
@@ -129,43 +128,38 @@ function test_table_construction(FT, ice, tables)
     end
 
     @testset "Tables for the whole scheme" begin
-        @test P3.tables_are_current(ice) && P3.tables_are_current(P3.with_integration(ice, tables))
-        mp = CMP.Microphysics2MParams(CP.create_toml_dict(FT); with_ice = true)
         mp_tab = P3.with_tables(mp; grid = P3.P3TableGrid(mp; TINY_GRID...))
         @test mp_tab.ice.integration isa P3.P3Tables
-        @test mp_tab.warm_rain == mp.warm_rain && mp_tab.ice.scheme == mp.ice.scheme
-        @test P3.tables_are_current(mp_tab) && P3.tables_are_current(mp)
-        @test P3.tables_are_current(CMP.Microphysics2MParams(CP.create_toml_dict(FT)))
+        @test mp_tab.processes == mp.processes && mp_tab.ice.scheme == mp.ice.scheme
         @test_throws ArgumentError P3.with_tables(CMP.Microphysics2MParams(CP.create_toml_dict(FT)))
     end
 
     @testset "Tables of other parameters" begin
         toml = CP.create_toml_dict(FT)
-        @test CMP.P3IceParams(toml; integration = tables).integration === tables
         @test CMP.Microphysics2MParams(toml; with_ice = true, integration = tables).ice.integration === tables
         terminal_velocity = CMP.MitchellHeymsfield2005VelType(toml)
         @test_throws ArgumentError CMP.Microphysics2MParams(
             toml; with_ice = true, integration = tables, terminal_velocity,
         )
         other_toml = CP.create_toml_dict(FT; override_file = Dict("SB2006_raindrops_max_mass" => Dict("value" => 4e-6)))
-        @test_throws ArgumentError CMP.P3IceParams(other_toml; integration = tables)
-        @test_throws ArgumentError CMP.P3IceParams(
+        @test_throws ArgumentError CMP.Microphysics2MParams(other_toml; with_ice = true, integration = tables)
+        @test_throws ArgumentError CMP.Microphysics2MParams(
             CP.create_toml_dict(Float64 === FT ? Float32 : Float64);
+            with_ice = true,
             integration = tables,
         )
-        other = CMP.P3IceParams(other_toml)
-        @test !P3.tables_are_current(P3.with_integration(other, tables))
     end
 end
 
-function test_inverse_slope(FT, ice, tables)
+function test_inverse_slope(FT, mp, tables)
+    ice = mp.ice
     params = ice.scheme
     params64 = CMP.ParametersP3(CP.create_toml_dict(Float64))
     (; groups) = tables
 
     @testset "P3Tables type" begin
         @test eltype(tables) == FT
-        @test keys(groups) == keys(P3.P3TableGrid(ice).groups)
+        @test keys(groups) == keys(P3.P3TableGrid(mp).groups)
         @test all(t -> t isa P3.UniformTable && eltype(t) == FT, groups)
         @test groups.slope isa P3.UniformTable{FT, 3, 1}
         @test size(groups.slope.data) == (1, 128, 16, 16)
@@ -191,18 +185,18 @@ function test_inverse_slope(FT, ice, tables)
 
     @testset "Inverse slope table against the solve" begin
         states = sample_ice_states(params64, 2000)
-        tabulated(logx̄, F_rim, ρ_rim) =
+        tabulated(logm̄, F_rim, ρ_rim) =
             P3.tabulated_distribution_logλ(
                 groups.slope,
                 P3.P3Particles(params, FT(F_rim), FT(ρ_rim)),
-                FT(exp(logx̄)),
+                FT(exp(logm̄)),
                 FT(1),
             )
         errors = [abs(tabulated(s...) - reference_logλ(params64, s...)) for s in states]
         @test maximum(errors) < 3e-3
         @test sort(errors)[end - 19] < 1e-3
 
-        grid = P3.P3TableGrid(ice)
+        grid = P3.P3TableGrid(mp)
         logλs, ws, ρs = map(P3.axis_points, grid.groups.slope)
         for (k, j, l) in ((5, 1, 1), (40, 7, 3), (100, 16, 16), (127, 12, 9))
             particles = P3.P3Particles(params, FT(P3.rime_mass_fraction_at(ws[j])), FT(ρs[l]))
@@ -247,7 +241,8 @@ end
 # The elasticities `∂ log y / ∂ log x` of the outputs `f(x)` at `x`, with zero for a zero output
 elasticities(f, x) = FD.jacobian(f, x) .* x' ./ map(y -> iszero(y) ? one(y) : y, f(x))
 
-function test_ice_tables(FT, ice, tables)
+function test_ice_tables(FT, mp, tables)
+    ice = mp.ice
     params = ice.scheme
     vel = ice.terminal_velocity
     aps = CMP.AirProperties(FT)
@@ -259,7 +254,7 @@ function test_ice_tables(FT, ice, tables)
     end
 
     @testset "Ice tables at the grid points" begin
-        points = map(P3.axis_points, P3.P3TableGrid(ice; ice = TEST_ICE_AXES).groups.ice)
+        points = map(P3.axis_points, P3.P3TableGrid(mp; ice = TEST_ICE_AXES).groups.ice)
         rtol = FT === Float64 ? 1e-10 : 1e-4
         for (i, j, k, l) in ((1, 1, 1, 1), (20, 4, 2, 3), (40, 9, 5, 4), (63, 7, 3, 2))
             logλ, w, ρ_rim, logρₐ = points[1][i], points[2][j], points[3][k], points[4][l]
@@ -336,24 +331,27 @@ function test_ice_tables(FT, ice, tables)
     end
 end
 
-function test_liquid_ice_tables(FT, ice, tables)
+function test_liquid_ice_tables(FT, mp, tables)
+    ice = mp.ice
     params = ice.scheme
     vel = ice.terminal_velocity
     aps = CMP.AirProperties(FT)
     tps = TDI.TD.Parameters.ThermodynamicsParameters(FT)
-    (; cloud_pdf, rain_pdf) = ice
+    (; cloud, rain) = mp
     (; groups) = tables
-    ρw = cloud_pdf.ρw
-    m_liq(D) = ρw * CO.volume_sphere_D(D)
     ρq_ice, ρn_ice, ρq_rim, ρb_rim, ρₐ = FT(1e-4), FT(1e4), FT(5e-5), FT(1e-7), FT(0.8)
     L_c, N_c, L_r, N_r = FT(5e-4), FT(1e8), FT(1e-4), FT(1e4)
     st = P3.P3State(params, tables, ρq_ice, ρn_ice, ρq_rim, ρb_rim)
-    collide(st, T; velocity = vel, mass = m_liq, liquid = (L_c, N_c, L_r, N_r), ρₐ = ρₐ) =
-        P3.∫liquid_ice_collisions(cloud_pdf, rain_pdf, aps, tps, velocity, mass, st, liquid..., ρₐ, T)
+    collide(st, T; velocity = vel, liquid = (L_c, N_c, L_r, N_r), ρₐ = ρₐ) =
+        P3.∫liquid_ice_collisions(
+            SD.SizeDistribution(cloud, (; L = liquid[1], N = liquid[2])),
+            SD.SizeDistribution(rain, (; L = liquid[3], N = liquid[4])),
+            aps, tps, velocity, st, ρₐ, T,
+        )
     shed(r) = (r[2] + r[5]) / r[7]
 
     @testset "Liquid-ice tables against the quadrature" begin
-        q = collision_error_quantiles(ice, tables, 400)
+        q = collision_error_quantiles(mp, tables, 400)
         for name in (:cloud_mass, :rain_mass, :cloud_number, :rain_number, :frozen_mass, :rime_volume)
             @test q[name].median < 0.01
             @test q[name].p99 < 0.2
@@ -371,15 +369,15 @@ function test_liquid_ice_tables(FT, ice, tables)
     end
 
     @testset "Liquid-ice tables at the grid points" begin
-        grid = P3.P3TableGrid(ice; TEST_GRID...)
+        grid = P3.P3TableGrid(mp; TEST_GRID...)
         generator = P3.GaussLegendre(FT, 16)
         rtol = FT === Float64 ? 1e-10 : 1e-4
-        for (pdf, species) in ((cloud_pdf, :cloud), (rain_pdf, :rain))
+        for (category, species) in ((cloud, :cloud), (rain, :rain))
             collision = groups[Symbol(species, :_collision)]
             axes = grid.groups[Symbol(species, :_collision)]
             for (i, j, k, l, m) in ((1, 1, 1, 1, 1), (20, 4, 2, 3, 5), (48, 9, 4, 5, 4))
                 x = map((a, n) -> P3.axis_point(a, n), axes, (i, j, k, l, m))
-                rates = P3.collection_integrals(params, vel, pdf, generator, x..., ())
+                rates = P3.collection_integrals(params, vel, category, generator, x..., ())
                 (log_number, log_mass, log_impact) = P3.lookup(collision, FT.(x)...)
                 @test exp(log_number) ≈ rates[1] rtol = rtol
                 @test exp(log_mass) ≈ rates[2] rtol = rtol
@@ -388,8 +386,8 @@ function test_liquid_ice_tables(FT, ice, tables)
             (logR_axis, axes...) = grid.groups[Symbol(species, :_rime_density)]
             x = map((a, n) -> P3.axis_point(a, n), axes, (7, 2, 2, 1, 3))
             logR = P3.axis_point(logR_axis, 10)
-            log_impact = P3.collection_integrals(params, vel, pdf, generator, x..., ())[3]
-            rates = P3.collection_integrals(params, vel, pdf, generator, x..., (-exp(log_impact - logR),))
+            log_impact = P3.collection_integrals(params, vel, category, generator, x..., ())[3]
+            rates = P3.collection_integrals(params, vel, category, generator, x..., (-exp(log_impact - logR),))
             @test P3.lookup(groups[Symbol(species, :_rime_density)], FT.((logR, x...))...)[1] ≈ rates[2] / rates[4] rtol =
                 rtol
         end
@@ -423,7 +421,7 @@ function test_liquid_ice_tables(FT, ice, tables)
         end
         states = sample_collision_states(CMP.ParametersP3(CP.create_toml_dict(Float64)), 200)
         for s in states
-            r = collision_rates(ice, tables, (; s..., T = 273.15 + 5 * (s.T - 235) / 43)).r
+            r = collision_rates(mp, tables, (; s..., T = 273.15 + 5 * (s.T - 235) / 43)).r
             @test r[1] == r[4] == r[8] == r[9] == 0
             @test r[2] + r[5] ≈ r[7] rtol = 10eps(FT)
         end
@@ -454,12 +452,10 @@ function test_liquid_ice_tables(FT, ice, tables)
             small_ice = ThrowingVelocity(vel.small_ice.cutoff),
             large_ice = ThrowingVelocity(vel.large_ice.cutoff),
         )
-        throwing_mass(D) = error("a quadrature node was evaluated")
         sq = P3.P3State(params, ice.integration, ρq_ice, ρn_ice, ρq_rim, ρb_rim)
         @test_throws Exception collide(sq, FT(265); velocity = throwing)
-        @test_throws Exception collide(sq, FT(265); mass = throwing_mass)
         for T in (FT(255), FT(271), FT(275))
-            @test collide(st, T; velocity = throwing, mass = throwing_mass) == collide(st, T)
+            @test collide(st, T; velocity = throwing) == collide(st, T)
         end
     end
 
@@ -467,19 +463,26 @@ function test_liquid_ice_tables(FT, ice, tables)
         for T in (FT(255), FT(271), FT(275))
             @test (@inferred collide(st, T)) isa P3.SA.SVector{9, FT}
             @test (@inferred P3.bulk_liquid_ice_collision_sources(
-                cloud_pdf, rain_pdf, aps, tps, vel, st, L_c, N_c, L_r, N_r, ρₐ, T,
+                cloud, rain, aps, tps, vel, st, L_c, N_c, L_r, N_r, ρₐ, T,
             )).∂ₜB_rim isa FT
             @test (BT.@ballocated P3.∫liquid_ice_collisions(
-                $cloud_pdf, $rain_pdf, $aps, $tps, $vel, $m_liq, $st, $L_c, $N_c, $L_r, $N_r, $ρₐ, $T,
+                SD.SizeDistribution($cloud, (; L = $L_c, N = $N_c)),
+                SD.SizeDistribution($rain, (; L = $L_r, N = $N_r)),
+                $aps,
+                $tps,
+                $vel,
+                $st,
+                $ρₐ,
+                $T,
             ) samples = 1 evals = 1) == 0
             @test (BT.@ballocated P3.bulk_liquid_ice_collision_sources(
-                $cloud_pdf, $rain_pdf, $aps, $tps, $vel, $st, $L_c, $N_c, $L_r, $N_r, $ρₐ, $T,
+                $cloud, $rain, $aps, $tps, $vel, $st, $L_c, $N_c, $L_r, $N_r, $ρₐ, $T,
             ) samples = 1 evals = 1) == 0
         end
         dual(v) = FD.Dual(v, ntuple(_ -> one(FT), 4))
         st_d = P3.P3State(params, tables, dual.((ρq_ice, ρn_ice, ρq_rim, ρb_rim))...)
         args_d = dual.((L_c, N_c, L_r, N_r, ρₐ, FT(265)))
-        sources(st, args) = P3.bulk_liquid_ice_collision_sources(cloud_pdf, rain_pdf, aps, tps, vel, st, args...)
+        sources(st, args) = P3.bulk_liquid_ice_collision_sources(cloud, rain, aps, tps, vel, st, args...)
         @test (@inferred sources(st_d, args_d)).∂ₜB_rim isa FD.Dual
         @test (BT.@ballocated $sources($st_d, $args_d) samples = 1 evals = 1) == 0
     end
@@ -500,24 +503,23 @@ function test_liquid_ice_tables(FT, ice, tables)
         @test all(abs.(E_tab[5:6, :] - E_quad[5:6, :]) .≤ 0.05 .+ 0.4 .* abs.(E_quad[5:6, :]))
     end
 
-    @testset "Unsupported liquid size distributions" begin
-        unsupported = CMP.P3IceParams(; ice.scheme, ice.terminal_velocity, ice.cloud_pdf, rain_pdf = CMP.Rain(FT))
-        @test_throws ArgumentError P3.with_tables(unsupported; grid = P3.P3TableGrid(ice; TEST_GRID...))
+    @testset "Unsupported liquid categories" begin
+        @test_throws ArgumentError P3.liquid_mass_bounds(CMP.Rain(FT))
     end
 end
 
 @testset "P3 tables ($FT)" for FT in (Float64, Float32)
     test_uniform_table(FT)
     test_table_grid(FT)
-    ice = CMP.P3IceParams(CP.create_toml_dict(FT))
+    mp = CMP.Microphysics2MParams(CP.create_toml_dict(FT); with_ice = true)
     # The comparisons with the quadrature run in Float32 only, see #834
     grid = FT === Float32 ? TEST_GRID : TINY_GRID
-    tables = P3.with_tables(ice; grid = P3.P3TableGrid(ice; grid...)).integration
-    test_table_construction(FT, ice, tables)
+    tables = P3.with_tables(mp; grid = P3.P3TableGrid(mp; grid...)).ice.integration
+    test_table_construction(FT, mp, tables)
     if FT === Float32
-        test_inverse_slope(FT, ice, tables)
-        test_ice_tables(FT, ice, tables)
-        test_liquid_ice_tables(FT, ice, tables)
+        test_inverse_slope(FT, mp, tables)
+        test_ice_tables(FT, mp, tables)
+        test_liquid_ice_tables(FT, mp, tables)
     end
 end
 nothing

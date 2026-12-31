@@ -17,8 +17,8 @@ struct P3IceParticleVelocityFunctor{FT, VS, VL, S} <: Function
     particles::S
 end
 @inline function (f::P3IceParticleVelocityFunctor)(D)
-    D_v = solid_ice_diameter(f.particles, D)
-    vₜ = ifelse(D_v <= f.D_cutoff, f.v_term_small(D_v), f.v_term_large(D_v))
+    D_eq = solid_ice_diameter(f.particles, D)
+    vₜ = ifelse(D_eq <= f.D_cutoff, f.v_term_small(D_eq), f.v_term_large(D_eq))
     return vₜ * f.particles.params.aspect_ratio(f.particles, D)
 end
 
@@ -82,17 +82,17 @@ end
 @inline ice_particle_terminal_velocity(velocity_params::CMP.MitchellHeymsfield2005VelType, particles, ρₐ) =
     P3BestNumberVelocityFunctor(velocity_params, particles, ρₐ)
 
-# Integrand of `ice_terminal_velocities`: `(n, n v, n m, n m v)` at diameter `D`
+# Integrand of `ice_terminal_velocities`: `(N′, N′ v, N′ m, N′ m v)` at diameter `D`
 struct P3VelocityIntegrand{N, V, P} <: Function
-    n::N
+    N′::N
     v_term::V
     particles::P
 end
 @inline function (f::P3VelocityIntegrand)(D)
-    n = f.n(D)
+    N′ = f.N′(D)
     v = f.v_term(D)
     m = ice_mass(f.particles, D)
-    return SA.SVector(n, n * v, n * m, n * m * v)
+    return SA.SVector(N′, N′ * v, N′ * m, N′ * m * v)
 end
 
 """
@@ -102,8 +102,8 @@ Return the number- and mass-weighted mean terminal velocities of the ice size di
 
 The velocities are
 
-- `v_n = ∫ n(D) v(D) dD / ∫ n(D) dD`, the number-weighted velocity [m/s],
-- `v_m = ∫ n(D) m(D) v(D) dD / ∫ n(D) m(D) dD`, the mass-weighted velocity [m/s].
+- `v_n = ∫ N′(D) v(D) dD / ∫ N′(D) dD`, the number-weighted velocity [m/s],
+- `v_m = ∫ N′(D) m(D) v(D) dD / ∫ N′(D) m(D) dD`, the mass-weighted velocity [m/s].
 
 All four integrals come from one quadrature over the size distribution, so each velocity is a
 weighted mean of `v(D)` over the quadrature nodes. Both are zero without ice number.
@@ -122,8 +122,8 @@ weighted mean of `v(D)` over the quadrature nodes. Both are zero without ice num
 function ice_terminal_velocities(velocity_params, state, ρₐ; p = eltype(state)(1e-6))
     (; particles, integration, dist) = state
     v_term = ice_particle_terminal_velocity(velocity_params, particles, ρₐ)
-    n = DT.size_distribution(dist)
+    N′ = SD.size_distribution(dist)
     bnds = velocity_integral_bounds(particles, dist, v_term; p)
-    (∫n, ∫nv, ∫nm, ∫nmv) = integrate(P3VelocityIntegrand(n, v_term, particles), bnds, integration)
-    return (; v_n = UT.guarded_quotient(∫nv, ∫n), v_m = UT.guarded_quotient(∫nmv, ∫nm))
+    (∫N′, ∫N′v, ∫N′m, ∫N′mv) = integrate(P3VelocityIntegrand(N′, v_term, particles), bnds, integration)
+    return (; v_n = UT.guarded_quotient(∫N′v, ∫N′), v_m = UT.guarded_quotient(∫N′mv, ∫N′m))
 end

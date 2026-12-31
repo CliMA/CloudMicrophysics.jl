@@ -17,7 +17,7 @@ A `NamedTuple` of `(; dNdt)`, where:
 """
 @inline function ice_self_collection(vel, state, ρₐ)
     (; particles, integration, dist) = state
-    n_i = DT.size_distribution(dist)
+    N′_i = SD.size_distribution(dist)
     v_ice = ice_particle_terminal_velocity(vel, particles, ρₐ)
 
     p = eps(one(ρₐ))
@@ -26,7 +26,7 @@ A `NamedTuple` of `(; dNdt)`, where:
     function inner_integral(D_1)
         v1 = v_ice(D_1)
         r1 = r_eff_ice(particles, D_1)
-        # Volumetric collision rate integrand: E · K · |v₁ − v₂| · n(D₂)
+        # Volumetric collision rate integrand: E · K · |v₁ − v₂| · N′(D₂)
         # where E = 1 (collision efficiency),
         #       K = π (r₁ + r₂)² is the geometric collision cross-section,
         #       |v₁ − v₂| is the differential sedimentation speed,
@@ -35,12 +35,12 @@ A `NamedTuple` of `(; dNdt)`, where:
             v2 = v_ice(D_2)
             r2 = r_eff_ice(particles, D_2)
             K = π * (r1 + r2)^2                    # collision cross section
-            return K * abs(v1 - v2) * n_i(D_2)     # E = 1 implied
+            return K * abs(v1 - v2) * N′_i(D_2)     # E = 1 implied
         end
         # Integrate over D_2 ≥ D_1, so the triangle counts each unordered particle pair once.
         # The |v1 - v2| cusp at D_2 = D_1 is then an end point of the inner integral.
         rate_at_D1 = integrate(integrand, map(D -> max(D, D_1), ice_bounds), integration)
-        return rate_at_D1 * n_i(D_1)
+        return rate_at_D1 * N′_i(D_1)
     end
 
     total_rate = integrate(inner_integral, ice_bounds, integration)

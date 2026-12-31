@@ -19,15 +19,15 @@ ratio [`ϕᵢ`](@ref) of a particle.
     P3Particles(params, F_rim, ρ_rim)
 
 # Arguments
-- `params`: [`CMP.ParametersP3`](@ref)
+- `params`: [`CMP.ParametersP3`](@ref) or [`CMP.IceParticleLaw`](@ref)
 - `F_rim`: rime mass fraction [-]
 - `ρ_rim`: rime density [kg/m³]
 
 # Fields
 $(FIELDS)
 """
-struct P3Particles{FT, PARAMS <: CMP.ParametersP3}
-    "[`CMP.ParametersP3`](@ref) object"
+struct P3Particles{FT, PARAMS <: Union{CMP.ParametersP3, CMP.IceParticleLaw}}
+    "[`CMP.ParametersP3`](@ref) or [`CMP.IceParticleLaw`](@ref) object"
     params::PARAMS
     "Rime mass fraction"
     F_rim::FT
@@ -43,7 +43,7 @@ struct P3Particles{FT, PARAMS <: CMP.ParametersP3}
     D_cr::FT
 end
 
-function P3Particles(params::CMP.ParametersP3, F_rim, ρ_rim)
+function P3Particles(params::Union{CMP.ParametersP3, CMP.IceParticleLaw}, F_rim, ρ_rim)
     FT = UT.promote_typeof(F_rim, ρ_rim)
     (; mass, ρ_i) = params
     ρ_g = FT(get_ρ_g(mass, F_rim, ρ_rim))
@@ -229,10 +229,10 @@ and [`ice_mean_particle_mass_max`](@ref), the limits that [`bounded_ice_number`]
 - `ρn_ice`: ice number concentration [1/m³]
 """
 @inline function ice_moments_are_admissible(params, ρq_ice, ρn_ice)
-    x_min = ice_mean_particle_mass_min(params)
-    x_max = ice_mean_particle_mass_max(params)
+    m_min = ice_mean_particle_mass_min(params)
+    m_max = ice_mean_particle_mass_max(params)
     # Products instead of the mean mass, so no division by a vanishing number
-    return (ρq_ice > 0) & (ρn_ice > 0) & (ρn_ice * x_min <= ρq_ice) & (ρq_ice <= ρn_ice * x_max)
+    return (ρq_ice > 0) & (ρn_ice > 0) & (ρn_ice * m_min <= ρq_ice) & (ρq_ice <= ρn_ice * m_max)
 end
 
 """
@@ -264,9 +264,9 @@ Without ice mass or without ice number, the result is zero.
 """
 @inline function bounded_ice_number(params, ρq_ice, ρn_ice)
     FT = typeof(ρn_ice)
-    x_min = FT(ice_mean_particle_mass_min(params))
-    x_max = FT(ice_mean_particle_mass_max(params))
-    n_bounded = clamp(ρn_ice, ρq_ice / x_max, ρq_ice / x_min)
+    m_min = FT(ice_mean_particle_mass_min(params))
+    m_max = FT(ice_mean_particle_mass_max(params))
+    n_bounded = clamp(ρn_ice, ρq_ice / m_max, ρq_ice / m_min)
     # Compare primal values, since a dual number with zero value and nonzero partials exceeds zero
     present = (FD.value(ρq_ice) > 0) & (FD.value(ρn_ice) > 0)
     return ifelse(present, n_bounded, zero(FT))
@@ -378,11 +378,10 @@ julia> ρ_d = P3.get_ρ_d(mass, F_rim, ρ_rim)
 function get_ρ_d((; β_va), F_rim, ρ_rim)
     p = 1 / (3 - β_va)
     logFᵤ = log1p(-F_rim)            # = log(1 - F_rim)
-    φ₁ = exprel(logFᵤ, Val(1))
-    φ₁₋ₚ = exprel((1 - p) * logFᵤ, Val(1))
-    H = -p * exprel(-p * logFᵤ, Val(2)) - (1 - p) * exprel((1 - p) * logFᵤ, Val(2))
-    G = H - φ₁₋ₚ * φ₁
-    return -(ρ_rim * φ₁ * φ₁₋ₚ) / G
+    E₁(a) = exprel(a * logFᵤ, Val(1))
+    E₂(a) = exprel(a * logFᵤ, Val(2))
+    G = -p * E₂(-p) - (1 - p) * E₂(1 - p) - E₁(1 - p) * E₁(1)
+    return -(ρ_rim * E₁(1) * E₁(1 - p)) / G
 end
 
 """
@@ -650,27 +649,27 @@ See also [`maximum_dimension`](@ref) for the inverse.
 @inline solid_ice_diameter(particles, D) = cbrt(6 * ice_mass(particles, D) / (π * particles.params.ρ_i))
 
 """
-    maximum_dimension(particles, D_v)
+    maximum_dimension(particles, D_eq)
 
-Return the maximum dimension [m] of the ice particle with the mass of a solid ice sphere of diameter `D_v`.
+Return the maximum dimension [m] of the ice particle with the mass of a solid ice sphere of diameter `D_eq`.
 
 # Arguments
 - `particles`: [`P3Particles`](@ref)
-- `D_v`: diameter of the solid ice sphere [m]
+- `D_eq`: diameter of the solid ice sphere [m]
 
 See also [`solid_ice_diameter`](@ref) for the inverse.
 """
-@inline function maximum_dimension(particles, D_v)
+@inline function maximum_dimension(particles, D_eq)
     FT = eltype(particles)
     (; params, F_rim, ρ_g, D_th, D_gr, D_cr) = particles
     (; ρ_i) = params
     (; α_va, β_va) = params.mass
-    m = ρ_i * π / 6 * D_v^3
+    m = ρ_i * π / 6 * D_eq^3
     # The inverse of the mass law of each regime, see `ice_mass_coeffs`
     unrimed = (m / α_va)^(1 / β_va)
-    graupel = D_v * cbrt(ρ_i / ρ_g)
+    graupel = D_eq * cbrt(ρ_i / ρ_g)
     partially_rimed = (m * max(1 - F_rim, eps(FT)) / α_va)^(1 / β_va)
-    small, unrimed, graupel, partially_rimed = promote(D_v, unrimed, graupel, partially_rimed)
+    small, unrimed, graupel, partially_rimed = promote(D_eq, unrimed, graupel, partially_rimed)
     # The mass increases with the size, so the first regime that contains its own inverse holds the particle
     return ifelse(small < D_th, small,
         ifelse(isunrimed(particles) | (unrimed < D_gr), unrimed,

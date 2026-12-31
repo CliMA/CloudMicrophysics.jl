@@ -3,19 +3,19 @@ CairoMakie.activate!(type = "svg")
 
 import CloudMicrophysics.Parameters as CMP
 import CloudMicrophysics.P3Scheme as P3
-import CloudMicrophysics.Common as CO
-import CloudMicrophysics.DistributionTools as DT
+import CloudMicrophysics.SizeDistributions as SD
 import CloudMicrophysics.Microphysics2M as CM2
 import CloudMicrophysics.ThermodynamicsInterface as TDI
 FT = Float64
 
-ice = CMP.Microphysics2MParams(FT; with_ice = true).ice
+mp = CMP.Microphysics2MParams(FT; with_ice = true)
 aps = CMP.AirProperties(FT)
 tps = TDI.PS(FT)
 
 # The collected cloud and rain mass rates and the maximum freezing rate of one ice particle, against its
 # diameter, and the ends of the wet set, for a rimed ice population collecting cloud and some rain at -10 °C
-function wet_set_curves(ice, aps, tps)
+function wet_set_curves(mp, aps, tps)
+    ice = mp.ice
     vel = ice.terminal_velocity
     ρₐ, T = FT(1), FT(263.15)
     L_ice, N_ice, F_rim, ρ_rim = FT(1e-3), FT(1e3), FT(0.5), FT(500)
@@ -26,15 +26,21 @@ function wet_set_curves(ice, aps, tps)
     ∂ₜV = P3.volumetric_collision_rate_integrand(vel, particles, ρₐ)
     ρ′_rim = P3.compute_local_rime_density(vel, particles, ρₐ, T)
     ∂ₜM_max = P3.compute_max_freeze_rate(aps, tps, vel, particles, ρₐ, T)
-    m_liq(D) = ice.cloud_pdf.ρw * CO.volume_sphere_D(D)
     p = P3.liquid_ice_collision_quantile(FT)
     function collected(pdf, L, N)
-        n = DT.size_distribution(pdf, L / ρₐ, ρₐ, N)
-        bounds = CM2.get_size_distribution_bounds(pdf, L / ρₐ, ρₐ, N, p)
-        return P3.get_liquid_integrals(n, ∂ₜV, m_liq, ρ′_rim, bounds, ice.integration)
+        d = SD.SizeDistribution(pdf, (; L, N))
+        m_liq(D) = SD.particle_mass(pdf.particle, D)
+        return P3.get_liquid_integrals(
+            SD.size_distribution(d),
+            ∂ₜV,
+            m_liq,
+            ρ′_rim,
+            SD.diameter_bounds(d, p),
+            ice.integration,
+        )
     end
-    cloud = collected(ice.cloud_pdf, L_c, N_c)
-    rain = collected(ice.rain_pdf, L_r, N_r)
+    cloud = collected(mp.cloud, L_c, N_c)
+    rain = collected(mp.rain, L_r, N_r)
 
     bounds = P3.velocity_integral_bounds(particles, dist, P3.ice_particle_terminal_velocity(vel, particles, ρₐ); p)
     D_lo, D_hi = first(bounds), last(bounds)
@@ -42,7 +48,7 @@ function wet_set_curves(ice, aps, tps)
     Ds = exp.(range(log(D_lo), log(D_hi); length = 400))
     return (; Ds, u_c = [cloud(D)[2] for D in Ds], u_r = [rain(D)[2] for D in Ds], m = ∂ₜM_max.(Ds), D_wet)
 end
-(; Ds, u_c, u_r, m, D_wet) = wet_set_curves(ice, aps, tps)
+(; Ds, u_c, u_r, m, D_wet) = wet_set_curves(mp, aps, tps)
 
 fig = Makie.with_theme(Makie.theme_minimal()) do
     fig = Makie.Figure(size = (600, 380), figure_padding = 20)
