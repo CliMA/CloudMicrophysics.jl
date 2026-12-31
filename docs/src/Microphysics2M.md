@@ -379,7 +379,7 @@ The rate of change of rain specific content by autoconversion is finally express
 ``` math
 \begin{equation}
   \left. \frac{∂q_{rai}}{∂t} \right|_\text{acnv}
-  = \frac{k_{cc}}{20 \; x^* \; ρ} \frac{(ν+2)(ν+4)}{(ν+1)^2} (q_{lcl} ρ)^2 \overline{x}_c^2 \left(1+\frac{ϕ_\text{acnv}(τ)}{1-τ^2}\right)\frac{ρ_0}{ρ},
+  = \frac{k_{cc}}{20 \; x^* \; ρ} \frac{(ν+2)(ν+4)}{(ν+1)^2} (q_{lcl} ρ)^2 \overline{x}_c^2 \left(1+\frac{ϕ_\text{acnv}(τ)}{(1-τ)^2}\right)\frac{ρ_0}{ρ},
 \end{equation}
 ```
 where:
@@ -561,7 +561,7 @@ where ``\Delta \overline{D}_r = \overline{D}_r - \overline{D}_{eq}`` with ``\ove
     \begin{cases}
     -1, \quad & \overline{D}_r < \overline{D}_{threshold},\\
     k_{br} \Delta \overline{D}_r, \quad & \overline{D}_{threshold} < \overline{D}_r < \overline{D}_{eq},\\
-    2 (exp(\kappa_{br} \Delta \overline{D}_r) -1), \quad & \overline{D}_{eq} < \overline{D}_r.
+    \exp(\kappa_{br} \Delta \overline{D}_r) - 1, \quad & \overline{D}_{eq} < \overline{D}_r.
     \end{cases}
   \end{align}
 ```
@@ -576,8 +576,9 @@ The default free parameter values are:
 |``\overline{D}_{eq}``       | ``0.9 \times 10^{-3}  \, m``        |
 
 !!! note
-    In the paper for ``\overline{D}_{eq} < \overline{D}_r`` the equation ``\Phi_{br}(\Delta \overline{D}_r) = 2 exp(\kappa_{br} \Delta \overline{D}_r) -1`` is given. This equation seems to be missing parentheses, as the equation must be continuous at ``\Delta \overline{D}_r = 0`` as shown in Fig. 2 of the paper.
-    TODO: the implementation currently uses ``exp(\kappa_{br} \Delta \overline{D}_r) - 1``, without the factor of 2. Both forms are continuous at ``\Delta \overline{D}_r = 0`` but differ by a factor of 2 in the breakup rate; this discrepancy between the docs and the code remains to be resolved.
+    [SeifertBeheng2006](@citet) print ``\Phi_{br}(\Delta \overline{D}_r) = 2 \exp(\kappa_{br} \Delta \overline{D}_r) - 1`` for ``\overline{D}_{eq} < \overline{D}_r``.
+    This form jumps from 0 to 1 at ``\Delta \overline{D}_r = 0``, although their Fig. 2 shows a continuous function.
+    The implementation omits the factor of 2, so that the function is continuous.
 
 ### Rain evaporation
 
