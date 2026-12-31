@@ -48,6 +48,34 @@ function test_ad_compatibility(FT)
         @test FD.value(st0.particles.D_gr) == FT(Inf) && FD.value(st0.particles.D_cr) == FT(Inf)
     end
 
+    @testset "unrimed ice keeps its value with a derivative in the rime ($FT)" begin
+        aps = CMP.AirProperties(FT)
+        vel = mp.ice.terminal_velocity
+        ρₐ = FT(0.8)
+        rates(st) = (;
+            P3.ice_terminal_velocities(vel, st, ρₐ)...,
+            self_collection = P3.ice_self_collection(vel, st, ρₐ).dNdt,
+            melt = P3.ice_melt(vel, aps, tps, st, ρₐ, FT(275)).dLdt,
+        )
+        for (ρq_ice, ρn_ice) in ((1e-4, 1e4), (1e-3, 1e4), (1e-6, 1e5))
+            st = P3.P3State(p3, quad, FT(ρq_ice), FT(ρn_ice), FT(0), FT(0))
+            for (∂q_rim, ∂b_rim) in ((1, 0), (-1, 0), (0, 1), (1, 1))
+                std = P3.P3State(p3, quad, D(ρq_ice, 0), D(ρn_ice, 0), D(0, ∂q_rim), D(0, ∂b_rim))
+                @test P3.isunrimed(std.particles)
+                @test FD.value(std.particles.D_gr) == FD.value(std.particles.D_cr) == Inf
+                @test std.dist.logλ == st.dist.logλ
+                for diameter in (FT(1e-5), FT(1e-3))
+                    @test FD.value(P3.ice_mass(std.particles, diameter)) == P3.ice_mass(st.particles, diameter)
+                    @test FD.value(P3.ice_area(std.particles, diameter)) == P3.ice_area(st.particles, diameter)
+                end
+                for (rate_dual, rate) in zip(rates(std), rates(st))
+                    @test FD.value(rate_dual) ≈ rate rtol = 8 * eps(FT)
+                    @test all(isfinite, FD.partials(rate_dual))
+                end
+            end
+        end
+    end
+
     @testset "regularised ratios stay NaN-free across tiny denominators ($FT)" begin
         # The regularised ratios must stay differentiable as the denominator
         # approaches zero, where the presence test switches. Sweep denominators

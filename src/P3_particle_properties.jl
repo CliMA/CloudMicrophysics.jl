@@ -48,8 +48,10 @@ function P3Particles(params::CMP.ParametersP3, F_rim, ρ_rim)
     (; mass, ρ_i) = params
     ρ_g = FT(get_ρ_g(mass, F_rim, ρ_rim))
     D_th = FT(get_D_th(mass, ρ_i))
-    D_gr = FT(ifelse(iszero(F_rim), FT(Inf), get_D_gr(mass, ρ_g)))
-    D_cr = FT(ifelse(iszero(F_rim), FT(Inf), get_D_cr(mass, F_rim, ρ_g)))
+    # `iszero` is false for a dual number with the value zero and a derivative
+    unrimed = iszero(FD.value(F_rim))
+    D_gr = FT(ifelse(unrimed, FT(Inf), get_D_gr(mass, ρ_g)))
+    D_cr = FT(ifelse(unrimed, FT(Inf), get_D_cr(mass, F_rim, ρ_g)))
     return P3Particles(params, FT(F_rim), FT(ρ_rim), ρ_g, D_th, D_gr, D_cr)
 end
 
@@ -298,7 +300,7 @@ Return `true` if the particle is unrimed, i.e. `F_rim = 0`.
 # Arguments
 - `particles`: [`P3Particles`](@ref)
 """
-isunrimed(particles) = iszero(particles.F_rim)
+isunrimed(particles) = iszero(FD.value(particles.F_rim))
 
 @inline exprel1(x) = expm1(x) / x            # exprel₁ = (exp(x)-1)/x
 @inline _exprel2(x) = (expm1(x) - x) / (x * x)
@@ -524,12 +526,12 @@ The five values are positional, in the order above. They are promoted to a
 common type so the selection is concretely typed.
 """
 @inline function regime_value(particles, D, small, unrimed, dense_rimed, graupel, partially_rimed)
-    (; F_rim, D_th, D_gr, D_cr) = particles
+    (; D_th, D_gr, D_cr) = particles
     small, unrimed, dense_rimed, graupel, partially_rimed =
         promote(small, unrimed, dense_rimed, graupel, partially_rimed)
     #! format: off
     return ifelse(D < D_th,      small,             # small spherical ice
-           ifelse(iszero(F_rim), unrimed,           # large nonspherical unrimed ice
+           ifelse(isunrimed(particles), unrimed,    # large nonspherical unrimed ice
            ifelse(D < D_gr,      dense_rimed,       # dense nonspherical rimed ice
            ifelse(D < D_cr,      graupel,           # graupel (rimed)
                                  partially_rimed,   # partially rimed ice
@@ -671,7 +673,7 @@ See also [`solid_ice_diameter`](@ref) for the inverse.
     small, unrimed, graupel, partially_rimed = promote(D_v, unrimed, graupel, partially_rimed)
     # The mass increases with the size, so the first regime that contains its own inverse holds the particle
     return ifelse(small < D_th, small,
-        ifelse(iszero(F_rim) | (unrimed < D_gr), unrimed,
+        ifelse(isunrimed(particles) | (unrimed < D_gr), unrimed,
             ifelse(graupel < D_cr, graupel, partially_rimed)))
 end
 
