@@ -171,6 +171,37 @@ function test_direction_dependent_ice_timescale(FT)
         @test jv.D_lcl > 0
         @test -jv.Δq_lcl ≈ q_trace.q_lcl / τ_lcl * FT(1) rtol = FT(0.05)
     end
+
+    @testset "trace condensate of one phase leaves the other phase unchanged ($FT)" begin
+        # In air subsaturated over both phases, the trace is of the phase with the higher saturation:
+        # cloud liquid below freezing, cloud ice above. Evaporation at the rate `|δ|/(τ Γ)` would bring
+        # the vapor above the saturation of the other phase; the pool of the trace bounds the rate.
+        for option in (CMP.ConstantTimescale(), CMP.TemperatureDependent()),
+            T in (FT(248), FT(276)),
+            Δt in (10, 60, 300)
+
+            mp = params_1m_vapor_only(FT; cloud_ice_formation = option, cloud_ice_melt = nothing, snow_melt = nothing)
+            q_cloud = FT(1.5e-4)
+            below_freezing = T < TDI.T_freeze(tps)
+            with_trace(x) =
+                below_freezing ? MS.Condensates1M{FT}(x, q_cloud, 0, 0) : MS.Condensates1M{FT}(q_cloud, x, 0, 0)
+            cloud(q) = below_freezing ? q.q_icl : q.q_lcl
+            q_sat = min(
+                TDI.saturation_vapor_specific_content_over_liquid(tps, T, ρ),
+                TDI.saturation_vapor_specific_content_over_ice(tps, T, ρ),
+            )
+            step(q) = MS.coupled_step(
+                sm, constraint, mp, tps, ρ, T, zero(FT), FT(0.75) * q_sat + sum(q), q, zero(q), zero(q), FT(Δt),
+            )
+            q_new = cloud(step(with_trace(0)).q_new)
+            @test q_new < q_cloud
+            # The change is linear in the trace, which exchanges vapor at the rate `x / τ` over the step.
+            τ = mp.process_params.cloud_liquid_formation.τ_relax
+            for x in FT.((1e-20, 1e-12, 1e-8))
+                @test cloud(step(with_trace(x)).q_new) ≈ q_new atol = Δt / τ * x + 100 * eps(FT) * q_cloud
+            end
+        end
+    end
 end
 
 @testset "1M joint relaxation: direction-dependent cloud ice timescale" begin

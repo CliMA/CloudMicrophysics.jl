@@ -148,19 +148,20 @@ secondary phase's latent heat on the primary saturation. `A` is the Wegener-Berg
 drive (liquid evaporating while ice deposits). `δ_p` is time-averaged exactly over the step
 (`_averaged_excess`) and the transfers are `Δq_k = c_k δ̄_k Δt`, with sinks clamped to their
 pools `pool`: the species, or for a cell with a sedimentation inflow the mass of each species
-that the step can remove. For a phase that is a sink at the start of the step and on
-average, the coefficient is lowered to the scheme's pool-bounded rate per unit excess,
-`min(c_k, S_k/δ_k)`, and the averages are evaluated again, so a thin cloud in dry air
-evaporates at the scheme's rate `S_k` for `Δt ≪ τ` instead of at `|δ_k|/(τ Γ)`. Where the
-cloud ice or snow term is `sink_only`, its coefficient is set to zero when the averaged excess
-over ice is positive, so it only sublimates. Where the timescales of deposition and of
-sublimation of cloud ice differ (`τ_reverse` of its [`VaporRelaxation`](@ref)) and the averaged
-excess over ice has the other sign than the initial one, the coefficient is that of the
-direction of the averaged excess. The saturation difference and the `Γ`, `κ` factors are held
-at their start-of-step values (as in MM15); as in P3, pools are not tracked within the
-step: the exponential solve shares each pool among its sinks and a Γ-consistent vapor check on
-the solved state (`_vapor_limiter_α`) removes any deposition that an exhausted pool
-could not feed.
+that the step can remove. For a phase that is a sink at the start of the step, the coefficient
+is lowered to the scheme's pool-bounded rate per unit excess, `min(c_k, S_k/δ_k)`, so a thin
+cloud in dry air evaporates at the scheme's rate `S_k` for `Δt ≪ τ` instead of at
+`|δ_k|/(τ Γ)`, and the effect of this evaporation on the other phase vanishes with the pool.
+Where the averaged excess over the phase turns positive, the phase keeps the full coefficient
+`c_k`, and the averages are evaluated again. Where the cloud ice or snow term is `sink_only`,
+its coefficient is set to zero when the averaged excess over ice is positive, so it only
+sublimates. Where the timescales of deposition and of sublimation of cloud ice differ
+(`τ_reverse` of its [`VaporRelaxation`](@ref)) and the averaged excess over ice has the other
+sign than the initial one, the coefficient is that of the direction of the averaged excess. The
+saturation difference and the `Γ`, `κ` factors are held at their start-of-step values (as in
+MM15); as in P3, pools are not tracked within the step: the exponential solve shares each pool
+among its sinks and a Γ-consistent vapor check on the solved state (`_vapor_limiter_α`) removes
+any deposition that an exhausted pool could not feed.
 
 Returns the transfers `(; Δq_lcl, Δq_rai, Δq_icl, Δq_sno)` [kg/kg over the step,
 positive = vapor → condensate], the largest decays `(; D_lcl, D_rai, D_icl, D_sno)` [1/s] of
@@ -186,23 +187,23 @@ corresponding `Γ_min`, and the round-off tolerance `q_tol` used for the excesse
     c_i = _relaxation_coefficient(S_i, src.S_phase_change_vap_icl.τ, Γᵢ_rate, δᵢ, q_tol)
     c_r = _ratio_coefficient(S_r, δₗ, q_tol)
     c_s = _ratio_coefficient(S_s, δᵢ, q_tol)
-    (δ̄ₗ, δ̄ᵢ) = _joint_averaged_excesses(c_l, c_r, c_i, c_s, Γₗ, Γᵢ, κ_il, κ_li, δₗ, δᵢ, Δs, Δt)
-    # pool-bounded evaporation and sublimation: when the scheme bounds the rate by the pool (S = -q/τ
-    # instead of δ/(τΓ)), a phase that is a sink at the start of the step and on average keeps the
-    # scheme's rate per unit excess, min(c, S/δ), and the averages are evaluated again; a phase whose
-    # averaged excess turns positive (pool exhausted, deposition starting) is not bounded
+    # Pool-bounded evaporation and sublimation: where the scheme bounds the rate of a sink by the pool (S = -q/τ
+    # instead of δ/(τΓ)), the phase has the scheme's rate per unit excess, min(c, S/δ). The first averages include
+    # the bound, so that a cloud too thin to supply the vapor does not reverse the averaged excess over the other
+    # phase. A phase whose averaged excess turns positive (pool exhausted, deposition starting) is not bounded.
     FT = typeof(δₗ)
+    c_bounded_l = ifelse(δₗ < -q_tol, min(c_l, max(S_l / min(δₗ, -q_tol), zero(FT))), c_l)
+    c_bounded_i = ifelse(δᵢ < -q_tol, min(c_i, max(S_i / min(δᵢ, -q_tol), zero(FT))), c_i)
+    (δ̄ₗ, δ̄ᵢ) = _joint_averaged_excesses(c_bounded_l, c_r, c_bounded_i, c_s, Γₗ, Γᵢ, κ_il, κ_li, δₗ, δᵢ, Δs, Δt)
     sink_l = (δₗ < -q_tol) & (δ̄ₗ < zero(FT))
     sink_i = (δᵢ < -q_tol) & (δ̄ᵢ < zero(FT))
-    c_bounded_l = max(S_l / min(δₗ, -q_tol), zero(FT))
-    c_bounded_i = max(S_i / min(δᵢ, -q_tol), zero(FT))
     # Where the scheme does not bound the rate by the pool, `S/δ = c` to rounding. The relative margin `√eps`
     # keeps such a sink, and a `ForwardDiff.Dual` that compares its partials at equal values, out of the bound.
     margin = one(FT) - sqrt(eps(FT))
     bounded_l = sink_l & (c_bounded_l < margin * c_l)
     bounded_i = sink_i & (c_bounded_i < margin * c_i)
-    c_l = ifelse(sink_l, min(c_l, c_bounded_l), c_l)
-    c_i = ifelse(sink_i, min(c_i, c_bounded_i), c_i)
+    c_l = ifelse(sink_l, c_bounded_l, c_l)
+    c_i = ifelse(sink_i, c_bounded_i, c_i)
     # A cloud ice relaxation whose averaged excess has the other sign than its initial excess takes the timescale
     # of the other direction: where cloud liquid evaporates into air that is subsaturated over ice, the vapor ends
     # above ice saturation, and the ice grows with its deposition timescale.
