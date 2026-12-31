@@ -573,13 +573,14 @@ thermodynamics of `constraint`. The step is taken once per call.
 
     | $n$ | `FixedDensityEnergy` | `FixedPressureEnthalpy` |
     |:--- |:--- |:--- |
-    | 1 | 0.039, 0.115, 1.39 | 0.037, 0.088, 0.960 |
-    | 2 | 0.019, 0.040, 0.337 | 0.019, 0.042, 0.572 |
-    | 4 | 0.010, 0.018, 0.091 | 0.009, 0.019, 0.181 |
+    | 1 | 0.0315, 0.103, 1.10 | 0.0372, 0.0823, 0.873 |
+    | 2 | 0.0167, 0.0399, 0.374 | 0.0194, 0.0397, 0.461 |
+    | 4 | 0.00816, 0.0171, 0.0894 | 0.00854, 0.0179, 0.143 |
 
-    The largest errors are those of the snow that melts at 70% relative humidity 0.5 K above
-    freezing in a step of 60 s or more: the evaporation cools the cell below freezing within the
-    step, where the collected rain freezes, and one step holds the rates of its start.
+    The largest one-step errors occur in melting snow at 70% relative humidity, 0.5 K above
+    freezing. Evaporation and sublimation cool the cell below freezing within a step of 60 s or
+    300 s. The reference then freezes collected rain, but a single step uses the initial
+    temperature to decide whether rain freezes.
 
     The same statistics over 200 cells spread over densities of 0.3 to 1.3 kg/m³, temperatures of
     235 K to 300 K, relative humidities of 50% to 110%, species of $10^{-7}$ to $10^{-3}$ kg/kg,
@@ -589,33 +590,29 @@ thermodynamics of `constraint`. The step is taken once per call.
 
     | $n$ | `FixedDensityEnergy` | `FixedPressureEnthalpy` |
     |:--- |:--- |:--- |
-    | 1 | 0.144, 0.244, 3.19 | 0.128, 0.244, 3.39 |
-    | 2 | 0.045, 0.112, 2.33 | 0.044, 0.112, 2.16 |
-    | 4 | 0.019, 0.058, 1.00 | 0.019, 0.055, 0.98 |
+    | 1 | 0.122, 0.213, 1.63 | 0.112, 0.211, 1.63 |
+    | 2 | 0.0361, 0.0725, 0.674 | 0.0356, 0.0720, 0.673 |
+    | 4 | 0.0135, 0.0308, 0.379 | 0.0144, 0.0302, 0.379 |
 
-    The errors above 1 are those of two kinds of cells. In subsaturated cells with precipitation
-    and a little cloud condensate, the joint relaxation lets the cloud condensate relax the
-    vapor beyond its pool, and one step of about 100 s or more evaporates a fraction of the
-    precipitation that the reference evaporates (in the cell with the largest error, a fifteenth
-    of the snow that sublimates in the reference). In cold supersaturated cells without cloud ice,
-    the deposition of one step goes to the cloud ice, most of which the reference converts to
-    snow within the step.
+    Under both constraints, the largest one-step error occurs in a cell at 55% relative
+    humidity where incoming snow melts. Over 95 s the reference evaporates 0.024 g/kg of
+    rain, more than twice the initial rain content. A single step evaporates only 0.011 g/kg.
 
-    Melt: for 1 g/kg of snow and 0.1 g/kg of rain at 0.1 K, 0.5 K and 2 K above freezing, relative
-    humidities of 70%, 90% and 100%, steps of 60 s and 300 s, and four settings of the sedimentation
-    (none, the two of the table, and a snow inflow of $5 \times 10^{-6}$ kg/kg/s), one step melts
-    between 51% less and 11% more than the reference (median 10% less over the 144 cases):
+    Melt: start with 1 g/kg of snow and 0.1 g/kg of rain at 1.1 kg/m³, 0.1 K, 0.5 K or 2 K
+    above freezing and 70%, 90% or 100% relative humidity over liquid. For both constraints,
+    compare steps of 60 s and 300 s under the three sedimentation settings above and a fourth
+    with only a snow inflow of $5 \times 10^{-6}$ kg/kg/s and no fall-out. Over these 144 cases,
+    one step melts between 46% less and 11% more snow than the 4000-step reference (median 7% less).
 
-    - In saturated air 0.5 K or more above freezing, the melted mass is within -3% to +8% of the
-      reference, except with the snow inflow at 0.5 K and a step of 300 s, where it is up to 47%
-      less: the bound holds the rates of the start of the step, and the reference melts the snow
-      that arrives.
-    - In saturated air 0.1 K above freezing, the cooling of the melting drives condensation,
-      which warms the cell and is not part of the bound: a step of 60 s melts 3% to 17% less
-      than the reference, and a step of 300 s up to 51% less.
-    - In subsaturated air, the evaporation takes part of the cooling to freezing: one step
-      melts 2% to 35% less at 0.5 K (median 23% less), 8% to 38% less at 0.1 K, and between 14%
-      less and 11% more at 2 K.
+    - In saturated air 0.5 K or more above freezing, one step melts between 9% less and 6% more
+      than the reference, except with the snow inflow at 0.5 K and a step of 300 s. There it melts
+      up to 43% less: the bound uses the initial rates, and the reference melts the arriving snow.
+    - In saturated air 0.1 K above freezing, cooling by melting drives condensation, which warms
+      the cell but does not enter the melt bound. A step of 60 s melts 1% to 10% less than the
+      reference, and a step of 300 s up to 46% less.
+    - In subsaturated air, evaporation and sublimation contribute to cooling. One step melts
+      7% to 29% less at 0.1 K, between 33% less and 11% more at 0.5 K (median 17% less), and
+      between 17% less and 7% more at 2 K.
 
     Steady rain shaft: rain falls through a cell at $D_{\mathrm{sed}} = 1/15$ 1/s (10 m/s through
     150 m) in air at 50% relative humidity and 283 K, with the inflow that keeps its content steady
