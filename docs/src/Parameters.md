@@ -104,8 +104,13 @@ Small structs are composed into the containers that the process functions
   terminal velocity parameters, plus the process options and their parameters
   (see below).
 - [`Microphysics2MParams`](@ref CloudMicrophysics.Parameters.Microphysics2MParams)
-  stores the Seifert & Beheng warm-rain parameters and, optionally, the
-  [`P3IceParams`](@ref CloudMicrophysics.Parameters.P3IceParams) for the ice phase.
+  stores the [`ParticleCategory`](@ref CloudMicrophysics.Parameters.ParticleCategory) of the cloud droplets,
+  of the raindrops and, optionally, of the P3 ice.
+  It also stores the parameters of their processes,
+  [`Microphysics2MProcesses`](@ref CloudMicrophysics.Parameters.Microphysics2MProcesses), the air properties,
+  and the quadrature rule or the lookup tables for the integrals over the size distribution of the ice.
+  The functions of the single rates do not take `mp`,
+  but the parameters of their process, such as `mp.processes.accretion`, and size distributions.
 - [`TerminalVelocityParams`](@ref CloudMicrophysics.Parameters.TerminalVelocityParams)
   gathers the different terminal velocity parameterizations.
 - Aerosol activation, ice nucleation and aerosol nucleation schemes take their

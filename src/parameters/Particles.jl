@@ -72,6 +72,8 @@ The fraction of the particles per interval of the scaled diameter `D̂ = D / D_e
 
 It is the [`GeneralizedGammaShape`](@ref) with the tail exponent `γ = 1`.
 It stores only the law for `μ`, because `μ` and `λ̂` depend on the state.
+For a size distribution that is built with a quadrature rule,
+[`SizeDistributions.normalized_distribution`](@ref CloudMicrophysics.SizeDistributions.normalized_distribution) gives both.
 
 # Fields
 $(DocStringExtensions.FIELDS)

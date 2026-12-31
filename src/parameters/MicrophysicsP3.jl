@@ -251,9 +251,13 @@ end
 
 Aspect-ratio treatment for the ice terminal-velocity correction.
 
-Each subtype is a functor `(particles, D)` returning the multiplicative velocity factor:
-`Oblate` returns `cbrt(ϕᵢ(particles, D))`, `NoAspectRatio` returns `1`.
-The functor methods are defined in `P3Scheme`, where `ϕᵢ` is available.
+An instance of a subtype is a function of the size regimes `regimes` of a particle and its diameter `D` [m].
+It returns the factor that multiplies the terminal velocity:
+
+  - `Oblate`: `cbrt(ϕᵢ(regimes, D))`, with the aspect ratio `ϕᵢ` of the particle.
+  - `NoAspectRatio`: 1.
+
+The methods are in the module `P3Scheme`, which defines `ϕᵢ`.
 """
 abstract type AspectRatio end
 struct Oblate <: AspectRatio end
@@ -269,6 +273,10 @@ struct NoAspectRatio <: AspectRatio end
 Parameters for P3 bulk microphysics scheme.
 
 From Morrison and Milbrandt (2015) [MorrisonMilbrandt2015](@cite)
+
+[`Microphysics2MParams`](@ref) does not store these parameters.
+It stores the [`ParticleCategory`](@ref) of the ice and the ice processes of [`Microphysics2MProcesses`](@ref),
+which are built from them.
 
 # Fields
 $(DocStringExtensions.FIELDS)

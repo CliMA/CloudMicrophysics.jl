@@ -28,7 +28,7 @@ Another type of particle needs methods of these functions:
 | [`SizeDistributions.equivalent_density`](@ref) | the diameter ``D_{eq}``, which scales the size distribution |
 | [`SizeDistributions.particle_mass`](@ref) | the mass of a particle of the diameter ``D`` |
 | [`SizeDistributions.particle_from_moments`](@ref) | properties that depend on further moments, such as the rime of the ice |
-| `SizeDistributions.normalized_distribution(d, solver)` | a shape that depends on the state |
+| `SizeDistribution(category, moments, method)` | a shape that depends on the state |
 
 The function `particle_from_moments` takes the particle of the category, and `particle_mass` takes the particle that it returns.
 If these two have different types, `equivalent_density` needs a method for each.
@@ -62,4 +62,31 @@ A new process follows three rules:
 
 ```@docs
 SizeDistributions.number_ratio
+```
+
+## [Lookup tables](@id internals-lookup-tables)
+
+The module `LookupTables` evaluates a function at the points of a grid, stores the values and interpolates between them.
+The module of a parameterization owns the axes of its tables and the functions on them.
+`TerminalVelocities` and `P3Scheme` have such tables.
+The conventions of the P3 tables are in [P3 internals](@ref P3-internals-lookup-tables).
+
+A table needs an axis for each coordinate and a function of the tuple of the coordinates.
+[`LookupTables.lookup`](@ref) returns a vector with one element for each component of the function, here one:
+
+```@example tables
+import CloudMicrophysics.LookupTables as LT
+
+axes = (LT.table_axis(0.0, 1.0, 33), LT.table_axis(1.0, 2.0, 17))
+table = LT.UniformTable(((x, y),) -> exp(-x * y), axes)
+(; from_table = LT.lookup(table, 0.3, 1.4)[1], exact = exp(-0.3 * 1.4))
+```
+
+```@docs
+LookupTables
+LookupTables.UniformTable
+LookupTables.TableAxis
+LookupTables.table_axis
+LookupTables.lookup
+LookupTables.lookup_or
 ```

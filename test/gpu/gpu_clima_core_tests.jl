@@ -9,6 +9,7 @@ import CloudMicrophysics.Parameters as CMP
 import CloudMicrophysics.MicrophysicsNonEq as CMN
 import CloudMicrophysics.Microphysics1M as CM1
 import CloudMicrophysics.P3Scheme as P3
+import CloudMicrophysics.SizeDistributions as SD
 
 """
     A helper function to create a ClimaCore 1d column space
@@ -114,31 +115,34 @@ end
 get_rcemipii_center_space(::Type{FT}) where {FT} = CC.Spaces.CenterExtrudedFiniteDifferenceSpace(get_rcemipii_grid(FT))
 
 get_p3_fields(::Type{FT}, space) where {FT} = (;
-    params = CMP.ParametersP3(FT),
-    ρq_ice = ones(space) .* FT(1e-4),   # [kg/m³] ice mass content,
-    ρn_ice = ones(space) .* FT(1e4),    # [1/m³]  ice number concentration,
-    ρq_rim = zeros(space),              # [kg/m³] rime mass content (no rime)
-    ρb_rim = zeros(space),              # [-]  rime volume (no rime)
-    logλ = zeros(space),               # cache field for the result
+    category = CMP.ParticleCategory(CMP.ParametersP3(FT); terminal_velocity = CMP.Chen2022VelType(FT)),
+    L_ice = ones(space) .* FT(1e-4),   # [kg/m³] ice mass content,
+    N_ice = ones(space) .* FT(1e4),    # [1/m³]  ice number concentration,
+    L_rim = zeros(space),              # [kg/m³] rime mass content (no rime)
+    B_rim = zeros(space),              # [m³/m³] rime volume (no rime)
+    λ = zeros(space),                  # cache field for the result
 )
 
 """
-    Test that the P3 distribution construction, which solves `logλ`, can be broadcast over ClimaCore fields.
-    Fields are initialized to physically-plausible non-zero values so that the
-    root-finder has a well-posed problem.
+    p3_slope_1d(FT)
+
+Construct the P3 ice distribution at each point of a ClimaCore column, and return the slopes [1/m].
+
+The construction is a broadcast over the fields of the column, and it solves for the slope.
+The ice has mass and number, so that this solve is well posed, and it has no rime.
 """
-p3_logλ_1d(::Type{FT}) where {FT} = p3_logλ(FT, make_column(FT))
+p3_slope_1d(::Type{FT}) where {FT} = p3_slope(FT, make_column(FT))
 
-p3_logλ_3d(::Type{FT}) where {FT} = p3_logλ(FT, get_rcemipii_center_space(FT))
+p3_slope_3d(::Type{FT}) where {FT} = p3_slope(FT, get_rcemipii_center_space(FT))
 
-p3_distribution_logλ(params, ρq_ice, ρn_ice, ρq_rim, ρb_rim, quad) =
-    P3.P3State(params, quad, ρq_ice, ρn_ice, ρq_rim, ρb_rim).dist.logλ
+p3_distribution_slope(category, L, N, L_rim, B_rim, quad) =
+    SD.slope(SD.SizeDistribution(category, (; L, N, L_rim, B_rim), quad))
 
-function p3_logλ(::Type{FT}, space) where {FT}
-    (; params, ρq_ice, ρn_ice, ρq_rim, ρb_rim, logλ) = get_p3_fields(FT, space)
+function p3_slope(::Type{FT}, space) where {FT}
+    (; category, L_ice, N_ice, L_rim, B_rim, λ) = get_p3_fields(FT, space)
     quad = P3.GaussLegendre(FT, 16)
-    @. logλ = p3_distribution_logλ(params, ρq_ice, ρn_ice, ρq_rim, ρb_rim, quad)
-    return logλ
+    @. λ = p3_distribution_slope(category, L_ice, N_ice, L_rim, B_rim, quad)
+    return λ
 end
 
 
@@ -149,9 +153,9 @@ TT.@testset "ClimaCore GPU inference failure $nD $FT" for nD in ("1D", "3D"), FT
         main_nd = nD == "1D" ? main_1d : main_3d
         main_nd(FT)
     end
-    TT.@testset "P3 logλ" begin
-        p3_logλ_nd = nD == "1D" ? p3_logλ_1d : p3_logλ_3d
-        p3_logλ_nd(FT)
+    TT.@testset "P3 slope" begin
+        p3_slope_nd = nD == "1D" ? p3_slope_1d : p3_slope_3d
+        p3_slope_nd(FT)
     end
 end
 

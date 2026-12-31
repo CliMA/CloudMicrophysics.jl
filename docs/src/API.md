@@ -99,7 +99,7 @@ Microphysics2M
 ```@docs
 Parameters.Microphysics2MParams
 Parameters.Microphysics2MProcesses
-Parameters.P3IceParams
+Parameters.LiquidIceCollisions
 ```
 
 ## Categories of particles
@@ -234,23 +234,17 @@ CMP.AspectRatio
 CMP.SmoothSlopePowerLaw
 ```
 
-## Ice state
+## Ice
 
-The state of the P3 ice in one cell is a [`P3Scheme.P3State`](@ref), which holds the
-[`P3Scheme.P3Particles`](@ref) and the [`P3Scheme.P3Distribution`](@ref).
-
-```@docs
-P3Scheme.P3State
-P3Scheme.P3Particles
-P3Scheme.P3Distribution
-```
-
-As a [category of particles](@ref P3-category), the ice of a state is a `SizeDistribution` with an [`P3Scheme.IceParticle`](@ref).
+The P3 ice is a [category of particles](@ref P3-category),
+and the ice in a cell is a `SizeDistribution` with a [`P3Scheme.IceParticle`](@ref).
+The rates that integrate over the ice take its size distribution and the method that evaluates the integrals,
+a quadrature rule or [lookup tables](@ref P3-lookup-tables).
 
 ```@docs
 P3Scheme.IceParticle
-P3Scheme.SlopeSolve
-SizeDistributions.normalized_distribution(::P3Scheme.IceDistribution, ::P3Scheme.SlopeSolve)
+P3Scheme.size_regimes
+P3Scheme.IceSizeRegimes
 ```
 
 ### Limits of the ice moments
@@ -262,9 +256,6 @@ Where the rime density is outside them, the host replaces the rime volume by the
 ```@docs
 Utilities.rime_mass_fraction
 Utilities.rime_density
-P3Scheme.bounded_ice_number
-P3Scheme.ice_mean_particle_mass_min
-P3Scheme.ice_mean_particle_mass_max
 P3Scheme.ice_moments_are_admissible
 P3Scheme.rime_density_bounds
 Utilities.nearest_admissible_b
@@ -285,8 +276,6 @@ P3Scheme.ice_particle_terminal_velocity
 ## Size distribution
 
 ```@docs
-P3Scheme.size_distribution(::P3Scheme.P3Distribution)
-P3Scheme.integral_bounds
 P3Scheme.D_m
 ```
 

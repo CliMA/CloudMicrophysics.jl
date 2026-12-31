@@ -86,11 +86,12 @@ end
         (P(CMP.CloudIce(FT64)), P(CMP.AirProperties(FT64))), 2,
     )
     @test concrete_for_all_mixes(P3.loggamma_inc_moment, (), 4)
-    # P3 aspect ratio: plain state with Dual D and vice versa
-    st = P3.P3State(mp.ice.scheme, P3.GaussLegendre(FT64, 12), FT64(1e-4), FT64(1e4), FT64(2e-5), FT64(4e-8))
-    @test concrete_for_all_mixes(P3.ϕᵢ, (P(st.particles),), 1)
-    # ice terminal velocities: plain state, Dual ρₐ
-    rts = Base.return_types(P3.ice_terminal_velocities, Tuple{P(mp.ice.terminal_velocity), P(st), D8})
+    # P3 aspect ratio: plain size regimes, Dual D
+    rule = P3.GaussLegendre(FT64, 12)
+    ice = SD.SizeDistribution(mp.ice, (; L = 1e-4, N = 1e4, L_rim = 2e-5, B_rim = 4e-8), rule)
+    @test concrete_for_all_mixes(P3.ϕᵢ, (P(P3.size_regimes(ice.particle)),), 1)
+    # ice terminal velocities: plain distribution, Dual ρₐ
+    rts = Base.return_types(P3.ice_terminal_velocities, Tuple{P(ice), D8, P(rule)})
     @test all(isconcretetype, rts)
 
     # size-distribution closures: zero branch must match the main branch when

@@ -119,8 +119,7 @@ Integrate the function `f` over each subinterval of the integration bounds, `bnd
  - `bnds`: A tuple of bounds, `(a, b, c, d, ...)`
  - `quad`: Quadrature scheme (a `QuadratureRule`).
 
- The integral is computed as the sum of the integrals over each subinterval,
- `(a, b), (b, c), (c, d), ...` — see [`subintervals`](@ref).
+ The integral is the sum of the integrals over the subintervals `(a, b), (b, c), (c, d), ...`.
 """
 @inline function integrate(f::F, bnds::NTuple{N, T}, quad::QuadratureRule) where {F, N, T}
     result = zero(UT.return_type_of(f, bnds[1]))

@@ -1,17 +1,21 @@
 using Test: @testset, @test, @inferred
 import CloudMicrophysics.P3Scheme as P3
 import CloudMicrophysics.Parameters as CMP
+import CloudMicrophysics.SizeDistributions as SD
 import ClimaParams as CP
 
-# P3 state whose mass-weighted mean size is `D_m` [m], by bisection on the mean particle mass
-function state_at_D_m(params, quad, F_rim, ρ_rim, D_m; N = 1e6)
-    state(logm) = (L = exp(logm) * N; P3.P3State(params, quad, L, N, F_rim * L, F_rim * L / ρ_rim))
+# Ice whose mass-weighted mean size is `D_m` [m], by bisection on the mean particle mass
+function ice_at_D_m(category, rule, F_rim, ρ_rim, D_m)
+    function ice(logm̄)
+        (L, N) = (1, exp(-logm̄))
+        return SD.SizeDistribution(category, (; L, N, L_rim = F_rim * L, B_rim = F_rim * L / ρ_rim), rule)
+    end
     lo, hi = log(1e-13), log(1e-2)
     for _ in 1:60
         mid = (lo + hi) / 2
-        P3.D_m(state(mid).particles, state(mid).dist) < D_m ? (lo = mid) : (hi = mid)
+        P3.D_m(ice(mid)) < D_m ? (lo = mid) : (hi = mid)
     end
-    return state((lo + hi) / 2)
+    return ice((lo + hi) / 2)
 end
 
 function test_p3_fall_speeds(FT)
@@ -19,8 +23,9 @@ function test_p3_fall_speeds(FT)
     params = CMP.ParametersP3(toml)
     chen = CMP.Chen2022VelType(toml)
     mh = CMP.MitchellHeymsfield2005VelType(toml)
+    law(terminal_velocity) = CMP.IceParticleLaw(params; terminal_velocity)
     v(vel, F_rim, ρₐ = FT(1.135)) =
-        P3.ice_particle_terminal_velocity(vel, P3.P3Particles(params, FT(F_rim), FT(400)), ρₐ)
+        P3.ice_particle_terminal_velocity(P3.size_regimes(P3.IceParticle(law(vel), FT(F_rim), FT(400))), ρₐ)
 
     @testset "Limits of the Mitchell and Heymsfield (2005) velocity" begin
         @test (@inferred v(mh, 0)(FT(1e-3))) isa FT
@@ -56,16 +61,18 @@ function test_p3_fall_speeds(FT)
     @testset "Mean fall speeds and parameters" begin
         @test occursin("η_air = $(mh.η_air)", sprint(show, MIME("text/plain"), mh))
         mp = CMP.Microphysics2MParams(toml; with_ice = true, terminal_velocity = mh)
-        @test mp.ice.terminal_velocity === mh
-        st = P3.P3State(params, mp.ice.integration, FT(1e-4), FT(1e4), FT(2e-5), FT(2e-5 / 500))
-        (; v_n, v_m) = @inferred P3.ice_terminal_velocities(mh, st, FT(1))
+        @test mp.ice.particle.terminal_velocity === mh
+        (; integration) = mp
+        moments = (; L = FT(1e-4), N = FT(1e4), L_rim = FT(2e-5), B_rim = FT(2e-5 / 500))
+        ice = SD.SizeDistribution(mp.ice, moments, integration)
+        (; v_n, v_m) = @inferred P3.ice_terminal_velocities(ice, FT(1), integration)
         @test 0 < v_n < v_m < 3
-        # the raindrops fall with the same law in the sedimentation and in the collisions with ice
-        slow_rain = Dict("Chen2022_table_B1_ai" => Dict("value" => toml["Chen2022_table_B1_ai"] ./ 2))
-        law = CMP.Chen2022VelType(CP.create_toml_dict(FT; override_file = slow_rain))
+        # the raindrops have the rain law of `terminal_velocity`, which the collisions with ice also use
+        override_file = Dict("Chen2022_table_B1_ai" => Dict("value" => toml["Chen2022_table_B1_ai"] ./ 2))
+        slow_rain = CMP.Chen2022VelType(CP.create_toml_dict(FT; override_file))
         for with_ice in (false, true)
-            (; rain) = CMP.Microphysics2MParams(toml; with_ice, terminal_velocity = law)
-            @test rain.particle.terminal_velocity === law.rain !== chen.rain
+            (; rain) = CMP.Microphysics2MParams(toml; with_ice, terminal_velocity = slow_rain)
+            @test rain.particle.terminal_velocity === slow_rain.rain !== chen.rain
         end
     end
 end
@@ -81,8 +88,9 @@ function test_p3_mean_fall_speeds_mm2015()
         CMP.MitchellHeymsfield2005VelType(toml),
         CMP.Chen2022VelType(toml),
     )
+        category = CMP.ParticleCategory(params; terminal_velocity = vel)
         v_m(F_rim, ρ_rim, D_m) =
-            P3.ice_terminal_velocities(vel, state_at_D_m(params, quad, F_rim, ρ_rim, D_m), ρ).v_m
+            P3.ice_terminal_velocities(ice_at_D_m(category, quad, F_rim, ρ_rim, D_m), ρ, quad).v_m
         # The ranges of their p. 294 at 600 hPa and -20 °C, with a margin of 20 percent
         @test all(D -> 0.8 * 1.5 < v_m(0.2, 400.0, D) < 1.2 * 2, (2e-3, 3.5e-3, 5e-3, 7e-3))  # rimed snow
         @test all(F -> all(D -> 0.8 * 1.5 < v_m(F, 400.0, D) < 1.2 * 3, (2e-3, 5e-3, 7e-3)), (0.5, 0.7))  # graupel

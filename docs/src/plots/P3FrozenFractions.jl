@@ -15,35 +15,40 @@ aps = CMP.AirProperties(FT)
 tps = TDI.TD.Parameters.ThermodynamicsParameters(FT)
 ρₐ = FT(1)
 
+rule = mp.integration
+(; evaporation, ice_ventilation, liquid_ice_collisions) = mp.processes
+
 # Ice of the mean mass `m̄` [kg] and the number `N` [1/m³]
 ice(m̄, N, F_rim, ρ_rim) =
-    P3.P3State(mp.ice.scheme, mp.ice.integration, N * m̄, N, F_rim * N * m̄, F_rim * N * m̄ / ρ_rim)
+    SD.SizeDistribution(mp.ice, (; L = N * m̄, N, L_rim = F_rim * N * m̄, B_rim = F_rim * N * m̄ / ρ_rim), rule)
 
-# The function `W -> f_c` of the freezing limit applied to each ice diameter, for ice that collects small cloud droplets
-# at the wetness `W`
-function limit_of_each_particle(state)
-    (; particles, dist) = state
-    v = P3.ice_particle_terminal_velocity(mp.ice.terminal_velocity, particles, ρₐ)
-    F_v = CO.ventilation_factor(mp.ice.scheme.vent, aps, v)
-    N′ = SD.size_distribution(dist)
-    bounds = P3.velocity_integral_bounds(particles, dist, v; p = FT(1e-6))
+# The frozen fraction `f_c(W)` of the collected cloud water at the wetness `W` of the ice,
+# if the ice of each diameter freezes at most its own freezing capacity.
+# The size and the fall speed of the cloud droplets are neglected.
+function limit_of_each_particle(d)
+    regimes = P3.size_regimes(d.particle)
+    v = P3.ice_particle_terminal_velocity(regimes, ρₐ)
+    F_v = CO.ventilation_factor(ice_ventilation, aps, v)
+    N′ = SD.size_distribution(d)
+    bounds = P3.velocity_integral_bounds(regimes, d, v; p = FT(1e-6))
     D = exp.(range(log(first(bounds)), log(last(bounds)); length = 2000))
-    # Collected mass and maximum freezing rate of one particle times D N′(D), up to constant factors
-    u = @. D * N′(D) * P3.ice_area((particles,), D) * v(D)
+    # Collected mass `u` and largest freezing rate `c` per interval of log(D), up to constant factors
+    u = @. D * N′(D) * P3.ice_area(regimes, D) * v(D)
     c = @. D * N′(D) * D * F_v(D)
     (u, c) = (u ./ sum(u), c ./ sum(c))
     return W -> sum(min.(u, c ./ W))
 end
 
-# The fraction `f_r` of the collected rain that freezes at the temperature `T`
-function frozen_rain(state, T; L_r = FT(1e-3), D = FT(1e-3))
+# The fraction `f_r` of the collected rain that freezes at the temperature `T` [K],
+# for the rain mass `L_r` [kg/m³] and drops with the mean mass of a drop of diameter `D` [m]
+function frozen_rain(d_i, T; L_r = FT(1e-3), D = FT(1e-3))
     d_c = SD.SizeDistribution(mp.cloud, (; L = FT(0), N = FT(0)))
     d_r = SD.SizeDistribution(mp.rain, (; L = L_r, N = L_r / SD.particle_mass(mp.rain.particle, D)))
-    (; rain) = P3.collected_liquid(d_c, d_r, mp.ice.terminal_velocity, state, ρₐ, T)
-    V_i = P3.ice_ventilation_integral(mp.ice.terminal_velocity, aps, state, ρₐ)
-    (; D_eq, F̄_v) = CM2.rain_ventilation(mp.processes.evaporation, d_r, aps, ρₐ)
+    (; rain) = P3.collected_liquid(liquid_ice_collisions, d_c, d_r, d_i, ρₐ, T, rule)
+    V_i = P3.ice_ventilation_integral(ice_ventilation, d_i, aps, ρₐ, rule)
+    (; D_eq, F̄_v) = CM2.rain_ventilation(evaporation, d_r, aps, ρₐ)
     budget = P3.freezing_heat_budget(aps, tps, ρₐ, T)
-    return P3.frozen_fractions(FT(0), rain.∂ₜL_col, V_i, state.dist.ρn, D_eq * F̄_v, d_r.Ñ, budget).rain
+    return P3.frozen_fractions(FT(0), rain.∂ₜL_col, V_i, d_i.Ñ, D_eq * F̄_v, d_r.Ñ, budget).rain
 end
 
 populations = (
@@ -59,8 +64,8 @@ fig = Makie.with_theme(Makie.theme_minimal()) do
         ylabel = "frozen fraction", xticks = ([0.1, 0.3, 1, 3, 10], ["0.1", "0.3", "1", "3", "10"]),
     )
     W = exp10.(range(-1, 1; length = 200))
-    for (state, color, label) in populations
-        Makie.lines!(ax, W, limit_of_each_particle(state).(W); color, label)
+    for (d_i, color, label) in populations
+        Makie.lines!(ax, W, limit_of_each_particle(d_i).(W); color, label)
     end
     f_c(W) = 1 / UT.smooth_maximum(one(W), W)
     Makie.lines!(ax, W, f_c.(W); color = :black, linestyle = :dash, linewidth = 2, label = "(1 + W⁴)^(-1/4)")
@@ -69,8 +74,8 @@ fig = Makie.with_theme(Makie.theme_minimal()) do
         ylabel = "frozen fraction",
     )
     T°C = range(-20, 0; length = 101)
-    for (state, color, _) in populations
-        Makie.lines!(ax_r, T°C, frozen_rain.(Ref(state), T°C .+ TDI.T_freeze(tps)); color)
+    for (d_i, color, _) in populations
+        Makie.lines!(ax_r, T°C, frozen_rain.(d_i, T°C .+ TDI.T_freeze(tps)); color)
     end
     Makie.ylims!(ax_r, 0, 1)
     Makie.linkyaxes!(ax, ax_r)

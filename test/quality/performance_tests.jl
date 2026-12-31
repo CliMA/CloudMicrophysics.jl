@@ -99,7 +99,7 @@ function benchmark_test(FT)
 
     # P3 parameters
     params_P3 = CMP.ParametersP3(FT)
-    processes = CMP.Microphysics2MProcesses(toml_dict)
+    processes = CMP.Microphysics2MProcesses(toml_dict, params_P3)
 
     # Terminal velocity parameters
     blk1mvel = CMP.Blk1MVelType(FT)
@@ -193,27 +193,28 @@ function benchmark_test(FT)
 
     @info "P3 Scheme"
     quad = P3.ChebyshevGauss(FT, 100)
-    state = P3.P3State(params_P3, quad, L_ice, N_ice, F_rim * L_ice, F_rim * L_ice / ρ_rim)
+    category = CMP.ParticleCategory(params_P3; terminal_velocity = ch2022)
+    moments = (; L = L_ice, N = N_ice, L_rim = F_rim * L_ice, B_rim = F_rim * L_ice / ρ_rim)
+    d_ice = SD.SizeDistribution(category, moments, quad)
     # Includes the shape solve
-    bench_press(P3.P3State, P3.P3State, (params_P3, quad, L_ice, N_ice, F_rim * L_ice, F_rim * L_ice / ρ_rim), 220_500)
-    bench_press(P3.P3Distribution, P3.P3Distribution, (state.particles, quad, state.ρq_ice, state.ρn_ice), 220_000)
+    bench_press(SD.SizeDistribution, SD.SizeDistribution, (category, moments, quad), 220_500)
     # The weighted-velocity integrals build a nested terminal-velocity closure
     # that escapes into `integrate`. With `ice_particle_terminal_velocity`
     # returning a single (concretely-typed) closure, this path is type-stable
     # on both 1.10 and 1.12 and allocates nothing — keep the default zero
     # allocation/memory budget so a future closure regression is caught here.
-    bench_press(@NamedTuple{v_n::FT, v_m::FT}, P3.ice_terminal_velocities, (ch2022, state, ρ_air), 220_000)
+    bench_press(@NamedTuple{v_n::FT, v_m::FT}, P3.ice_terminal_velocities, (d_ice, ρ_air, quad), 220_000)
     bench_press(FT, P3.integrate, (x -> x^4, FT(0), FT(1), P3.ChebyshevGauss(FT, 100)), 7_000)
-    bench_press(FT, P3.D_m, (state.particles, state.dist), 18_000)
+    bench_press(FT, P3.D_m, (d_ice,), 18_000)
 
     @info "P3 Ice Nucleation"
     bench_press(
         @NamedTuple{∂ₜN_ice::FT, ∂ₜL_ice::FT}, P3.het_ice_nucleation, (kaolinite, d_lcl, tps, RH_2, T_air_2), 220,
     )
     bench_press(
-        @NamedTuple{dNdt::FT, dLdt::FT},
+        @NamedTuple{∂ₜN_ice::FT, ∂ₜL_ice::FT},
         P3.ice_melt,
-        (ch2022, aps, tps, state, ρ_air, T_air),
+        (params_P3.vent, d_ice, aps, tps, ρ_air, T_air, quad),
         150_000,
     )
     bench_press(FT, CMI_het.P3_deposition_N_i, (ip.p3, T_air_cold), 230)
@@ -409,7 +410,7 @@ function benchmark_test(FT)
     # allocations. TODO: drop the gate once CI runs >= 1.12.
     if VERSION >= v"1.12"
         quad = P3.GaussLegendre(FT, 6)
-        state_coll = P3.P3State(params_P3, quad, L_ice, N_ice, F_rim * L_ice, F_rim * L_ice / ρ_rim)
+        ice_coll = SD.SizeDistribution(category, moments, quad)
         bench_press(
             @NamedTuple{
                 ∂ₜL_c::FT, ∂ₜL_r::FT, ∂ₜN_c::FT, ∂ₜN_r::FT, ∂ₜL_rim::FT, ∂ₜL_ice::FT, ∂ₜB_rim::FT,
@@ -417,10 +418,9 @@ function benchmark_test(FT)
                 ∂ₜL_r_shedding::FT, ∂ₜN_r_shedding::FT, ∂ₜL_rim_densification::FT, ∂ₜB_rim_densification::FT,
             },
             P3.bulk_liquid_ice_collision_sources,
-            (
-                cloud_2m, rain_2m, processes.evaporation, aps, tps, ch2022, state_coll,
-                ρ_air * q_liq, N_liq, ρ_air * q_rai, N_rai, ρ_air, T_air,
-            ), 1e7)
+            (processes, d_lcl, d_rai, ice_coll, aps, tps, ρ_air, T_air, quad),
+            1e7,
+        )
     end
     bench_press(FT, CMD.effective_radius_Liu_Hallet_97, (wtr, ρ_air, q_liq, N_liq, q_rai, N_rai), 300)
     bench_press(FT, CM2.number_bounded_by_mass_limits, (d_rai,), 50)

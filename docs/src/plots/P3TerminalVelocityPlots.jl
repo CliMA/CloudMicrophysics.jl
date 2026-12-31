@@ -2,6 +2,7 @@ import ClimaParams as CP
 import CloudMicrophysics as CM
 import CloudMicrophysics.P3Scheme as P3
 import CloudMicrophysics.Parameters as CMP
+import CloudMicrophysics.SizeDistributions as SD
 import CairoMakie: Makie
 
 FT = Float64
@@ -20,29 +21,32 @@ function get_values(
     y_resolution::Int,
 ) where {FT}
     F_rims = range(FT(0), stop = FT(1 - eps(FT)), length = x_resolution)
-    ρ_rims = range(P3.rime_density_bounds(params)..., length = y_resolution)
+    ρ_rims = range(P3.rime_density_bounds(CMP.IceParticleLaw(params))..., length = y_resolution)
 
     v_m = zeros(x_resolution, y_resolution)
     v_m_ϕ = zeros(x_resolution, y_resolution)
     D_m = zeros(x_resolution, y_resolution)
     D_m_regimes = zeros(x_resolution, y_resolution)
     ϕᵢ = zeros(x_resolution, y_resolution)
-    quad = CMP.Microphysics2MParams(FT; with_ice = true).ice.integration  # the package default rule
+    quad = CMP.Microphysics2MParams(FT; with_ice = true).integration  # the package default rule
+    category = CMP.ParticleCategory(params; terminal_velocity = Chen2022)
+    category_noar = CMP.ParticleCategory(params_noar; terminal_velocity = Chen2022)
 
     for i in 1:x_resolution
         for j in 1:y_resolution
             F_rim = F_rims[i]
             ρ_rim = ρ_rims[j]
             L_rim = F_rim * L
-            state = P3.P3State(params, quad, L, N, L_rim, L_rim / ρ_rim)
-            state_noar = P3.P3State(params_noar, quad, L, N, L_rim, L_rim / ρ_rim)
-            v_m[i, j] = P3.ice_terminal_velocities(Chen2022, state_noar, ρ_a).v_m
-            v_m_ϕ[i, j] = P3.ice_terminal_velocities(Chen2022, state, ρ_a).v_m
-            D_m[i, j] = P3.D_m(state.particles, state.dist)
+            moments = (; L, N, L_rim, B_rim = L_rim / ρ_rim)
+            ice = SD.SizeDistribution(category, moments, quad)
+            regimes = P3.size_regimes(ice.particle)
+            v_m[i, j] = P3.ice_terminal_velocities(SD.SizeDistribution(category_noar, moments, quad), ρ_a, quad).v_m
+            v_m_ϕ[i, j] = P3.ice_terminal_velocities(ice, ρ_a, quad).v_m
+            D_m[i, j] = P3.D_m(ice)
             D_m_regimes[i, j] = D_m[i, j]
-            ϕᵢ[i, j] = P3.ϕᵢ(state.particles, D_m[i, j])
+            ϕᵢ[i, j] = P3.ϕᵢ(regimes, D_m[i, j])
 
-            (; D_th, D_gr, D_cr) = state.particles
+            (; D_th, D_gr, D_cr) = regimes
             # plot the regimes
             if D_th > D_m[i, j]
                 # small spherical ice

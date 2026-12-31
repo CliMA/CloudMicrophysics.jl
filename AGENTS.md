@@ -28,13 +28,14 @@ Before making changes that are externally visible or scientifically consequentia
 | `src/solvers/` | Process term assembly, thermodynamic constraints, joint vapor relaxation, donor linearization, coupled cell solvers (`1M` and `2M`), and the `1M` cloud conversion split for implicit transport solves |
 | `src/P3.jl`, `src/P3_*.jl` | P3 ice microphysics scheme (properties, size distribution, processes, velocity) |
 | `src/P3/processes/` | P3 liquid-ice collisions and ice self-collection |
-| `src/P3/tables/` | P3 lookup tables of the size-distribution integrals and the slope solve |
+| `src/P3/tables/` | Axes and functions of the P3 lookup tables, and the methods that read them |
 | `src/AerosolActivation.jl` | Aerosol activation (CCN) |
 | `src/AerosolModel.jl` | Aerosol size distribution types (`Mode_B`, `Mode_κ`, `AerosolDistribution`) |
 | `src/IceNucleation.jl` | Heterogeneous and homogeneous ice nucleation |
 | `src/Nucleation.jl` | General nucleation routines |
 | `src/Common.jl` | Shared helper functions (terminal velocity, ventilation, etc.) |
 | `src/CloudDiagnostics.jl` | Radar reflectivity and effective radius diagnostics |
+| `src/LookupTables.jl` | Tables of any function on a uniform grid, read by multilinear interpolation |
 | `src/SizeDistributions.jl` | Size distributions of the particle categories, their moments and quantiles |
 | `src/TerminalVelocities.jl` | Mean terminal velocities of the cloud droplets and the raindrops |
 | `src/Quadrature.jl` | Gauss–Legendre and Chebyshev–Gauss quadrature rules |

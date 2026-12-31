@@ -49,13 +49,25 @@ The distribution has the mass `L` of the state, but its number can differ from `
 
 A process removes particles of the state, so [`number_ratio`](@ref) scales a number sink of the distribution.
 
+    SizeDistribution(category, moments, method)
+
+returns the distribution for the `method` that evaluates the integrals over it.
+The `method` matters only for P3 ice, whose slope and power exponent `μ` follow from the moments with a solve:
+- For a quadrature rule, the constructor solves for both.
+  The field `shape` is then `N̂′`, a [`NormalizedDistribution`](@ref).
+- For lookup tables, the constructor returns the distribution without a `method`,
+  because the tables need only the mean particle mass and the rime.
+
+For P3 ice, a distribution without a quadrature rule has no slope,
+so [`slope`](@ref), [`size_distribution`](@ref) and the moments in the diameter throw an `ArgumentError`.
+
 # Fields
 $(DocStringExtensions.FIELDS)
 """
 struct SizeDistribution{P, S, FT}
     "Properties of one particle, such as a [`CMP.SphericalParticle`](@ref), from [`particle_from_moments`](@ref)"
     particle::P
-    "Shape of the distribution, such as a [`CMP.ExponentialShape`](@ref)"
+    "Shape of the distribution: the law of the category, such as a [`CMP.ExponentialShape`](@ref), or `N̂′`"
     shape::S
     "Mass concentration of the state [kg/m³], at least zero"
     L::FT
@@ -82,6 +94,9 @@ Base.broadcastable(d::SizeDistribution) = tuple(d)
     Ñ = ifelse((m_min < m̄) & (m̄ < m_max), N, L_present / m̄)
     return SizeDistribution(particle_from_moments(particle, moments), shape, L, N, Ñ, m̄)
 end
+
+@inline SizeDistribution(category::CMP.ParticleCategory, moments::NamedTuple, method) =
+    SizeDistribution(category, moments)
 
 """
     particle_from_moments(particle, moments)
@@ -183,34 +198,43 @@ end
 
 Return the normalized size distribution `N̂′(D̂)` of `d`, a [`NormalizedDistribution`](@ref).
 
-It is a [`NormalizedDistribution`](@ref). For spheres, it is a constant of the category.
+- For spheres, it is a constant of the category.
+- For P3 ice, `d` must be built with a quadrature rule, `SizeDistribution(category, moments, rule)`.
+  Otherwise the function throws an `ArgumentError`.
 """
-@inline normalized_distribution((; shape)::SizeDistribution{<:CMP.SphericalParticle}) = _normalized_distribution(shape)
+@inline normalized_distribution((; shape)::SizeDistribution) = _normalized_distribution(shape)
+@inline _normalized_distribution(N̂′::NormalizedDistribution) = N̂′
 @inline _normalized_distribution((; λ̂)::CMP.ExponentialShape) = NormalizedDistribution(0, 1, λ̂, one(λ̂))
 @inline _normalized_distribution((; μ, γ, λ̂, prefactor)::CMP.GeneralizedGammaShape) =
     NormalizedDistribution(μ, γ, λ̂, prefactor)
+_normalized_distribution(::CMP.GammaShape) = throw(
+    ArgumentError(
+        "the size distribution of the ice has no solved shape, build it with `SizeDistribution(category, moments, rule)`",
+    ),
+)
 
 """
-    slope(d::SizeDistribution, [N̂′])
+    slope(d::SizeDistribution)
 
-Return the slope `λ = λ̂ / D_eq` [1/m] of the size distribution `d` with the [`NormalizedDistribution`](@ref) `N̂′`, by default the [`normalized_distribution`](@ref) of spheres.
+Return the slope `λ = λ̂ / D_eq` [1/m] of the size distribution `d`.
 
 `λ̂` is the scaled slope of its [`normalized_distribution`](@ref), and `D_eq` is its [`equivalent_diameter`](@ref).
 For an exponential distribution, `1 / λ` is the mean diameter.
 """
-@inline slope(d::SizeDistribution, N̂′ = normalized_distribution(d)) = N̂′.λ̂ / equivalent_diameter(d)
+@inline slope(d::SizeDistribution) = normalized_distribution(d).λ̂ / equivalent_diameter(d)
 
 """
-    size_distribution(d::SizeDistribution, [N̂′])
+    size_distribution(d::SizeDistribution)
 
 Return the size distribution `d` as a function `N′(D)` [1/m⁴] of the diameter `D` [m].
 
-For a power exponent `μ > 0`, its derivatives with respect to the moments are defined only for `D > 0`.
-`N̂′` is the [`NormalizedDistribution`](@ref) of `d`, by default the [`normalized_distribution`](@ref) of spheres.
+The function is `N′(D) = Ñ N̂′(D / D_eq) / D_eq`, and zero for all `D` where the particles are absent.
+`N̂′` is the [`normalized_distribution`](@ref) of `d`, and `D_eq` is its [`equivalent_diameter`](@ref).
+For a power exponent `μ > 0`, the derivatives of `N′(D)` with respect to the moments are defined only for `D > 0`.
 """
-@inline function size_distribution(d::SizeDistribution, N̂′ = normalized_distribution(d))
-    (; μ, γ, prefactor) = N̂′
-    λ = slope(d, N̂′)
+@inline function size_distribution(d::SizeDistribution)
+    (; μ, γ, prefactor) = normalized_distribution(d)
+    λ = slope(d)
     N₀ = d.Ñ * λ * prefactor
     absent = UT.is_absent(d)
     function N′(D)
@@ -252,21 +276,25 @@ end
 """
     mean_diameter_power(d::SizeDistribution, k)
 
-    mean_diameter_power(d::SizeDistribution, k, N̂′::NormalizedDistribution)
-
 Return the mean of `Dᵏ` [m^k] over the particles of the size distribution `d`.
 
-It is `⟨D̂ᵏ⟩ D_eqᵏ`, with the [`equivalent_diameter`](@ref) `D_eq` and the mean `⟨D̂ᵏ⟩` of `D̂ᵏ` over the particles.
-For spheres and an integer `k` from 0 to 6, the shape stores `⟨D̂ᵏ⟩` in `moment_ratios`, with `⟨D̂⁰⟩ = ⟨D̂³⟩ = 1`.
-Otherwise it follows from the `moment` of `N̂′`.
+It is `⟨D̂ᵏ⟩ D_eqᵏ`, with the [`equivalent_diameter`](@ref) `D_eq`,
+and with the mean `⟨D̂ᵏ⟩` of the power of the scaled diameter `D̂ = D / D_eq` over the particles.
+
+- For spheres, `k` is an integer from 0 to 6, and `⟨D̂ᵏ⟩` is a constant of the shape.
+- For P3 ice, `k` is any number `k ≥ 0`, and `d` must be built with a quadrature rule.
 """
-@inline mean_diameter_power(d::SizeDistribution{<:CMP.SphericalParticle}, k) = _scaled_diameter_power(one(d.m̄), d, k)
-@inline mean_diameter_power(d::SizeDistribution, k, N̂′::NormalizedDistribution) =
-    moment(N̂′, k) * equivalent_diameter(d)^k
+@inline mean_diameter_power(d::SizeDistribution, k) = _scaled_diameter_power(one(d.m̄), d, k)
 
 # `A` times the mean of `Dᵏ` over the particles, `A ⟨D̂ᵏ⟩ D_eqᵏ`.
-# For a literal `k`, the loops and the branch resolve at compile time: only multiplications remain,
-# and one cube root unless `k` is a multiple of 3. `A` multiplies first, to keep the products in the range of `Float32`.
+@inline _scaled_diameter_power(A, d::SizeDistribution{<:Any, <:NormalizedDistribution}, k) =
+    A * moment(d.shape, k) * equivalent_diameter(d)^k
+# Ice without a solved shape has no moments in the diameter: `normalized_distribution` throws the `ArgumentError`
+_scaled_diameter_power(A, d::SizeDistribution{<:Any, <:CMP.GammaShape}, k) = normalized_distribution(d)
+
+# For a literal `k`, the loops and the branch resolve at compile time.
+# Only multiplications remain, and one cube root unless `k` is a multiple of 3.
+# `A` multiplies first, to keep the products in the range of `Float32`.
 @inline function _scaled_diameter_power(A, d::SizeDistribution, k)
     D_eq³ = _equivalent_diameter_cubed(d.particle, d.m̄)
     (n, r) = divrem(k, 3)  # D_eqᵏ = (D_eq³)ⁿ D_eqʳ
@@ -324,10 +352,11 @@ For a smaller `p`, `1 - p` can round to one, and the upper bound of an exponenti
 Where the particles are absent, the bounds are those of the mass `ϵ_numerics`.
 """
 function diameter_bounds(d::SizeDistribution, p)
-    (; μ, γ) = d.shape
+    (; μ, γ) = normalized_distribution(d)
     λ = slope(d)
     # `(λ D)^γ` has a gamma distribution of shape `(μ + 1) / γ`
-    diameter(P, Q) = UT.gamma_inc_inv((μ + 1) / γ, P, Q)^(1 / γ) / λ
+    inv_γ = one(UT.real_float_type(typeof(λ))) / γ  # `γ` of the ice is an integer
+    diameter(P, Q) = UT.gamma_inc_inv((μ + 1) / γ, P, Q)^inv_γ / λ
     return (diameter(p, 1 - p), diameter(1 - p, p))
 end
 function diameter_bounds(d::ExponentialDistribution, p)

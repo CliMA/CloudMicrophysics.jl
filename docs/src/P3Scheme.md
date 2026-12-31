@@ -210,12 +210,15 @@ Following [MorrisonMilbrandt2015](@cite), the scheme assumes a gamma distributio
 ```math
 N'(D) = N_{0} D^μ e^{-λ D}
 ```
-where:
- -  $N'$   [m$^{-4}$]   $~~~~~$ is the number concentration per diameter interval,
- -  $D~~$  [m]      $~~~~~~~~~$ is the maximum particle dimension,
- -  $N_0$  [m$^{-4 - μ}$]   $~$ is the intercept parameter,
- -  $μ~~~$ [--]     $~~~~~~~~~$ is the shape parameter,
- -  $λ~~~$ [m$^{-1}$]   $~~~~~$ is the slope parameter.
+with
+
+| Symbol | Units | Description |
+|:-------|:------|:------------|
+| $N'$ | m$^{-4}$ | number concentration per diameter interval |
+| $D$ | m | maximum particle dimension |
+| $N_0$ | m$^{-4 - μ}$ | intercept parameter |
+| $μ$ | - | shape parameter |
+| $λ$ | m$^{-1}$ | slope parameter |
 
 The model predicted ice number concentration, $N_\mathrm{ice}$, and ice content, $L_\mathrm{ice}$, are defined as
 ```math
@@ -255,13 +258,23 @@ we seek to solve for $N_0$ and $λ$. This is most conveniently achieved by first
 - \log\left(\frac{L_\mathrm{ice}}{N_\mathrm{ice}}\right)
 ```
 
-The slope is a derived quantity of the ice state.
-Before the solve, the distribution construction bounds the ice number so that the mean particle mass $L_\mathrm{ice} / N_\mathrm{ice}$ lies between the mass of a newly nucleated crystal (a solid-ice sphere of diameter $D_\mathrm{nuc}$) and a largest mean mass of $10^{-4}$ kg.
-The root then lies in the search interval of the solve, from $\log λ = 2$ to the slope at which the mean particle mass equals the nucleation mass.
+The construction of the size distribution limits the mean particle mass before the solve.
+The limited mean mass replaces $L_\mathrm{ice} / N_\mathrm{ice}$ in this equation,
+and the number of the distribution can then differ from $N_\mathrm{ice}$,
+see [P3 ice as a category of particles](@ref P3-category).
+The limits are
+- the mass of a newly nucleated crystal, a solid ice sphere of diameter $D_\mathrm{nuc}$,
+- a largest mean mass, by default $10^{-4}$ kg.
+
+The solve searches from $\log λ = 2$ to the slope of solid spheres with the same mean mass and the largest $μ$.
+With the default parameters, the root lies in this interval:
+- Unrimed ice with $\log λ = 2$ has a mean mass of about $5 × 10^{-4}$ kg,
+  above the largest one, and rimed ice has more.
+- A slope above the interval would need ice that is denser than solid ice.
+
 Some of the gamma functions used to evaluate $\log λ$ do not have analytical derivatives, so $\log λ$ is treated as a constant with respect to the state when using automatic differentiation.
-$\log λ$ and the other distribution parameters are stored in the [`CloudMicrophysics.P3Scheme.P3Distribution`](@ref) type.
-The [`CloudMicrophysics.P3Scheme.P3State`](@ref) holds the prognostic moments, and constructs the distribution from them and from the [`CloudMicrophysics.P3Scheme.P3Particles`](@ref), the mass, area, and size thresholds of a particle.
-The process rates read the distribution from the state to compute the integrals over the distribution.
+With a quadrature rule, the slope is solved for once, when the [size distribution](@ref P3-category) is built.
+[Lookup tables](@ref P3-lookup-tables) need no slope.
 
 !!! details "Computing Distribution Integrals Using Gamma Functions"
     The integrals presented above can be evaluated analytically using the Gamma function family. Here we present the key
@@ -385,26 +398,33 @@ P3 describes all ice with one [`ParticleCategory`](@ref CloudMicrophysics.Parame
 | Particle for given moments | the same | [`IceParticle`](@ref CloudMicrophysics.P3Scheme.IceParticle), with the rime mass fraction and the rime density |
 | Shape | constant power exponent, tail exponent and scaled slope | [`GammaShape`](@ref CloudMicrophysics.Parameters.GammaShape) with the tail exponent 1, and the power exponent ``μ`` and the scaled slope from the state |
 | Moments | ``L``, ``N`` | ``L``, ``N``, ``L_{rim}``, ``B_{rim}`` |
-| Scaled slope ``\hat{λ}`` from the mean mass | in closed form | from a solve |
+| Slope ``λ`` from the mean mass | in closed form | from a solve |
 
-A [`SizeDistribution`](@ref CloudMicrophysics.SizeDistributions.SizeDistribution) stores the mean particle mass ``\overline{m}``,
-which is ``L / N`` within the limits of the category, and the number ``\tilde{N} = L / \overline{m}`` of the distribution.
-Both set the scales of the distribution ``N'(D) = \tilde{N} \, \hat{N}'(\hat{D}) / D_{eq}``
-with the scaled diameter ``\hat{D} = D / D_{eq}``, as for the [drops](@ref drop-categories).
+A [`SizeDistribution`](@ref CloudMicrophysics.SizeDistributions.SizeDistribution) has the mean particle mass ``\overline{m}``,
+which is ``L / N`` within the limits of the category, and the number ``\tilde{N} = L / \overline{m}``.
 ``D`` is the maximum dimension of a particle.
 A solid ice sphere of the mass ``m`` has the diameter
 ```math
 D_{eq}(m) = \left(\frac{6 m}{π ρ_i}\right)^{1/3},
 ```
-and the scale ``D_{eq}``, without an argument, is the diameter for the mean particle mass ``\overline{m}``.
+and ``D_{eq}``, without an argument, is the diameter for the mean particle mass ``\overline{m}``.
 It follows from the moments without a solve.
 
+The number ``\tilde{N}`` and the diameter ``D_{eq}`` are the scales of the distribution,
+as for the [drops](@ref drop-categories):
+```math
+N'(D) = \frac{\tilde{N}}{D_{eq}} \, \hat{N}'(\hat{D}),
+\qquad
+\hat{D} = \frac{D}{D_{eq}}.
+```
 The normalized distribution ``\hat{N}'`` has the scaled slope ``\hat{λ} = λ D_{eq}`` and the power exponent ``μ(λ)``.
 The function [`normalized_distribution`](@ref CloudMicrophysics.SizeDistributions.normalized_distribution) returns ``\hat{N}'``.
 ``\hat{λ}`` follows from the condition that the average mass of the particles is ``\overline{m}``.
 It depends on ``D_{eq} / D_{th}``, ``F_{rim}`` and ``ρ_{rim} / ρ_i``.
-The size threshold ``D_{th}`` is a constant of the category. ``D_{gr}`` and ``D_{cr}`` depend on the rime of the state, and are computed only where they are needed.
-Where ``D_{eq}`` is far below ``D_{th}``, all particles are solid spheres and ``\hat{N}'`` does not depend on the state, as for drops.
+The size threshold ``D_{th}`` is a constant of the category,
+while ``D_{gr}`` and ``D_{cr}`` depend on the rime of the state.
+Where ``D_{eq}`` is far below ``D_{th}``,
+all particles are solid spheres and ``\hat{N}'`` does not depend on the state, as for drops.
 
 The multi-category version of P3 has several populations of this one category, called "free categories" in the literature.
 Each population has its own `SizeDistribution`.
@@ -416,30 +436,43 @@ import CloudMicrophysics.P3Scheme as P3
 import CloudMicrophysics.SizeDistributions as SD
 
 toml_dict = CP.create_toml_dict(Float64)
-ice = CMP.ParticleCategory(CMP.ParametersP3(toml_dict); terminal_velocity = CMP.Chen2022VelType(toml_dict))
+mp = CMP.Microphysics2MParams(toml_dict; with_ice = true)  # 2-moment scheme with P3 ice
+rule = mp.integration  # quadrature rule for the integrals over the ice
 
 # mass [kg/m³], number [1/m³], rime mass [kg/m³] and rime volume [m³/m³] per volume of air
-d = SD.SizeDistribution(ice, (; L = 3e-4, N = 2e4, L_rim = 1.5e-4, B_rim = 5e-7))
-N̂′ = SD.normalized_distribution(d, P3.SlopeSolve())
-(; D_eq = SD.equivalent_diameter(d), N̂′.μ, N̂′.λ̂, D_mean = SD.mean_diameter_power(d, 1, N̂′))
+moments = (; L = 3e-4, N = 2e4, L_rim = 1.5e-4, B_rim = 5e-7)
+d = SD.SizeDistribution(mp.ice, moments, rule)
+N̂′ = SD.normalized_distribution(d)
+(; D_eq = SD.equivalent_diameter(d), N̂′.μ, N̂′.λ̂, D_mean = SD.mean_diameter_power(d, 1))
 ```
 
-The process rates of P3 use [`P3State`](@ref CloudMicrophysics.P3Scheme.P3State), which gives the same distribution.
-One case differs: for ice mass without number, `P3State` has no particles, and `SizeDistribution` has particles of the largest mean mass.
+With a quadrature rule as its last argument, `SizeDistribution` solves for the slope once and stores ``\hat{N}'``.
+The rates take the distribution and the rule:
+
+```@example P3-category
+ρₐ = 1.0  # air density [kg/m³]
+P3.ice_terminal_velocities(d, ρₐ, rule)  # mean fall speeds [m/s]
+```
+
+A size distribution that is built with [lookup tables](@ref P3-lookup-tables) in place of the rule has no slope,
+because the tables need only its number, its mean mass and its rime.
+For ice mass without number, the particles have the largest mean mass, as for liquid.
 
 ## [Terminal Velocity](@id P3-terminal-velocity)
 
 By default, we use the Chen et al. [Chen2022](@cite) velocity parameterization,
   see [here](https://clima.github.io/CloudMicrophysics.jl/dev/TerminalVelocity.html#Chen-et.-al.-2022) for details.
 It describes a spheroid by its volume-equivalent diameter, its density and its aspect ratio.
-A P3 particle is described by its maximum dimension ``D``, its mass ``m_i(D)`` = `ice_mass(particles, D)`
-and its projected area ``a_i(D)`` = `ice_area(particles, D)`.
+A P3 particle is described by its maximum dimension ``D``, its mass ``m_i(D)`` and its projected area ``a_i(D)``.
+The functions `ice_mass(regimes, D)` and `ice_area(regimes, D)` return the mass and the area,
+with the size thresholds `regimes` of the ice from [`size_regimes`](@ref CloudMicrophysics.P3Scheme.size_regimes).
 
 The particle falls as an oblate spheroid of solid ice, of density ``ρ_i``, with the same mass and the same projected area.
 [Chen2022](@cite) define the density as the mass of the particle divided by the volume of the spheroid that encloses it.
 The mass and the projected area do not give the thickness of that spheroid, while they determine the spheroid of solid ice completely.
-Its volume-equivalent diameter is the diameter ``D_{eq}(m_i)`` of the solid ice sphere with the mass of the particle,
-which is `solid_ice_diameter(particles, D)`, and the fall speed is
+Its volume-equivalent diameter is ``D_{eq}(m_i)``, the diameter of the solid ice sphere with the mass of the particle,
+which `solid_ice_diameter(regimes, D)` returns.
+With the fall speed ``v_\mathrm{Chen}`` of [Chen2022](@cite) and the aspect ratio ``ϕ`` of the spheroid, the fall speed of the particle is
 ```math
 v(D) = ϕ^{1/3} \, v_\mathrm{Chen}\big(D_{eq}(m_i), ρ_i, ρ_a\big).
 ```
@@ -474,9 +507,8 @@ nothing # hide
 
 ### Fall speed from the Best number
 
-`P3IceParams(toml_dict; terminal_velocity = CMP.MitchellHeymsfield2005VelType(toml_dict))` selects the ice fall speed
-of [MitchellHeymsfield2005](@cite), which the P3 scheme of [MorrisonMilbrandt2015](@cite) uses.
-It follows from the mass ``m_i(D)`` and the projected area ``a_i(D)`` through the Best number ``X``:
+The P3 scheme of [MorrisonMilbrandt2015](@cite) uses the ice fall speed of [MitchellHeymsfield2005](@cite).
+This fall speed follows from the mass ``m_i(D)`` and the projected area ``a_i(D)`` through the Best number ``X``:
 ```math
 X = \frac{2\, m_i\, g\, D^2}{a_i\, ρ_a\, ν^2},
 \qquad
@@ -491,6 +523,8 @@ At a given air density, the fall speed is then at most 7% too high at 273.15 K, 
 The error is largest for the smallest particles, where the fall speed is proportional to ``1/η``.
 The correction of [MitchellHeymsfield2005](@cite) for turbulent flow is not included, because it makes the Reynolds number of the smallest particles negative.
 The rain fall speed remains that of [Chen2022](@cite).
+To select this law for the ice, pass the keyword `terminal_velocity = CMP.MitchellHeymsfield2005VelType(toml_dict)`
+to [`Microphysics2MParams`](@ref CloudMicrophysics.Parameters.Microphysics2MParams), the parameters of the 2-moment scheme with ice.
 
 ### Mean fall speeds
 
@@ -635,17 +669,56 @@ so the rime mass fraction ``F_{rim}`` and the rime density ``ρ_{rim}`` stay the
 
 The `P3Scheme` module has functions for all of these processes except deposition and sublimation:
 
-| Function | Processes | Returned rates |
+| Function | Processes | Returned rates of change |
 |:---------|:----------|:---------------|
-| [`bulk_liquid_ice_collision_sources`](@ref CloudMicrophysics.P3Scheme.bulk_liquid_ice_collision_sources) | riming, shedding and densification | the sum for each variable, and its parts by process, negative for a loss |
-| [`het_ice_nucleation`](@ref CloudMicrophysics.P3Scheme.het_ice_nucleation) | immersion freezing | the gain of ``L_{ice}`` and of ``N_{ice}`` |
-| [`ice_melt`](@ref CloudMicrophysics.P3Scheme.ice_melt) | melting | the loss of ``L_{ice}`` and of ``N_{ice}``, as positive numbers |
-| [`ice_self_collection`](@ref CloudMicrophysics.P3Scheme.ice_self_collection) | self-collection | the loss of ``N_{ice}``, as a positive number |
+| [`bulk_liquid_ice_collision_sources`](@ref CloudMicrophysics.P3Scheme.bulk_liquid_ice_collision_sources) | riming, shedding and densification | all variables except ``N_{ice}``, summed over these processes, and parts of these sums |
+| [`het_ice_nucleation`](@ref CloudMicrophysics.P3Scheme.het_ice_nucleation) | immersion freezing | ``N_{ice}`` and ``L_{ice}`` |
+| [`ice_melt`](@ref CloudMicrophysics.P3Scheme.ice_melt) | melting | ``N_{ice}`` and ``L_{ice}`` |
+| [`ice_self_collection`](@ref CloudMicrophysics.P3Scheme.ice_self_collection) | self-collection | ``N_{ice}`` |
 
+All of these functions return a loss as a negative rate.
 A host model applies the rates to its prognostic variables.
-It also derives the rates that these functions do not return, such as:
-- the rain that melting forms, ``∂_t L_r^\text{melting} = -∂_t L_{ice}^\text{melting}``,
-- the rime that melting removes and that immersion freezing adds.
+It also derives the rates that these functions do not return:
+- Immersion freezing removes the droplets that freeze,
+  ``∂_t L_c^\text{immersion freezing} = -∂_t L_{ice}^\text{immersion freezing}``, and the same for the number.
+  The frozen mass is rime, and the host model chooses its density.
+- Melting forms rain, ``∂_t L_r^\text{melting} = -∂_t L_{ice}^\text{melting}``.
+  If each ice particle melts into one raindrop, the same holds for the number.
+  Melting also removes rime in proportion to the ice mass.
+
+The parameters of the 2-moment scheme with ice, [`Microphysics2MParams`](@ref CloudMicrophysics.Parameters.Microphysics2MParams),
+have the categories, the parameters of the processes, the air properties and the quadrature rule.
+With the thermodynamics parameters, they are all the parameters that the rates in this example need.
+The function `het_ice_nucleation` also takes the parameters of the aerosol.
+
+```@example P3-category
+import CloudMicrophysics.ThermodynamicsInterface as TDI
+
+mp = CMP.Microphysics2MParams(toml_dict; with_ice = true)
+tps = TDI.TD.Parameters.ThermodynamicsParameters(toml_dict)
+(; processes, integration) = mp
+aps = mp.air_properties
+
+ρₐ = 1.0  # air density [kg/m³]
+T_cold, T_warm = 265.0, 275.0  # temperatures below and above freezing [K]
+# ice: mass [kg/m³], number [1/m³], rime mass [kg/m³] and rime volume [m³/m³]
+moments = (; L = 3e-4, N = 2e4, L_rim = 1.5e-4, B_rim = 5e-7)
+d_i = SD.SizeDistribution(mp.ice, moments, integration)
+d_c = SD.SizeDistribution(mp.cloud, (; L = 5e-4, N = 1e8))
+d_r = SD.SizeDistribution(mp.rain, (; L = 1e-4, N = 1e4))
+
+self_collection = P3.ice_self_collection(d_i, ρₐ, integration)
+melting = P3.ice_melt(processes.ice_ventilation, d_i, aps, tps, ρₐ, T_warm, integration)
+collisions = P3.bulk_liquid_ice_collision_sources(
+    processes, d_c, d_r, d_i, aps, tps, ρₐ, T_cold, integration,
+)
+# rates of change of the ice, negative for a loss
+(;
+    ∂ₜN_ice_self_collection = self_collection.∂ₜN_ice,
+    ∂ₜL_ice_melting = melting.∂ₜL_ice,
+    ∂ₜL_ice_riming = collisions.∂ₜL_ice,
+)
+```
 
 ### [Collisions with liquid droplets](@id P3-collisions)
 
@@ -1008,9 +1081,9 @@ include("plots/P3ImmersionFreezing.jl")
 
 Melting follows from heat conduction to the particles,
   as in the [1-moment scheme](https://clima.github.io/CloudMicrophysics.jl/dev/Microphysics1M/#Snow-melt).
-A particle of diameter ``D`` melts at
+Above the freezing temperature, the mass of a particle of diameter ``D`` changes at the rate
 ```math
-\frac{dm}{dt} = \frac{2 \pi D \, K_t}{L_f} \left(T - T_\mathrm{freeze}\right) F_v(D),
+\frac{dm}{dt} = -\frac{2 \pi D \, K_t}{L_f} \left(T - T_\mathrm{freeze}\right) F_v(D),
 ```
 with the thermal conductivity ``K_t`` of the air,
 the latent heat of fusion ``L_f`` at the temperature ``T_\mathrm{freeze}`` of the particle surface,
@@ -1019,7 +1092,7 @@ with the selected [terminal velocity](@ref P3-terminal-velocity) of the ice.
 The mass rate is the integral over the size distribution,
 and melting removes the same fraction of the ice number as of the ice mass:
 ```math
-∂_t L_{ice}^\text{melting} = -∫_0^∞ \frac{dm}{dt} N'(D) \, \mathrm{d}D, \qquad
+∂_t L_{ice}^\text{melting} = ∫_0^∞ \frac{dm}{dt} N'(D) \, \mathrm{d}D, \qquad
 ∂_t N_{ice}^\text{melting} = \frac{N_{ice}}{L_{ice}} \, ∂_t L_{ice}^\text{melting}.
 ```
 ``N_{ice}`` is the prognostic ice number.
@@ -1057,11 +1130,12 @@ mp = CMP.Microphysics2MParams(Float32; with_ice = true)
 mp = P3.with_tables(mp)
 ```
 
-A [`CloudMicrophysics.P3Scheme.P3State`](@ref) built from the returned parameters reads its integrals from the tables, so the process rates need no other change.
+The field `mp.integration` then has the tables in place of the quadrature rule.
+The size distribution of the ice and the process rates take either of the two, so the calls do not change.
 
 !!! warning "Rebuild the tables after a change of the parameters"
     The tables hold only for the parameters they were built from.
-    After a change of the mass, area or slope laws, the terminal velocities, or the cloud and rain size distributions, build new tables, see [When to rebuild the tables](@ref P3-tables-rebuild).
+    After a change of a parameter that is listed in [When to rebuild the tables](@ref P3-tables-rebuild), build new tables.
 
 !!! note "Tables on a GPU"
     To build the tables on a GPU and store them there, pass the array type of the device:
@@ -1071,37 +1145,41 @@ A [`CloudMicrophysics.P3Scheme.P3State`](@ref) built from the returned parameter
 
 ### Speed and memory
 
-The speedups below were measured in November 2026 in `Float32` on one thread of an Apple M4 Max, and they vary with the machine and the states.
+The speedups in the following table were measured in December 2026 for rimed ice in `Float32`,
+on one thread of an Apple M4 Max.
+They vary with the machine and the states.
 Each tabulated process is faster by the following factor:
 
 | Process | Speedup |
 |:--------|--------:|
-| construction of a `P3State` | 7 |
-| melting | 10 |
-| mean fall speeds | 50 |
-| self-collection | 2000 |
-| liquid-ice collisions | 570 |
+| construction of the size distribution | 1000 |
+| melting | 270 |
+| mean fall speeds | 350 |
+| self-collection | 18000 |
+| liquid-ice collisions | 1100 |
 
-On the default grid, the tables take 90 MB in `Float32` and 180 MB in `Float64`.
-They build in about 65 s on 16 CPU threads, and in a few seconds on a GPU after the first call, which compiles the build.
+On the default grid, the tables take 73 MB in `Float32` and 145 MB in `Float64`.
+They build in about 50 s on 16 CPU threads, and in a few seconds on a GPU after the first call, which compiles the build.
 The times behind these factors are in [Cost of the tables](@ref P3-cost-of-the-tables).
 
 ### What is tabulated
 
-Each table stores an integral over the ice size distribution ``N'(D)`` divided by the number ``\tilde{N}`` of the distribution, so that it depends only on the shape of the distribution.
-The shape follows from the slope ``\textcolor{blue}{λ}`` and the rime state ``\textcolor{red}{F_{rim}}`` and ``\textcolor{red}{ρ_{rim}}``, and the fall speeds in the integrands depend on the air density ``\textcolor{orange}{ρ_a}``.
-The collision integrals depend also on the shape of the liquid size distribution, which follows from its mean mass ``\textcolor{green}{\bar{m}_l}`` for cloud or rain, ``l ∈ \{c, r\}``.
-At run time, the values are multiplied by the number ``\tilde{N}`` of the ice, and by the number ``\tilde{N}_l`` or the mass ``L_l`` of the liquid.
+Each table stores integrals over the ice size distribution ``N'(D)`` divided by the number ``\tilde{N}`` of the distribution,
+or means over it, so that it depends only on the shape of the distribution.
+The shape follows from the mean particle mass ``\textcolor{blue}{\bar{m}} = L/\tilde{N}``
+and the rime state ``\textcolor{red}{F_{rim}}`` and ``\textcolor{red}{ρ_{rim}}``.
+The [slope](@ref P3-shape-parameters) ``λ`` is a function of these three quantities, so reading a table needs no solve for the slope.
+The fall speeds in the integrands depend on the air density ``\textcolor{orange}{ρ_a}``.
+The collision integrals depend also on the shape of the liquid size distribution,
+which follows from its mean mass ``\textcolor{green}{\bar{m}_l}`` for cloud or rain, ``l ∈ \{c, r\}``.
+At run time, the tabulated integrals are multiplied by the number ``\tilde{N}`` of the ice.
+The self-collection also has the factor ``N_{ice}``, the number of the state,
+and the collisions have the number ``\tilde{N}_l`` or the mass ``L_l`` of the liquid.
 
-The [size distribution](@ref P3-shape-parameters) has the mean particle mass
-```math
-\frac{L}{N}\big(\textcolor{blue}{λ}, \textcolor{red}{F_{rim}}, \textcolor{red}{ρ_{rim}}\big)
-  = \frac{∫_0^∞ m(D) D^μ e^{-λD} \mathrm{d}D}{∫_0^∞ D^μ e^{-λD} \mathrm{d}D},
-```
-and `P3State` finds the slope ``λ`` of a given ``L/N`` by inverting this table.
-The tables below use ``λ`` rather than ``L/N`` as their coordinate.
-
-The [fall speeds](@ref P3-terminal-velocity) ``v_n`` and ``v_m`` are tabulated as functions of ``\big(\textcolor{blue}{λ}, \textcolor{red}{F_{rim}}, \textcolor{red}{ρ_{rim}}, \textcolor{orange}{ρ_a}\big)``, and so are the moments of [melting](@ref P3-melting) and of self-collection ([`ice_self_collection`](@ref CloudMicrophysics.P3Scheme.ice_self_collection)):
+The [fall speeds](@ref P3-terminal-velocity) ``v_n`` and ``v_m`` are tabulated
+as functions of ``\big(\textcolor{blue}{\bar{m}}, \textcolor{red}{F_{rim}}, \textcolor{red}{ρ_{rim}}, \textcolor{orange}{ρ_a}\big)``,
+and so are the moments of [melting](@ref P3-melting)
+and of [self-collection](@ref P3-self-collection):
 ```math
 \begin{aligned}
 M_v &= \frac{1}{\tilde{N}} ∫_0^∞ D^{3/2} v(D)^{1/2} N'(D) \mathrm{d}D,
@@ -1109,47 +1187,69 @@ M_v &= \frac{1}{\tilde{N}} ∫_0^∞ D^{3/2} v(D)^{1/2} N'(D) \mathrm{d}D,
 K_{ii} &= \frac{1}{\tilde{N}^2} ∫_0^∞ ∫_{D_1}^∞ π (r_1 + r_2)^2 |v(D_1) - v(D_2)| N'(D_2) N'(D_1) \mathrm{d}D_2 \mathrm{d}D_1.
 \end{aligned}
 ```
-With the ventilation factor ``F_v(D) = a + b \sqrt{D v(D)}``, the melting integral is ``∫ D F_v(D) N'(D) \mathrm{d}D = a M_1 + b \tilde{N} M_v``, and the first moment ``M_1`` has a closed form.
+With the ventilation factor ``F_v(D) = a + b \sqrt{D v(D)}``,
+the melting integral is ``∫ D F_v(D) N'(D) \mathrm{d}D = a M_1 + b \tilde{N} M_v``
+with the first moment ``M_1 = ∫ D N'(D) \mathrm{d}D``.
+For ``M_1``, the tables also have the ratio of the mean diameter ``\overline{D} = M_1 / \tilde{N}``
+to the [equivalent diameter](@ref P3-category) ``D_{eq}``.
 The coefficients ``a`` and ``b`` depend on the air, and enter at run time.
 
-The [collisions with liquid droplets](@ref P3-collisions) have tables of the collected number and mass of cloud and rain, which give ``∂_t N_{\text{col},l}`` and ``∂_t L_{\text{col},l}``:
+The [collisions with liquid droplets](@ref P3-collisions) have tables of the collected number and mass of cloud and rain,
+which give ``∂_t N_{\text{col},l}`` and ``∂_t L_{\text{col},l}``:
 ```math
 \frac{1}{\tilde{N} \tilde{N}_l} ∫_0^∞ ∂_t\mathcal{N}_{\text{col},l}(D) N'(D) \mathrm{d}D,
 \qquad
 \frac{1}{\tilde{N} L_l} ∫_0^∞ ∂_t\mathcal{M}_{\text{col},l}(D) N'(D) \mathrm{d}D,
 ```
-as functions of ``\big(\textcolor{blue}{λ}, \textcolor{red}{F_{rim}}, \textcolor{red}{ρ_{rim}}, \textcolor{orange}{ρ_a}, \textcolor{green}{\bar{m}_l}\big)``.
-The local rime density depends on the temperature only through ``R_i ∝ 1 / |T - T_\text{freeze}|``, so a table of the mean local rime density of the collected mass on the ratio ``\textcolor{purple}{R}`` of the mean impact scale to ``|T - T_\text{freeze}|`` covers every temperature below freezing.
-Its other coordinates are ``\textcolor{blue}{λ}``, ``\textcolor{red}{F_{rim}}`` and ``\textcolor{green}{\bar{m}_l}``.
+as functions of ``\big(\textcolor{blue}{\bar{m}}, \textcolor{red}{F_{rim}}, \textcolor{red}{ρ_{rim}}, \textcolor{orange}{ρ_a}, \textcolor{green}{\bar{m}_l}\big)``.
+A further table of each liquid has the mean local rime density of the collected mass.
+The local rime density depends on the temperature only through ``R_i ∝ 1 / |T - T_\text{freeze}|``.
+With the impact scale ``κ = D_l \, Δv / 2`` of a drop, and its geometric mean ``\bar{κ}`` over the collected mass,
+the table has a coordinate for the ratio ``\textcolor{purple}{R} = \bar{κ} / |T - T_\text{freeze}|``, which covers every temperature below freezing.
+At a given ratio, the mean rime density depends little on ``ρ_{rim}`` and ``ρ_a``, so the table is evaluated at one value of each.
+Its other coordinates are that of ``\textcolor{blue}{\bar{m}}``, ``\textcolor{red}{F_{rim}}`` and ``\textcolor{green}{\bar{m}_l}``.
 
 The fractions of the collected cloud and rain that freeze need no further table,
 because they follow from the collected masses and from the ventilation integrals of the ice and the raindrops.
 
 The temperature, the air properties other than the air density, and the ice and liquid number and mass enter at run time and are not tabulated.
-The tables are uniform in ``\log λ``, in ``1 - \sqrt{1 - F_{rim}}``, which spreads the rime mass fractions near one, in ``ρ_{rim}``, and in ``\log ρ_a``, ``\log \bar{m}_l`` and ``\log R``, and they are read by multilinear interpolation.
-The grids and the evaluation at run time are described in [the lookup tables of the P3 internals](@ref P3-internals-lookup-tables).
+The values between the grid points follow from multilinear interpolation.
+The coordinates, the grids and the evaluation at run time are described
+in [the lookup tables of the P3 internals](@ref P3-internals-lookup-tables).
 
 ### [When to rebuild the tables](@id P3-tables-rebuild)
 
-The tables are valid only for the parameters they were built from: the mass, area and slope laws, the ice density, the nucleated crystal size, the largest mean particle mass, the terminal velocities, and the cloud and rain size distributions.
+The tables are valid only for the parameters they were built from:
+- the mass, area and slope laws of the ice, and the ice density,
+- the nucleated crystal size and the largest mean particle mass,
+- the local rime density,
+- the terminal velocities, and the treatment of the aspect ratio of the ice,
+- the cloud and rain size distributions, with the limits of their mean mass.
+
 After a change to any of these parameters, build new tables with `with_tables`.
 The constructors of [`Microphysics2MParams`](@ref CloudMicrophysics.Parameters.Microphysics2MParams) throw an `ArgumentError` for tables built from other parameters.
-The tables support the cloud size distribution `CloudParticlePDF_SB2006`
-and the rain size distribution `RainParticlePDF_SB2006`,
-and `with_tables` throws an `ArgumentError` for any other.
+The tables support the categories of cloud droplets and raindrops of the 2-moment scheme.
 The mean mass axis of each liquid species spans the bounds of its mean particle mass.
 
 ### Range and derivatives
 
-The tables cover air densities from 0.005 to 1.7 kg/m³, and the axes of the slope and of the liquid mean mass span the mean-mass limits of the size distributions.
+The tables cover air densities from 0.005 to 1.7 kg/m³.
+The axes of the mean masses of ice and liquid span the limits of the mean mass of the size distributions.
 A coordinate outside a table reads the nearest edge of the table, and the derivative along that coordinate is zero there.
-The slope ``λ`` is held constant under differentiation, as for the quadrature.
-The other coordinates keep their derivatives through the interpolation, so the derivatives with respect to the state follow those of the quadrature to the accuracy of the tables.
+All coordinates keep their derivatives through the interpolation,
+so the derivatives with respect to the state include the change of the size distribution.
+The quadrature holds the slope constant under differentiation instead.
 
 ### Accuracy
 
-On the default grid, the 99th percentile of the relative error against Gauss-Legendre quadrature of order 16 is at most 4% for most rates, and 6% for the number, mass and rime volume collected from rain.
-For the fractions of the collected cloud and rain that freeze, the 99th percentile of the absolute error is 0.002, and the largest error on 2000 random states is 0.013.
+The 99th percentile of the relative error on the default grid, against Gauss-Legendre quadrature of order 16, depends on the law of the fall speed:
+- With [Chen2022](@cite), it is below 1.5% for the fall speeds, the melting and the self-collection.
+  For the collisions, it is between 1.5% and 5%, and largest for the rime volume collected from rain.
+- With [MitchellHeymsfield2005](@cite), it is below 2% for the mean fall speeds.
+  For the collisions, it is up to 9%, and largest in thin air.
+
+For the fractions of the collected cloud and rain that freeze, the 99th percentile of the absolute error is 0.002,
+and the largest error on 2000 random states is 0.013.
 The script `test/microphysics/p3_tables_accuracy.jl` measures and prints the errors of every rate, for the default grid or for any other grid.
 
 ## Acknowledgments

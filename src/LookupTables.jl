@@ -1,30 +1,60 @@
 """
+    LookupTables
+
+Functions of a few coordinates, tabulated on uniform grids and read by multilinear interpolation.
+
+The module of a parameterization owns the axes of its tables and the functions on them.
+This module evaluates the functions at the points of the grid, stores the values and reads them:
+
+    axes = (table_axis(x_lo, x_hi, 64), table_axis(y_lo, y_hi, 24))
+    table = UniformTable(((x, y),) -> f(x, y), axes)
+    lookup(table, x, y)
+"""
+module LookupTables
+
+import Adapt
+import DocStringExtensions: FIELDS
+import StaticArrays as SA
+
+import ClimaParams: @params
+
+import ..Utilities as UT
+
+"""
     TableAxis{FT}
 
 A uniform axis of `n` points from `lo` to `hi`, with coordinates of the float type `FT`.
 
-# Construction
-
-    TableAxis(lo, hi, n)
-
-with `FT` the float type that `lo` and `hi` promote to.
+[`table_axis`](@ref) constructs it.
+In the default mode of `ClimaParams.@params`, the values are part of the type of the axis,
+as those of the parameters are.
+The compiler then knows them where a table is read, and compiles the code that reads a table again for other values.
 
 # Fields
 $(FIELDS)
 """
-struct TableAxis{FT}
+@params struct TableAxis{FT}
     "Coordinate of the first point"
     lo::FT
     "Coordinate of the last point"
     hi::FT
     "Number of points, at least two"
     n::Int
-    function TableAxis(lo, hi, n)
-        n ≥ 2 || throw(ArgumentError("a table axis needs at least two points, got $n"))
-        lo < hi || throw(ArgumentError("a table axis needs lo < hi, got lo = $lo, hi = $hi"))
-        (lo, hi) = float.(promote(lo, hi))
-        return new{typeof(lo)}(lo, hi, Int(n))
-    end
+end
+
+"""
+    table_axis([FT], lo, hi, n)
+
+Return the [`TableAxis`](@ref) of `n` points from `lo` to `hi`, in the float type `FT`.
+
+By default, `FT` is the float type that `lo` and `hi` promote to.
+The function throws an `ArgumentError` unless `n ≥ 2` and `lo < hi`.
+"""
+table_axis(lo, hi, n) = table_axis(float(Base.promote_typeof(lo, hi)), lo, hi, n)
+function table_axis(::Type{FT}, lo, hi, n) where {FT}
+    n ≥ 2 || throw(ArgumentError("a table axis needs at least two points, got $n"))
+    lo < hi || throw(ArgumentError("a table axis needs lo < hi, got lo = $lo, hi = $hi"))
+    return TableAxis{FT}(lo, hi, n)
 end
 
 @inline axis_point((; lo, hi, n)::TableAxis, k) = lo + (hi - lo) * (k - 1) / (n - 1)
@@ -34,7 +64,10 @@ axis_points(axis) = [axis_point(axis, k) for k in 1:(axis.n)]
 """
     grid_point(axes, I)
 
-Return the coordinates of the point with the `CartesianIndex` `I` of the grid spanned by the [`TableAxis`](@ref) objects in `axes`, a tuple in the float types of the axes.
+Return the tuple of the coordinates of the point with the `CartesianIndex` `I` of a grid.
+
+`axes` is the tuple of the [`TableAxis`](@ref) objects that span the grid.
+Each coordinate has the float type of its axis.
 """
 @inline grid_point(axes, I) = ntuple(d -> axis_point(axes[d], I[d]), Val(length(axes)))
 
@@ -49,11 +82,10 @@ end
 
 Return the array of the values of the point function `f` at the points of the grid spanned by `axes`.
 
-The element at the index `I` is `f` at the coordinates [`grid_point`](@ref)`(axes, I)`, and the
-array has one dimension per [`TableAxis`](@ref) of `axes`. For an `Array`, the points are
-evaluated by tasks on all threads, in chunks that are scheduled dynamically. For any other array
-type, the values are filled by a broadcast over the indices into `ArrayType{T}(undef, dims)`, so
-the points are evaluated where the array type places them.
+The array has one dimension per axis, and its element at the index `I` is `f(grid_point(axes, I))`.
+The `ArrayType` sets where the points are evaluated:
+- For `Array`, tasks on all threads evaluate them, in chunks that are scheduled dynamically.
+- For any other array type, a broadcast into an array of this type evaluates them, on the device of that array.
 
 # Arguments
 - `f`: point function, which maps an `NTuple` of coordinates to a number or an `SVector`
@@ -82,59 +114,56 @@ function evaluate_points(point, indices, ArrayType)
 end
 
 """
-    UniformTable{FT, N, K, A}
+    UniformTable{FT, N, K, A, X}
+    UniformTable(f, axes, ArrayType = Array; logs = nothing, inner = false)
 
-A function of `N` coordinates with `K` components, stored on a grid that is uniform along each axis.
+A function `f` of `N` coordinates with `K` components, stored on a grid that is uniform along each axis.
 
+The values are those of `f` at the points of the grid spanned by `axes`, in the float type `FT` of the axes.
 [`lookup`](@ref) reads all components at once by multilinear interpolation.
+The constructor throws a `DomainError` for a value that is not finite,
+and for a value that is not positive in a component stored as its logarithm.
 
-# Construction
+# Arguments
+- `f`: function that maps the `NTuple` of the coordinates of a point to a number or an `SVector` of `K` components
+- `axes`: `NTuple` of `N` [`TableAxis`](@ref) objects of one float type
+- `ArrayType`: array type of the table, such as `Array`
 
-    UniformTable(values, axes, FT; logs = nothing, inner = false)
-
-stores the array `values` of a point function at the points of the grid spanned by the `N`
-[`TableAxis`](@ref) objects in `axes` (see [`tabulate`](@ref)) as `FT`, in an array of the type of
-`values`. Each element of `values` is a number or an `SVector` of `K` components. `logs` is an
-`NTuple` of `Bool`, whether each component is stored as its logarithm, all `false` by default.
-With `inner = true`, `values` spans the axes after the first, and each element holds the values
-at the points of the first axis, so the table has one component. The construction throws a
-`DomainError` for a value that is not finite or a log component that is not positive.
+# Keyword Arguments
+- `logs`: `NTuple` of `Bool`, whether each component is stored as its logarithm, by default none
+- `inner`: whether one call of `f` gives the values at all points of the first axis.
+  `f` then takes the coordinates of the other axes, and returns an `SVector` with one value per point of the first axis.
+  The table then has one component.
 
 # Fields
 $(FIELDS)
 """
-struct UniformTable{FT, N, K, A <: AbstractArray{FT}}
+struct UniformTable{FT, N, K, A <: AbstractArray{FT}, X <: NTuple{N, TableAxis}}
     "Stored values, of size `(K, n₁, …, n_N)` for axes of `n₁` to `n_N` points"
     data::A
-    "Coordinate of the first point of each axis"
-    lo::NTuple{N, FT}
-    "Coordinate of the last point of each axis"
-    hi::NTuple{N, FT}
+    "The [`TableAxis`](@ref) of each coordinate"
+    axes::X
 end
 
-UniformTable{FT, N, K}(data, lo, hi) where {FT, N, K} = UniformTable{FT, N, K, typeof(data)}(data, lo, hi)
+UniformTable{FT, N, K}(data, axes) where {FT, N, K} = UniformTable{FT, N, K, typeof(data), typeof(axes)}(data, axes)
 
 Adapt.adapt_structure(to, t::UniformTable{FT, N, K}) where {FT, N, K} =
-    UniformTable{FT, N, K}(Adapt.adapt(to, t.data), t.lo, t.hi)
+    UniformTable{FT, N, K}(Adapt.adapt(to, t.data), t.axes)
 
-function UniformTable(values, axes, ::Type{FT}; logs = nothing, inner = false) where {FT}
-    check_table_size(values, inner ? Base.tail(axes) : axes)
+function UniformTable(
+    f, axes::Tuple{TableAxis{FT}, Vararg{TableAxis{FT}}}, ArrayType = Array; logs = nothing, inner = false,
+) where {FT}
+    values = tabulate(f, inner ? Base.tail(axes) : axes, ArrayType)
     K = component_count(eltype(values))
     inner && K != first(axes).n &&
         throw(DimensionMismatch("$K values per point on an inner axis of $(first(axes).n) points"))
     data = component_array(values, K)
     data = stored_components(inner ? reshape(data, 1, size(data)...) : data, logs)
-    return UniformTable{FT, length(axes), inner ? 1 : K}(
-        device_array(values, convert(Array{FT}, data)), map(a -> FT(a.lo), axes), map(a -> FT(a.hi), axes),
-    )
+    return UniformTable{FT, length(axes), inner ? 1 : K}(device_array(values, convert(Array{FT}, data)), axes)
 end
 
 component_count(::Type{<:Real}) = 1
 component_count(::Type{<:SA.SVector{K}}) where {K} = K
-
-check_table_size(values, axes) =
-    size(values) == map(a -> a.n, axes) ||
-    throw(DimensionMismatch("table values of size $(size(values)) on a grid of size $(map(a -> a.n, axes))"))
 
 function component_array(values, K)
     host = host_array(values)
@@ -168,56 +197,44 @@ Base.show(io::IO, t::UniformTable{FT, N, K}) where {FT, N, K} =
     print(io, "UniformTable{", FT, "}(", join(Base.tail(size(t.data)), "×"), K == 1 ? "" : ", $K components", ")")
 
 """
-    primal_value(x)
+    uniform_index(axis, x)
 
-Return the value of `x` with the partials of every nesting level of `ForwardDiff.Dual` dropped.
+Return the index of the lower point of the cell that contains `x`, and the fraction of the cell below `x`.
+
+The cell is the interval between two adjacent points of the [`TableAxis`](@ref) `axis`.
+A coordinate outside the axis, including `±Inf`, is moved to the nearest end, and `NaN` to the first point.
+The fraction keeps the partials of a `ForwardDiff.Dual` coordinate, and the index has none.
 """
-@inline primal_value(x) = x
-@inline primal_value(x::FD.Dual) = primal_value(FD.value(x))
-
-"""
-    uniform_index(x, lo, hi, n)
-
-Return the index `i` of the lower point of the cell of a uniform axis that holds `x`, and the fraction of the cell below `x`.
-
-The axis has `n` points from `lo` to `hi`. A coordinate outside the axis, including `±Inf`, is
-moved to the nearest end, and `NaN` to the first point. The index follows from the primal value
-of `x` (see [`primal_value`](@ref)), and the fraction has the type of `x`.
-"""
-@inline function uniform_index(x, lo, hi, n)
+@inline function uniform_index((; lo, hi, n)::TableAxis, x)
     t = (x - lo) / (hi - lo) * (n - 1)
     t = ifelse(isnan(t), zero(t), clamp(t, zero(t), oftype(t, n - 1)))
-    i = min(unsafe_trunc(Int, primal_value(t)), n - 2)
+    i = min(unsafe_trunc(Int, UT.primal_value(t)), n - 2)
     return (i + 1, t - i)
 end
-
-"""
-    axis_cell(t, d, x)
-
-Return the cell of the coordinate `x` on the axis `d` of the [`UniformTable`](@ref) `t`, see [`uniform_index`](@ref).
-"""
-@inline axis_cell(t, d, x) = uniform_index(x, t.lo[d], t.hi[d], size(t.data, d + 1))
 
 """
     lookup(t, x...)
 
 Return the `SVector` of the components of the table `t` at the coordinates `x` by multilinear interpolation.
 
-A coordinate outside the grid is moved to the nearest edge, and `NaN` to the first point (see
-[`uniform_index`](@ref)). A coordinate with partials, such as a `ForwardDiff.Dual`, gives the
-derivative of the interpolation along its axis.
+- A component that the table stores as its logarithm is returned as its logarithm.
+- A coordinate outside the grid is moved to the nearest edge, and `NaN` to the first point of its axis.
+- A coordinate with partials, such as a `ForwardDiff.Dual`, gives the derivative of the interpolation along its axis.
 
 # Arguments
 - `t`: [`UniformTable`](@ref)
 - `x`: one coordinate per axis of the table
 """
 @inline lookup(t::UniformTable{FT, N}, x::Vararg{Real, N}) where {FT, N} =
-    interpolate(t, map((d, x_d) -> axis_cell(t, d, x_d), ntuple(identity, Val(N)), x))
+    interpolate(t, map(uniform_index, t.axes, x))
 
 """
     lookup_or(present, default, t, x...)
 
-Return [`lookup`](@ref)`(t, x...)` if `present`, and otherwise, without reading the table, the `SVector` of the same type with every component `default`.
+Return [`lookup`](@ref)`(t, x...)` if `present` is `true`, and an `SVector` with the components `default` otherwise.
+
+Both results have the same type.
+If `present` is `false`, the function does not read the table.
 """
 @inline function lookup_or(present, default, t::UniformTable{FT, N, K}, x::Vararg{Real, N}) where {FT, N, K}
     T = Base.promote_typeof(zero(FT), x...)
@@ -227,13 +244,15 @@ end
 """
     interpolate(t, cells)
 
-Return the `SVector` of the components of the [`UniformTable`](@ref) `t` interpolated multilinearly in the cells `cells`, one [`axis_cell`](@ref) per axis.
+Return the `SVector` of the components of the [`UniformTable`](@ref) `t` by multilinear interpolation in one grid cell.
+
+`cells` is the tuple of the results of `uniform_index`, one per axis, which give the cell and the position in it.
 """
 @inline function interpolate(t::UniformTable{FT, N, K}, cells) where {FT, N, K}
     (; data) = t
     T = Base.promote_typeof(zero(FT), map(last, cells)...)
     # The linear index of the first component at the lower corner, and the stride of each axis
-    strides = Base.front(accumulate(*, size(data)))
+    strides = Base.front(accumulate(*, (K, map(a -> a.n, t.axes)...)))
     base = 1 + sum(ntuple(d -> (first(cells[d]) - 1) * strides[d], Val(N)))
     N == 1 && return interpolate_line(data, base, strides[1], last(cells[1]), Val(K))
     # Interpolate along the first two axes at each corner of the other axes
@@ -255,3 +274,5 @@ end
     higher = SA.SVector(ntuple(k -> @inbounds(data[offset + stride + k - 1]), Val(K)))
     return (1 - a) * lower + a * higher
 end
+
+end # module LookupTables

@@ -36,6 +36,14 @@ real type, and the value type of a `ForwardDiff.Dual`.
 @inline real_float_type(::Type{FD.Dual{T, V, N}}) where {T, V, N} = real_float_type(V)
 
 """
+    primal_value(x)
+
+Return the value of `x` with the partials of every nesting level of `ForwardDiff.Dual` dropped.
+"""
+@inline primal_value(x) = x
+@inline primal_value(x::FD.Dual) = primal_value(FD.value(x))
+
+"""
     return_type_of(f, args...)
 
 Return the type that `f(args...)` returns, as inferred by the compiler, without calling `f`.

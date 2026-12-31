@@ -4,15 +4,15 @@
 # and print their errors:
 #
 #     mp = CMP.Microphysics2MParams(CP.create_toml_dict(Float64); with_ice = true)
-#     grid = P3.P3TableGrid(mp; slope = (; logλ = 256, w = 16, ρ_rim = 16))
-#     print_table_accuracy(table_accuracy(mp, P3.with_tables(mp; grid).ice.integration))
+#     grid = P3.P3TableGrid(mp; ice = (; ice_mass = 257, w = 33, ρ_rim = 16, root_ρₐ = 12))
+#     print_table_accuracy(table_accuracy(mp, P3.with_tables(mp; grid).integration))
 include("p3_tables_helpers.jl")
 
-# The quantiles of the errors of `tables` against the quadrature of `mp` on `n_states` seeded
-# states, relative errors except the absolute errors of `logλ` and the frozen fractions
+# The quantiles of the errors of `tables` against the quadrature of `mp`, on `n_states` seeded states.
+# The errors are relative, except those of the frozen fractions, which are absolute.
 function table_accuracy(mp, tables; n_states = 2000)
     collisions = collision_error_quantiles(mp, tables, n_states)
-    return (; ice_error_quantiles(mp.ice, tables, n_states)..., collisions...)
+    return (; ice_error_quantiles(mp, tables, n_states)..., collisions...)
 end
 
 function print_table_accuracy(q)
@@ -25,10 +25,9 @@ end
 
 @testset "P3 tables on the default grid ($FT)" for FT in (Float64, Float32)
     mp = CMP.Microphysics2MParams(CP.create_toml_dict(FT); with_ice = true)
-    q = table_accuracy(mp, P3.with_tables(mp).ice.integration)
+    q = table_accuracy(mp, P3.with_tables(mp).integration)
     println("Errors of the P3 tables on the default grid in $FT")
     print_table_accuracy(q)
-    @test q.logλ.p99 < 1e-3
     for name in (:ventilation, :self_collection, :v_n, :v_m, :melt)
         @test q[name].median < 0.01
         @test q[name].p99 < 0.03
@@ -36,8 +35,7 @@ end
     end
     for name in (:cloud_mass, :rain_mass, :cloud_number, :rain_number, :cloud_rime_volume, :rain_rime_volume)
         @test q[name].median < 0.01
-        # The collected rain changes fastest with the coordinates
-        @test q[name].p99 < (startswith(string(name), "rain") ? 0.07 : 0.05)
+        @test q[name].p99 < 0.05
         @test q[name].mismatch == 0
     end
     @test q.cloud_frozen_fraction.p99 < 0.01 && q.rain_frozen_fraction.p99 < 0.01

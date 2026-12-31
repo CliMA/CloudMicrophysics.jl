@@ -421,22 +421,46 @@ end
     output[i] = (; x_new = Tuple(step.x_new), x_out = Tuple(step.x_out), step.ΔT)
 end
 
-@kernel inbounds = true function test_P3_distribution_logλ_kernel!(
-    p3_params, quad, output, L_ice, N_ice, F_rim, ρ_rim,
+@kernel inbounds = true function test_P3_distribution_slope_kernel!(
+    category, quad, output, L_ice, N_ice, F_rim, ρ_rim,
 )
     i = @index(Global, Linear)
-    ρq_rim = F_rim[i] * L_ice[i]
-    state = P3.P3State(p3_params, quad, L_ice[i], N_ice[i], ρq_rim, ρq_rim / ρ_rim[i])
-    output[i] = state.dist.logλ
+    L_rim = F_rim[i] * L_ice[i]
+    ice = SD.SizeDistribution(category, (; L = L_ice[i], N = N_ice[i], L_rim, B_rim = L_rim / ρ_rim[i]), quad)
+    output[i] = SD.slope(ice)
 end
 
 @kernel inbounds = true function test_P3_ice_self_collection_kernel!(
-    p3_params, quad, vel_params, output, L_ice, N_ice, F_rim, ρ_rim, ρₐ,
+    category, quad, output, L_ice, N_ice, F_rim, ρ_rim, ρₐ,
 )
     i = @index(Global, Linear)
-    ρq_rim = F_rim[i] * L_ice[i]
-    state = P3.P3State(p3_params, quad, L_ice[i], N_ice[i], ρq_rim, ρq_rim / ρ_rim[i])
-    output[i] = P3.ice_self_collection(vel_params, state, ρₐ[i])
+    L_rim = F_rim[i] * L_ice[i]
+    ice = SD.SizeDistribution(category, (; L = L_ice[i], N = N_ice[i], L_rim, B_rim = L_rim / ρ_rim[i]), quad)
+    output[i] = P3.ice_self_collection(ice, ρₐ[i], quad)
+end
+
+# The rates of the ice in one cell: the collisions with cloud droplets and raindrops, the melting, and the mean fall speeds
+function P3_rates(mp, tps, L_c, N_c, L_r, N_r, L_ice, N_ice, F_rim, ρ_rim, ρₐ, T)
+    (; processes, air_properties, integration) = mp
+    L_rim = F_rim * L_ice
+    d_c = SD.SizeDistribution(mp.cloud, (; L = L_c, N = N_c))
+    d_r = SD.SizeDistribution(mp.rain, (; L = L_r, N = N_r))
+    d_i = SD.SizeDistribution(mp.ice, (; L = L_ice, N = N_ice, L_rim, B_rim = L_rim / ρ_rim), integration)
+    sources = P3.bulk_liquid_ice_collision_sources(processes, d_c, d_r, d_i, air_properties, tps, ρₐ, T, integration)
+    return (;
+        collisions = (; sources.∂ₜL_c, sources.∂ₜL_r, sources.∂ₜN_c, sources.∂ₜN_r, sources.∂ₜL_ice, sources.∂ₜB_rim),
+        melting = P3.ice_melt(processes.ice_ventilation, d_i, air_properties, tps, ρₐ, T, integration),
+        fall_speeds = P3.ice_terminal_velocities(d_i, ρₐ, integration),
+    )
+end
+
+@kernel inbounds = true function test_P3_rates_kernel!(
+    mp, tps, output, L_c, N_c, L_r, N_r, L_ice, N_ice, F_rim, ρ_rim, ρₐ, T,
+)
+    i = @index(Global, Linear)
+    output[i] = P3_rates(
+        mp, tps, L_c[i], N_c[i], L_r[i], N_r[i], L_ice[i], N_ice[i], F_rim[i], ρ_rim[i], ρₐ[i], T[i],
+    )
 end
 
 # Evaluates the fast incomplete-gamma approximations on the device. This is the
@@ -529,6 +553,7 @@ function test_gpu(FT)
 
     # P3 microphysics
     p3_params = CMP.ParametersP3(FT)
+    ice_category = CMP.ParticleCategory(p3_params; terminal_velocity = CMP.Chen2022VelType(FT))
 
     # Bulk microphysics parameters
     mp_0m = CMP.Microphysics0MParams(FT)
@@ -1259,8 +1284,7 @@ function test_gpu(FT)
         end
     end  # TT.@testset "MicrophysicsSolvers coupled_step kernels"
 
-    TT.@testset "P3 distribution logλ" begin
-        p3_params = CMP.ParametersP3(FT)
+    TT.@testset "P3 distribution slope" begin
         quad = P3.GaussLegendre(FT, 16)
 
         (; output, ndrange) = setup_output(10, FT)
@@ -1270,18 +1294,18 @@ function test_gpu(FT)
         F_rim = constant_data(FT(0.5); ndrange)
         ρ_rim = constant_data(FT(400); ndrange)
 
-        kernel! = test_P3_distribution_logλ_kernel!(backend, work_groups)
-        kernel!(p3_params, quad, output, L_ice, N_ice, F_rim, ρ_rim; ndrange)
+        kernel! = test_P3_distribution_slope_kernel!(backend, work_groups)
+        kernel!(ice_category, quad, output, L_ice, N_ice, F_rim, ρ_rim; ndrange)
         out = Array(output)
 
         TT.@test allequal(out)
-        logλ = out[1]
-        TT.@test isfinite(logλ)
-        TT.@test logλ > 0  # λ > 1 for physical ice distributions
+        L_rim = FT(0.5) * FT(1e-4)
+        ice = SD.SizeDistribution(ice_category, (; L = FT(1e-4), N = FT(1e4), L_rim, B_rim = L_rim / FT(400)), quad)
+        TT.@test out[1] ≈ SD.slope(ice)
     end
 
     TT.@testset "P3 ice_self_collection" begin
-        DT = @NamedTuple{dNdt::FT}
+        DT = @NamedTuple{∂ₜN_ice::FT}
         (; output, ndrange) = setup_output(10, DT)
 
         L_ice = constant_data(FT(1e-4); ndrange)
@@ -1292,49 +1316,70 @@ function test_gpu(FT)
 
         kernel! = test_P3_ice_self_collection_kernel!(backend, work_groups)
         quad = P3.GaussLegendre(FT, 16)
-        kernel!(p3_params, quad, Ch2022, output, L_ice, N_ice, F_rim, ρ_rim, ρₐ; ndrange)
+        kernel!(ice_category, quad, output, L_ice, N_ice, F_rim, ρ_rim, ρₐ; ndrange)
         out = Array(output)
 
         TT.@test allequal(out)
         res = out[1]
-        TT.@test isfinite(res.dNdt)
-        TT.@test res.dNdt > 0
+        TT.@test isfinite(res.∂ₜN_ice)
+        TT.@test res.∂ₜN_ice < 0
     end
 
     TT.@testset "P3 lookup tables" begin
         # Coarse tables built on the device and on the host
         grid = P3.P3TableGrid(
             mp_2m_p3;
-            ice = (; logλ = 16, w = 5, ρ_rim = 3, logρₐ = 3),
-            cloud_collision = (; logλ = 8, w = 3, ρ_rim = 2, logρₐ = 2, cloud_logm̄ = 4),
-            rain_collision = (; logλ = 8, w = 3, ρ_rim = 2, logρₐ = 2, rain_logm̄ = 3),
-            rime_density = (; logλ = 4, w = 2, cloud_logm̄ = 3, rain_logm̄ = 2, logR = 8),
+            ice = (; ice_mass = 17, w = 5, ρ_rim = 3, root_ρₐ = 3),
+            cloud_collision = (; ice_mass = 9, w = 3, ρ_rim = 2, root_ρₐ = 2, cloud_logm̄ = 4),
+            rain_collision = (; ice_mass = 9, w = 3, ρ_rim = 2, root_ρₐ = 2, rain_logm̄ = 3),
+            rime_density = (; ice_mass = 9, w = 2, cloud_logm̄ = 3, rain_logm̄ = 2, logR = 8),
         )
         mp_host = P3.with_tables(mp_2m_p3, Array; grid)
         mp_device = P3.with_tables(mp_2m_p3, ArrayType; grid)
-        tables_host, tables_device = mp_host.ice.integration, mp_device.ice.integration
+        tables_host, tables_device = mp_host.integration, mp_device.integration
         for name in keys(tables_host.groups)
             TT.@test tables_device.groups[name].data isa ArrayType
             TT.@test Array(tables_device.groups[name].data) ≈ tables_host.groups[name].data rtol = sqrt(eps(FT))
         end
 
         # Self-collection with the state built in a kernel and in a broadcast
-        (; output, ndrange) = setup_output(10, @NamedTuple{dNdt::FT})
+        (; output, ndrange) = setup_output(10, @NamedTuple{∂ₜN_ice::FT})
         L_ice = constant_data(FT(1e-4); ndrange)
         N_ice = constant_data(FT(1e4); ndrange)
         F_rim = constant_data(FT(0.5); ndrange)
         ρ_rim = constant_data(FT(400); ndrange)
         ρₐ = constant_data(FT(1.2); ndrange)
         kernel! = test_P3_ice_self_collection_kernel!(backend, work_groups)
-        kernel!(p3_params, tables_device, Ch2022, output, L_ice, N_ice, F_rim, ρ_rim, ρₐ; ndrange)
-        state_host = P3.P3State(p3_params, tables_host, FT(1e-4), FT(1e4), FT(0.5e-4), FT(0.5e-4 / 400))
-        expected = P3.ice_self_collection(Ch2022, state_host, FT(1.2)).dNdt
-        TT.@test all(r -> r.dNdt ≈ expected, Array(output))
-        rates = P3.ice_self_collection.(
-            Ref(Ch2022),
-            P3.P3State.(p3_params, tables_device, L_ice, N_ice, F_rim .* L_ice, F_rim .* L_ice ./ ρ_rim), ρₐ,
+        kernel!(ice_category, tables_device, output, L_ice, N_ice, F_rim, ρ_rim, ρₐ; ndrange)
+        distribution(category, L, N, F_rim, ρ_rim, tables) =
+            SD.SizeDistribution(category, (; L, N, L_rim = F_rim * L, B_rim = F_rim * L / ρ_rim), tables)
+        ice_host = distribution(ice_category, FT(1e-4), FT(1e4), FT(0.5), FT(400), tables_host)
+        expected = P3.ice_self_collection(ice_host, FT(1.2), tables_host).∂ₜN_ice
+        TT.@test all(r -> r.∂ₜN_ice ≈ expected, Array(output))
+        rates =
+            P3.ice_self_collection.(
+                distribution.(Ref(ice_category), L_ice, N_ice, F_rim, ρ_rim, tables_device), ρₐ, tables_device,
+            )
+        TT.@test all(r -> r.∂ₜN_ice ≈ expected, Array(rates))
+
+        # Collisions, melting and fall speeds on the device and on the host, with a quadrature rule and with tables.
+        # The cells have dry growth, wet growth and melting.
+        state = (
+            FT[1e-4, 2e-3, 5e-4], FT[1e8, 1e8, 1e8],  # cloud droplets: L_c, N_c
+            FT[1e-5, 1e-3, 1e-4], FT[1e3, 1e3, 1e3],  # raindrops: L_r, N_r
+            FT[1e-4, 2e-3, 1e-3], FT[1e4, 1e3, 1e4],  # ice: L_ice, N_ice
+            FT[0, 0.9, 0.5], FT[400, 800, 400],       # rime: F_rim, ρ_rim
+            FT[0.6, 0.9, 1.1], FT[250, 272, 275],     # air: ρₐ, T
         )
-        TT.@test all(r -> r.dNdt ≈ expected, Array(rates))
+        agree(a::NamedTuple, b) = all(map(agree, values(a), values(b)))
+        agree(a, b) = isapprox(a, b; rtol = FT(1e-3))
+        for (host, device) in ((mp_2m_p3, mp_2m_p3), (mp_host, mp_device))
+            expected = map((cell...) -> P3_rates(host, tps, cell...), state...)
+            (; output, ndrange) = setup_output(length(expected), eltype(expected))
+            kernel! = test_P3_rates_kernel!(backend, work_groups)
+            kernel!(device, tps, output, map(ArrayType, state)...; ndrange)
+            TT.@test all(map(agree, Array(output), expected))
+        end
     end
 
     TT.@testset "incomplete gamma (UT vs SpecialFunctions) on device" begin

@@ -51,70 +51,60 @@ function het_ice_nucleation(
 end
 
 """
-    ice_ventilation_integral(velocity_params, aps, state, ρₐ)
+    ice_ventilation_integral(vent, d, aps, ρₐ, method)
 
 Return the ventilation integral `∫ D F_v(D) N′(D) dD` of the ice size distribution [m⁻²], with the ventilation factor `F_v` of [`CO.ventilation_factor`](@ref).
 
 # Arguments
-- `velocity_params`: [`CMP.Chen2022VelType`](@ref)
+- `vent`: [`CMP.VentilationFactor`](@ref) of the ice
+- `d`: size distribution of the ice, a [`SD.SizeDistribution`](@ref) built with `method`
 - `aps`: [`CMP.AirProperties`](@ref)
-- `state`: [`P3State`](@ref)
 - `ρₐ`: air density [kg/m³]
+- `method`: how the integral is evaluated, a `QuadratureRule` or [`P3Tables`](@ref)
 """
-@inline function ice_ventilation_integral(velocity_params, aps, state, ρₐ)
-    (; particles, integration, dist) = state
-    v_term = ice_particle_terminal_velocity(velocity_params, particles, ρₐ)
-    F_v = CO.ventilation_factor(particles.params.vent, aps, v_term)
-    N′ = size_distribution(dist)
-    bnds = velocity_integral_bounds(particles, dist, v_term; p = eltype(state)(1e-6))
-    return integrate(D -> D * F_v(D) * N′(D), bnds, integration)
+@inline function ice_ventilation_integral(vent, d, aps, ρₐ, rule::QuadratureRule)
+    regimes = size_regimes(d.particle)
+    v_term = ice_particle_terminal_velocity(regimes, ρₐ)
+    F_v = CO.ventilation_factor(vent, aps, v_term)
+    N′ = SD.size_distribution(d)
+    bnds = velocity_integral_bounds(regimes, d, v_term; p = ice_integral_quantile(eltype(regimes)))
+    return integrate(D -> D * F_v(D) * N′(D), bnds, rule)
 end
 
 """
-    ice_melt(velocity_params, aps, tps, state, ρₐ, Tₐ)
+    ice_melt(vent, d, aps, tps, ρₐ, T, method)
 
-Compute the melting rates of ice content and number concentration.
+Compute the rates of change `(; ∂ₜN_ice, ∂ₜL_ice)` of the ice number and the ice mass by melting.
+
+`∂ₜN_ice` [1/m³/s] and `∂ₜL_ice` [kg/m³/s] are at most zero.
+They are zero without ice, and at and below the freezing temperature `T_freeze`.
+The mass of a particle changes by heat conduction at the rate `dm/dt`,
+and the number decreases at the same fractional rate as the mass:
+
+    dm/dt = -2π D K_therm (T - T_freeze) F_v(D) / L_f
+    ∂ₜL_ice = ∫ dm/dt N′(D) dD
+    ∂ₜN_ice = ∂ₜL_ice N / L
+
+- `K_therm` is the thermal conductivity of the air, and `F_v` the ventilation factor of [`CO.ventilation_factor`](@ref).
+- `L_f` is the latent heat of fusion at `T_freeze`, the temperature of the particle surface.
+- `L` and `N` are the mass and the number of the state.
+
+The heat of the vapor diffusion in subsaturated air is not included.
+See [Melting](@ref P3-melting).
 
 # Arguments
- - `velocity_params`: [`CMP.Chen2022VelType`](@ref)
- - `aps`: [`CMP.AirProperties`](@ref)
- - `tps`: thermodynamics parameters
- - `state`: a [`P3State`](@ref) object
- - `ρₐ`: air density
- - `Tₐ`: temperature (K)
-
-# Returns
-A `NamedTuple` `(; dNdt, dLdt)` with the melting rates of ice number
-  concentration [1/m³/s] and ice content [kg/m³/s].
-
-A particle melts by heat conduction at `dm/dt = 2π D K_therm (Tₐ - T_freeze) F_v(D) / L_f`,
-for capacitance ``C = D/2`` and without the vapor diffusion contribution in subsaturated air,
-with `L_f` at `T_freeze`, the temperature of the particle surface.
-Mass and number melt at the same fractional rate, that of the size distribution,
-
-```math
-f = \\frac{∫ \\frac{dm}{dt} N'(D) \\, dD}{∫ m(D) N'(D) \\, dD}, \\qquad
-\\frac{dL}{dt} = L f, \\qquad \\frac{dN}{dt} = N f,
-```
-with `N` the prognostic ice number.
+- `vent`: [`CMP.VentilationFactor`](@ref) of the ice
+- `d`: size distribution of the ice, a [`SD.SizeDistribution`](@ref) built with `method`
+- `aps`: [`CMP.AirProperties`](@ref)
+- `tps`: thermodynamics parameters
+- `ρₐ`: air density [kg/m³]
+- `T`: temperature [K]
+- `method`: how the ventilation integral is evaluated, a `QuadratureRule` or [`P3Tables`](@ref)
 """
-@inline function ice_melt(velocity_params, aps, tps, state, ρₐ, Tₐ)
-    FT = eltype(state)
-    (; particles, dist) = state
-    # Note: process not dependent on `F_liq`
-    # (we want ice core shape params)
-    # Get constants
-    (; K_therm) = aps
-    (; ρq_ice) = state
-    (; T_freeze) = particles.params
-    L_f = TDI.Lf(tps, T_freeze)  # at the particle surface
-
-    ∫DFvN = ice_ventilation_integral(velocity_params, aps, state, ρₐ)
-
-    # only consider melting (not fusion)
-    ΔT = max(Tₐ - T_freeze, 0)
-    distribution_melt_rate = 2 * FT(π) * K_therm * ΔT / L_f * ∫DFvN  # ∫ dm/dt N′ dD
-    distribution_mass = dist.ρn * exp(logLdivN(particles, dist.logλ))  # ∫ m N′ dD
-    melt_frac = UT.guarded_quotient(distribution_melt_rate, distribution_mass)
-    return (; dNdt = state.ρn_ice * melt_frac, dLdt = ρq_ice * melt_frac)
+@inline function ice_melt(vent, d, aps, tps, ρₐ, T, method)
+    T_frz = TDI.T_freeze(tps)
+    ΔT = max(T - T_frz, 0)  # zero at and below the freezing temperature
+    ∫DF_v = ice_ventilation_integral(vent, d, aps, ρₐ, method)
+    ∂ₜL_ice = -2 * (π * (aps.K_therm * ΔT / TDI.Lf(tps, T_frz) * ∫DF_v))  # `2π` would be a `Float64`
+    return (; ∂ₜN_ice = d.N * UT.guarded_quotient(∂ₜL_ice, d.L), ∂ₜL_ice)
 end
