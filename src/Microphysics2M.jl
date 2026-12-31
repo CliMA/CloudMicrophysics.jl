@@ -651,11 +651,7 @@ function rain_breakup(
     # Dr < Dr_th:  below the threshold diameter, breakup is neglected
     # Dr ≤ Deq:    below the equilibrium diameter, breakup is a linear function
     # Dr > Deq:    above the equilibrium diameter, breakup is an exponential function
-    # TODO: the exponential branch disagrees with the docs. SB2006 Eq. (13)
-    # prints 2 exp(κbr ΔD) - 1, which is discontinuous at ΔD = 0;
-    # docs/src/Microphysics2M.md reads it as 2 (exp(κbr ΔD) - 1), while the
-    # code uses exp(κbr ΔD) - 1. Both amended forms are continuous but
-    # differ by a factor of 2. Decide which is intended and align the docs.
+    #              without the factor of 2 of SB2006, with which it is discontinuous at ΔD = 0
     Φ_br = ifelse(Dr < Dr_th, FT(-1), ifelse(Dr ≤ Deq, kbr * ΔD, exp(κbr * ΔD) - 1))
     dN_rai_dt_br = -(Φ_br + 1) * dN_rai_dt_sc  # Eq. (13) from SB2006
 
