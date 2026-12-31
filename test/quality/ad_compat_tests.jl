@@ -244,18 +244,18 @@ function test_ad_compatibility_1M(FT)
         @test isfinite(d_rho) && isfinite(d_T) && isfinite(d_q0)
         # Non-positive (ρ, T) guards must keep ForwardDiff partials finite in
         # air_transport_properties and _G_func_ice_local (no p_dry^2 underflow).
-        exch = mp.precip.snow.exch
+        air = mp.precip.snow.exch.air
         for (ρ_bad, T_bad) in ((FT(0), FT(0)), (FT(-1), FT(-10)), (FT(0), FT(260)), (FT(1.2), FT(0)))
-            for fld in (:K_therm, :D_vapor, :μ_air, :ν_air, :v_rho_scale)
+            for fld in (:K_therm, :D_vapor, :μ_air, :ν_air)
                 @test isfinite(
                     FD.derivative(
-                        r -> getproperty(CO.air_transport_properties(exch, tps, r, T_bad), fld),
+                        r -> getproperty(CO.air_transport_properties(air, tps, r, T_bad), fld),
                         ρ_bad,
                     ),
                 )
                 @test isfinite(
                     FD.derivative(
-                        t -> getproperty(CO.air_transport_properties(exch, tps, ρ_bad, t), fld),
+                        t -> getproperty(CO.air_transport_properties(air, tps, ρ_bad, t), fld),
                         T_bad,
                     ),
                 )
@@ -263,7 +263,7 @@ function test_ad_compatibility_1M(FT)
             for p_vs_e in (FT(0), FT(100))
                 @test isfinite(
                     FD.derivative(
-                        r -> let loc = CO.air_transport_properties(exch, tps, r, T_bad)
+                        r -> let loc = CO.air_transport_properties(air, tps, r, T_bad)
                             CO._G_func_ice_local(loc.K_therm, loc.D_vapor, tps, T_bad, p_vs_e)
                         end,
                         ρ_bad,
@@ -271,7 +271,7 @@ function test_ad_compatibility_1M(FT)
                 )
                 @test isfinite(
                     FD.derivative(
-                        t -> let loc = CO.air_transport_properties(exch, tps, ρ_bad, t)
+                        t -> let loc = CO.air_transport_properties(air, tps, ρ_bad, t)
                             CO._G_func_ice_local(loc.K_therm, loc.D_vapor, tps, t, p_vs_e)
                         end,
                         T_bad,

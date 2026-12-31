@@ -101,37 +101,28 @@ numerical robustness.
 end
 
 """
-    air_transport_properties(exch, tps, ρ, T)
+    air_transport_properties(air, tps, ρ, T)
 
-Return local dry-air transport properties
-`(; K_therm, D_vapor, μ_air, ν_air, v_rho_scale)` at air density `ρ` [kg/m³] and
-temperature `T` [K].
+Evaluate dry-air transport at local temperature and density.
 
-Uses the dry-air ideal-gas approximation to total pressure, `p = ρ R_d T`,
-Hall and Pruppacher (1976) water-vapor diffusivity
-`D_vapor = D_v0 (T / T_0)^α_Dv (p_0 / p)`, Sutherland's law (Sutherland 1893)
-for dynamic viscosity `μ_air` and thermal conductivity `K_therm` (with
-`ν_air = μ_air / ρ`), and the bulk fall-speed density factor
-`v_rho_scale = sqrt(ρ_0 / ρ)`. Floors `ρ` and `T` at `UT.ϵ_numerics` before
-division and `sqrt` so outputs and `ForwardDiff` partials stay finite at
-non-positive inputs.
+Hall and Pruppacher (1976) give `D_vapor = D_v0 (T / T_0)^α_Dv (p_0 / p)`.
+Approximate total pressure by `p = ρ R_d T` and use Sutherland's law for
+viscosity and thermal conductivity.
 
 # Arguments
-- `exch`: snow vapor-exchange and melting parameter struct (`SnowExchange`)
-- `tps`: thermodynamics parameters struct
+- `air`: reference properties (`AirTransport`)
+- `tps`: thermodynamics parameters
 - `ρ`: air density [kg/m³]
 - `T`: air temperature [K]
 
 # Returns
-NamedTuple `(; K_therm, D_vapor, μ_air, ν_air, v_rho_scale)`:
-- `K_therm`: dry-air thermal conductivity [W/m/K]
-- `D_vapor`: water-vapor diffusivity in air [m²/s]
-- `μ_air`: dry-air dynamic viscosity [Pa s]
-- `ν_air`: dry-air kinematic viscosity [m²/s]
-- `v_rho_scale`: bulk fall-speed density factor `sqrt(ρ_0 / ρ)` [-]
+- `K_therm`: thermal conductivity [W/m/K]
+- `D_vapor`: water-vapor diffusivity [m²/s]
+- `μ_air`: dynamic viscosity [Pa s]
+- `ν_air`: kinematic viscosity [m²/s]
 """
-@inline function air_transport_properties(exch, tps::TDI.PS, ρ, T)
-    (; D_v0, α_Dv, μ_0, S_μ, K_0, S_K, p_0, T_0, ρ_0) = exch
+@inline function air_transport_properties(air, tps::TDI.PS, ρ, T)
+    (; D_v0, α_Dv, μ_0, S_μ, K_0, S_K, p_0, T_0) = air
     ϵ = UT.ϵ_numerics(UT.real_float_type(UT.promote_typeof(T_0, ρ, T)))
     ρ_safe = max(ρ, ϵ)
     T_safe = max(T, ϵ)
@@ -143,8 +134,7 @@ NamedTuple `(; K_therm, D_vapor, μ_air, ν_air, v_rho_scale)`:
     # denominator is O(ϵ²) and ForwardDiff partials stay finite at ρ, T ≤ 0.
     D_vapor = D_v0 * (p_0 / (TDI.Rd(tps) * T_0)) * rT^(α_Dv - 1) / ρ_safe
     ν_air = μ_air / ρ_safe
-    v_rho_scale = sqrt(ρ_0 / ρ_safe)
-    return (; K_therm, D_vapor, μ_air, ν_air, v_rho_scale)
+    return (; K_therm, D_vapor, μ_air, ν_air)
 end
 
 # Thermodynamic growth factor G_ice [kg/m/s] evaluated from local scalar

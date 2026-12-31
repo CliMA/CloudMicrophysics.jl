@@ -206,7 +206,7 @@ end
     @test concrete_for_all_mixes(CM1.accretion_rain_sink, (P(rain), P(ice), P(velr)), 4)
     @test concrete_for_all_mixes(CM1.accretion_snow_rain, (P(snow), P(rain), P(vels), P(velr)), 5)
     # snow vapor exchange and local air-transport helpers
-    @test concrete_for_all_mixes(CO.air_transport_properties, (P(snow.exch), P(tps)), 2)
+    @test concrete_for_all_mixes(CO.air_transport_properties, (P(snow.exch.air), P(tps)), 2)
     @test concrete_for_all_mixes((t, k, d, T, p_vs) -> CO._G_func_ice_local(k, d, t, T, p_vs), (P(tps),), 4)
     @test concrete_for_all_mixes(CM1._snow_subl_dep_coeff, (P(mp1), P(tps)), 3)
     @test concrete_for_all_mixes(CM1._snow_subl_dep_coeff, (P(mp1), P(tps)), 5)

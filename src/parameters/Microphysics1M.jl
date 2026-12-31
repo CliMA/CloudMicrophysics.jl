@@ -256,64 +256,29 @@ function ParticleArea(::Type{Rain}, td::CP.ParamDict)
 end
 
 """
-    SnowExchange{FT}
+    SnowExchange{FT, AT}
 
-Parameters for 1-moment snow vapor-exchange and melting capacitance, local
-`(T, p)` dry-air transport properties, and density-scaled ventilation fall
-speed.
+Parameters for snow vapor exchange and conductive melting.
 
 # Fields
 $(DocStringExtensions.FIELDS)
 """
-@params struct SnowExchange{FT} <: ParametersType
+@params struct SnowExchange{FT, AT} <: ParametersType
     "electrostatic capacitance to maximum-dimension ratio C / D_max [-]"
     cap_ratio::FT
-    "water-vapor diffusivity in air at T_0 and p_0 [m²/s]"
-    D_v0::FT
-    "temperature power-law exponent for water-vapor diffusivity [-]"
-    α_Dv::FT
-    "dry-air dynamic viscosity at T_0 [Pa s]"
-    μ_0::FT
-    "Sutherland temperature constant for dry-air dynamic viscosity [K]"
-    S_μ::FT
-    "dry-air thermal conductivity at T_0 [W/m/K]"
-    K_0::FT
-    "Sutherland temperature constant for dry-air thermal conductivity [K]"
-    S_K::FT
-    "reference pressure [Pa]; reads mean_sea_level_pressure (pair with D_v0)"
-    p_0::FT
-    "reference freezing temperature for diffusivity and Sutherland laws [K]"
-    T_0::FT
-    "reference surface air density for ventilation fall-speed scaling [kg/m³]"
+    "reference air density for snow ventilation [kg/m³]"
     ρ_0::FT
+    "local air transport parameters"
+    air::AT
 end
-
-ShowMethods.field_units(::SnowExchange) = (;
-    D_v0 = "m²/s",
-    μ_0 = "Pa s",
-    S_μ = "K",
-    K_0 = "W/m/K",
-    S_K = "K",
-    p_0 = "Pa",
-    T_0 = "K",
-    ρ_0 = "kg/m³",
-)
+ShowMethods.field_units(::SnowExchange) = (; ρ_0 = "kg/m³")
 
 function SnowExchange(td::CP.ParamDict)
     p = make_params(td, name_map(SnowExchange))
-    for k in keys(p)
-        v = getproperty(p, k)
-        isfinite(v) || throw(ArgumentError("SnowExchange.$k must be finite, got $v"))
-    end
-    for k in (:cap_ratio, :α_Dv, :S_μ, :S_K)
-        v = getproperty(p, k)
-        v >= 0 || throw(ArgumentError("SnowExchange.$k must be non-negative, got $v"))
-    end
-    for k in (:D_v0, :μ_0, :K_0, :p_0, :T_0, :ρ_0)
-        v = getproperty(p, k)
-        v > 0 || throw(ArgumentError("SnowExchange.$k must be positive, got $v"))
-    end
-    return SnowExchange(; p...)
+    isfinite(p.cap_ratio) && p.cap_ratio >= 0 ||
+        throw(ArgumentError("Snow capacitance ratio must be finite and non-negative"))
+    isfinite(p.ρ_0) && p.ρ_0 > 0 || throw(ArgumentError("Reference air density must be finite and positive"))
+    return SnowExchange(; p..., air = AirTransport(td))
 end
 
 """
