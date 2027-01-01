@@ -3,14 +3,14 @@ CairoMakie.activate!(type = "svg")
 
 import CloudMicrophysics.Parameters as CMP
 import CloudMicrophysics.P3Scheme as P3
+import CloudMicrophysics.SizeDistributions as SD
 import CloudMicrophysics.ThermodynamicsInterface as TDI
 FT = Float64
 
 # parameters
-params = CMP.ParametersP3(FT)
-vel = CMP.Chen2022VelType(FT)
-quad = CMP.Microphysics2MParams(FT; with_ice = true).ice.integration  # the package default rule
-aps = CMP.AirProperties(FT)
+mp = CMP.Microphysics2MParams(FT; with_ice = true)
+(; ice_ventilation) = mp.processes
+aps = mp.air_properties
 tps = TDI.PS(FT)
 
 # ice content [kg/m³] and number concentration [1/m³]
@@ -33,11 +33,11 @@ Makie.with_theme(Makie.theme_minimal(), fontsize = 20, linewidth = 3) do
     ax_L = Makie.Axis(fig[1, 1]; xlabel = "T - T_freeze [K]", ylabel = "ice mass melting rate [g/m³/s]")
     ax_N = Makie.Axis(fig[1, 2]; xlabel = "T - T_freeze [K]", ylabel = "ice number melting rate [1/cm³/s]")
     for (ρₐ, Fᵣ, ρᵣ, color) in cases
-        state = P3.P3State(params, quad, Lᵢ, Nᵢ, Fᵣ * Lᵢ, Fᵣ * Lᵢ / ρᵣ)
-        melt = P3.ice_melt.(vel, aps, tps, state, ρₐ, params.T_freeze .+ ΔT_range)
+        ice = SD.SizeDistribution(mp.ice, (; L = Lᵢ, N = Nᵢ, L_rim = Fᵣ * Lᵢ, B_rim = Fᵣ * Lᵢ / ρᵣ), mp.integration)
+        melt = P3.ice_melt.(ice_ventilation, ice, aps, tps, ρₐ, TDI.T_freeze(tps) .+ ΔT_range, mp.integration)
         label = "ρₐ = $ρₐ kg/m³, Fᵣ = $Fᵣ, ρᵣ = $(Int(ρᵣ)) kg/m³"
-        Makie.lines!(ax_L, ΔT_range, getfield.(melt, :dLdt) * 1e3; color, label)
-        Makie.lines!(ax_N, ΔT_range, getfield.(melt, :dNdt) * 1e-6; color)
+        Makie.lines!(ax_L, ΔT_range, -getfield.(melt, :∂ₜL_ice) * 1e3; color, label)
+        Makie.lines!(ax_N, ΔT_range, -getfield.(melt, :∂ₜN_ice) * 1e-6; color)
     end
     Makie.Legend(fig[2, 1:2], ax_L; orientation = :horizontal, nbanks = 2, framevisible = false)
     Makie.save("P3_ice_melt.svg", fig)

@@ -36,11 +36,12 @@ TT.@testset "All tests" begin
     include("diagnostics/precipitation_susceptibility_tests.jl")
 
     # Shared helpers, parameters, distributions, and math utilities
+    include("common/velocity_tables_tests.jl")
     include("common/common_functions_tests.jl")
     include("common/common_types_tests.jl")
     include("common/parameter_name_maps_tests.jl")
-    include("common/distribution_tools_tests.jl")
     include("common/size_distributions_tests.jl")
+    include("common/lookup_tables_tests.jl")
     include("common/gamma_inc_tests.jl")
     include("common/unrolled_logsumexp_tests.jl")
     include("common/utilities_tests.jl")

@@ -443,8 +443,8 @@ function test_microphysics_noneq(FT)
         mp_2m = CMP.Microphysics2MParams(FT; with_ice = false)
         micro = (; q_tot = FT(8e-3), q_lcl = FT(2e-4), q_icl = FT(1e-4), q_rai = FT(0), q_sno = FT(0))
         thermo = (; ρ, T = FT(258))
-        TT.@test (TT.@inferred CMNe.conv_q_vap_to_q_lcl(mp_2m.warm_rain.condevap, tps, micro, thermo)) ===
-                 CMNe.conv_q_vap_to_q_lcl(mp_2m.warm_rain.condevap.τ_relax, tps, micro, thermo)
+        TT.@test (TT.@inferred CMNe.conv_q_vap_to_q_lcl(mp_2m.processes.condensation, tps, micro, thermo)) ===
+                 CMNe.conv_q_vap_to_q_lcl(mp_2m.processes.condensation.τ_relax, tps, micro, thermo)
         subdep = CMP.SubDep2M(FT)
         TT.@test (TT.@inferred CMNe.conv_q_vap_to_q_icl(subdep, tps, micro, thermo)) ===
                  CMNe.conv_q_vap_to_q_icl(subdep.τ_relax, tps, micro, thermo)

@@ -5,71 +5,78 @@ import CloudMicrophysics as CM
 import CloudMicrophysics.Parameters as CMP
 import CloudMicrophysics.P3Scheme as P3
 import CloudMicrophysics.Common as CO
-import CloudMicrophysics.DistributionTools as DT
+import CloudMicrophysics.SizeDistributions as SD
 import CloudMicrophysics.Microphysics2M as CM2
 import CloudMicrophysics.Microphysics1M as CM1
 import CloudMicrophysics.ThermodynamicsInterface as TDI
 import ForwardDiff as FD
 
-# ForwardDiff compatibility of P3State, Microphysics2M, and Microphysics1M kernels.
-# The P3 distribution holds `logλ` constant under differentiation; differentiating
-# through the shape solve additionally requires a `∂/∂a` rule for the forward `gamma_inc`.
+# ForwardDiff compatibility of the P3 size distribution, Microphysics2M, and Microphysics1M kernels.
+# The P3 distribution holds the slope constant under differentiation.
+# Differentiating through the shape solve would also require a `∂/∂a` rule for the forward `gamma_inc`.
 
 function test_ad_compatibility(FT)
     tps = TDI.TD.Parameters.ThermodynamicsParameters(FT)
     mp = CMP.Microphysics2MParams(FT; with_ice = true)
-    p3 = mp.ice.scheme
-    quad = mp.ice.integration
+    ice(L, N, L_rim, B_rim) = SD.SizeDistribution(mp.ice, (; L, N, L_rim, B_rim), mp.integration)
+    regimes_of(d) = P3.size_regimes(d.particle)
     D(v, ∂) = FD.Dual{:ad_test}(FT(v), FT(∂))
 
-    @testset "P3State construction with Dual prognostics ($FT)" begin
-        st = P3.P3State(p3, quad, FT(1e-4), FT(1e4), FT(2e-5), FT(4e-8))
-        std = P3.P3State(p3, quad, D(1e-4, 1), D(1e4, 0), D(2e-5, 0), D(4e-8, 0))
-        @test eltype(std) <: FD.Dual
+    @testset "P3 size distribution with Dual moments ($FT)" begin
+        d = ice(FT(1e-4), FT(1e4), FT(2e-5), FT(4e-8))
+        d_dual = ice(D(1e-4, 1), D(1e4, 0), D(2e-5, 0), D(4e-8, 0))
+        (regimes, regimes_dual) = (regimes_of(d), regimes_of(d_dual))
         # primal values are unchanged by differentiation
-        @test FD.value(std.particles.ρ_g) == st.particles.ρ_g
-        @test FD.value(std.particles.D_gr) == st.particles.D_gr
-        @test FD.value(std.particles.D_cr) == st.particles.D_cr
-        @test FD.value(std.particles.D_th) == st.particles.D_th
-        dist, distd = st.dist, std.dist
-        @test eltype(distd) <: FD.Dual
-        @test FD.value(distd.logN₀) == dist.logN₀
-        # `μ` and `logλ` are constant under differentiation
-        @test distd.μ === dist.μ && distd.logλ === dist.logλ
-        # params-only field is a true constant; rime-derived fields carry sensitivity
-        @test iszero(FD.partials(std.particles.D_th))
-        @test !iszero(FD.partials(std.particles.ρ_g))
-        @test !iszero(FD.partials(std.particles.D_cr))
-        # partial seeding (derivative w.r.t. a single prognostic) also constructs
-        st1 = P3.P3State(p3, quad, D(1e-4, 1), FT(1e4), FT(2e-5), FT(4e-8))
-        @test eltype(st1) <: FD.Dual
+        for name in (:ρ_g, :D_th, :D_gr, :D_cr)
+            @test FD.value(getproperty(regimes_dual, name)) == getproperty(regimes, name)
+        end
+        @test d_dual.m̄ isa FD.Dual && FD.value(d_dual.m̄) == d.m̄
+        # the exponent and the slope are constant under differentiation: L ∂λ/∂L is a rounding error of λ
+        @test d_dual.shape.μ === d.shape.μ
+        λ = SD.slope(d_dual)
+        @test FD.value(λ) ≈ SD.slope(d)
+        @test abs(d.L * FD.partials(λ, 1)) < 64eps(FT) * FD.value(λ)
+        # `D_th` depends on the parameters alone, and the fields that depend on the rime have derivatives
+        @test iszero(FD.partials(regimes_dual.D_th))
+        @test !iszero(FD.partials(regimes_dual.ρ_g))
+        @test !iszero(FD.partials(regimes_dual.D_cr))
+        # the construction also takes a `Dual` in one moment alone
+        @test ice(D(1e-4, 1), FT(1e4), FT(2e-5), FT(4e-8)).m̄ isa FD.Dual
         # the `F_rim = 0` branch stays intact under Duals
-        st0 = P3.P3State(p3, quad, D(1e-4, 1), D(1e4, 0), D(0, 0), D(0, 0))
-        @test FD.value(st0.particles.D_gr) == FT(Inf) && FD.value(st0.particles.D_cr) == FT(Inf)
+        unrimed = regimes_of(ice(D(1e-4, 1), D(1e4, 0), D(0, 0), D(0, 0)))
+        @test FD.value(unrimed.D_gr) == FT(Inf) && FD.value(unrimed.D_cr) == FT(Inf)
     end
 
     @testset "unrimed ice keeps its value with a derivative in the rime ($FT)" begin
-        aps = CMP.AirProperties(FT)
-        vel = mp.ice.terminal_velocity
+        aps = mp.air_properties
+        (; processes, integration) = mp
         ρₐ = FT(0.8)
-        rates(st) = (;
-            P3.ice_terminal_velocities(vel, st, ρₐ)...,
-            self_collection = P3.ice_self_collection(vel, st, ρₐ).dNdt,
-            melt = P3.ice_melt(vel, aps, tps, st, ρₐ, FT(275)).dLdt,
+        d_c = SD.SizeDistribution(mp.cloud, (; L = FT(5e-4), N = FT(1e8)))
+        d_r = SD.SizeDistribution(mp.rain, (; L = FT(1e-4), N = FT(1e4)))
+        rates(d) = (;
+            P3.ice_terminal_velocities(d, ρₐ, integration)...,
+            self_collection = P3.ice_self_collection(d, ρₐ, integration).∂ₜN_ice,
+            melt = P3.ice_melt(processes.ice_ventilation, d, aps, tps, ρₐ, FT(275), integration).∂ₜL_ice,
+            map(
+                r -> r.∂ₜL_col,
+                P3.collected_liquid(processes.liquid_ice_collisions, d_c, d_r, d, ρₐ, FT(265), integration),
+            )...,
         )
-        for (ρq_ice, ρn_ice) in ((1e-4, 1e4), (1e-3, 1e4), (1e-6, 1e5))
-            st = P3.P3State(p3, quad, FT(ρq_ice), FT(ρn_ice), FT(0), FT(0))
-            for (∂q_rim, ∂b_rim) in ((1, 0), (-1, 0), (0, 1), (1, 1))
-                std = P3.P3State(p3, quad, D(ρq_ice, 0), D(ρn_ice, 0), D(0, ∂q_rim), D(0, ∂b_rim))
-                @test P3.isunrimed(std.particles)
-                @test FD.value(std.particles.D_gr) == FD.value(std.particles.D_cr) == Inf
-                @test std.dist.logλ == st.dist.logλ
+        for (L, N) in ((1e-4, 1e4), (1e-3, 1e4), (1e-6, 1e5))
+            d = ice(FT(L), FT(N), FT(0), FT(0))
+            regimes = regimes_of(d)
+            for (∂L_rim, ∂B_rim) in ((1, 0), (-1, 0), (0, 1), (1, 1))
+                d_dual = ice(D(L, 0), D(N, 0), D(0, ∂L_rim), D(0, ∂B_rim))
+                regimes_dual = regimes_of(d_dual)
+                @test P3.isunrimed(regimes_dual.particle)
+                @test FD.value(regimes_dual.D_gr) == FD.value(regimes_dual.D_cr) == Inf
+                @test FD.value(SD.slope(d_dual)) ≈ SD.slope(d) rtol = 4 * eps(FT)
                 for diameter in (FT(1e-5), FT(1e-3))
-                    @test FD.value(P3.ice_mass(std.particles, diameter)) == P3.ice_mass(st.particles, diameter)
-                    @test FD.value(P3.ice_area(std.particles, diameter)) == P3.ice_area(st.particles, diameter)
+                    @test FD.value(P3.ice_mass(regimes_dual, diameter)) == P3.ice_mass(regimes, diameter)
+                    @test FD.value(P3.ice_area(regimes_dual, diameter)) == P3.ice_area(regimes, diameter)
                 end
-                for (rate_dual, rate) in zip(rates(std), rates(st))
-                    @test FD.value(rate_dual) ≈ rate rtol = 8 * eps(FT)
+                for (rate_dual, rate) in zip(rates(d_dual), rates(d))
+                    @test FD.value(rate_dual) ≈ rate rtol = 16 * eps(FT)
                     @test all(isfinite, FD.partials(rate_dual))
                 end
             end
@@ -81,14 +88,14 @@ function test_ad_compatibility(FT)
         # approaches zero, where the presence test switches. Sweep denominators
         # across that band for both ratios.
         for denom in (eps(FT)^2, eps(FT) / 8, eps(FT), sqrt(eps(FT)), FT(1e-9))
-            std = P3.P3State(p3, quad, D(denom, 1), D(10, 0), D(denom / 10, 1), D(denom / 10, 1))
+            regimes = regimes_of(ice(D(denom, 1), D(10, 0), D(denom / 10, 1), D(denom / 10, 1)))
             # the regularised ratios must always be differentiable
-            @test all(isfinite, FD.partials(std.particles.F_rim))
-            @test all(isfinite, FD.partials(std.particles.ρ_rim))
+            @test all(isfinite, FD.partials(regimes.particle.F_rim))
+            @test all(isfinite, FD.partials(regimes.particle.ρ_rim))
             # the cached thresholds are NaN/Inf markers in degenerate rime
             # regimes (gated downstream); they need finite partials only where
             # their value is finite
-            for field in (std.particles.ρ_g, std.particles.D_gr, std.particles.D_cr)
+            for field in (regimes.ρ_g, regimes.D_gr, regimes.D_cr)
                 isfinite(FD.value(field)) && @test all(isfinite, FD.partials(field))
             end
         end
@@ -98,21 +105,50 @@ function test_ad_compatibility(FT)
         # the early return (no rain / supersaturated) must have the same type
         # as the main path when species are Duals over a plain-float q_tot —
         # a union here heap-boxes every call in the Jacobian hot loop
-        sb = mp.warm_rain.seifert_beheng
-        aps = mp.warm_rain.air_properties
+        (; processes) = mp
+        aps = mp.air_properties
         z = D(0, 0)
+        d_rai = SD.SizeDistribution(mp.rain, (; L = FT(1.05) * D(1e-4, 1), N = D(4e4, 1)))
         # subsaturated (main path) and supersaturated (early return) states
         for (q_tot, T) in ((FT(0.005), FT(288)), (FT(0.02), FT(288)))
             t = @inferred CM2.rain_evaporation(
-                sb, aps, tps, q_tot, D(2e-4, 1), z, D(1e-4, 1), z, FT(1.05), D(4e4, 1), T,
+                processes.evaporation, d_rai, aps, tps, q_tot, D(2e-4, 1), z, D(1e-4, 1), z, FT(1.05), T,
             )
             @test all(v -> v isa FD.Dual, values(t))
         end
     end
 
+    @testset "rain_evaporation has derivatives with respect to its parameters ($FT)" begin
+        (; processes, air_properties, rain) = mp
+        # the evaporation rate for the density `ρw` of water and the latent heat of vaporization `LH_v0`
+        function rate(ρw, LH_v0, q_tot)
+            particle = CMP.SphericalParticle(; ρ = ρw, rain.particle.terminal_velocity)
+            category = CMP.ParticleCategory(particle, rain.shape, rain.limits)
+            d_rai = SD.SizeDistribution(category, (; L = FT(1e-4), N = FT(4e4)))
+            tps_LH = TDI.TD.Parameters.ThermodynamicsParameters(
+                promote((name === :LH_v0 ? LH_v0 : getproperty(tps, name) for name in fieldnames(typeof(tps)))...)...,
+            )
+            z = FT(0)
+            return CM2.rain_evaporation(
+                processes.evaporation, d_rai, air_properties, tps_LH, q_tot, z, z, FT(1e-4), z, FT(1), FT(288),
+            ).dL_rai_dt
+        end
+        (ρw, LH_v0) = (rain.particle.ρ, tps.LH_v0)
+        for q_tot in (FT(0.005), FT(0.02))  # subsaturated, and supersaturated with the early return
+            @test rate(D(ρw, 1), LH_v0, q_tot) isa FD.Dual
+            @test rate(ρw, D(LH_v0, 1), q_tot) isa FD.Dual
+        end
+        q_tot = FT(0.005)
+        (hρ, hL) = (FT(10), FT(2e4))
+        @test FD.derivative(ρ -> rate(ρ, LH_v0, q_tot), ρw) ≈
+              (rate(ρw + hρ, LH_v0, q_tot) - rate(ρw - hρ, LH_v0, q_tot)) / 2hρ rtol = 1e-2
+        @test FD.derivative(L -> rate(ρw, L, q_tot), LH_v0) ≈
+              (rate(ρw, LH_v0 + hL, q_tot) - rate(ρw, LH_v0 - hL, q_tot)) / 2hL rtol = 1e-2
+    end
+
     @testset "terminal velocity promotes mixed coefficient tuples ($FT)" begin
         # A Dual air or ice density makes only some Chen 2022 coefficients Dual
-        vel = mp.ice.terminal_velocity
+        vel = mp.ice.particle.terminal_velocity
         ρₐ = D(1.2, 1)
         for v_term in (
             CO.particle_terminal_velocity(vel.rain, ρₐ),

@@ -2,7 +2,16 @@
 CurrentModule = CloudMicrophysics
 ```
 
-#
+# API
+
+This page lists the functions and types for host models and analyses.
+Their names, arguments and meaning change only in a breaking release, unless their docstring marks them as experimental.
+
+The pages [Size distributions and tables](Internals.md) and [P3 internals](P3Internals.md)
+describe the parts that a change or an extension of the package involves.
+The functions on the internals pages can change in any release.
+So can the functions whose docstrings are on none of these pages,
+except the nucleation rates of [Aerosol Nucleation](AerosolNucleation.md).
 
 # Non-equilibrium cloud formation
 
@@ -85,41 +94,57 @@ Pages   = ["Microphysics1M.jl", "Microphysics1MOptions.jl", "Microphysics1MParam
 Microphysics2M
 ```
 
-## Parameters
-
-```@autodocs
-Modules = [Parameters]
-Pages   = ["Particles.jl", "Microphysics2M.jl", "Microphysics2MParams.jl"]
-```
-
-## Size distributions
-
-### Parameters
+## Parameters of the scheme
 
 ```@docs
-Microphysics2M.pdf_cloud_parameters
-Microphysics2M.pdf_rain_parameters
-Microphysics2M.pdf_cloud_parameters_mass
-Microphysics2M.pdf_rain_parameters_mass
-Microphysics2M.log_pdf_cloud_parameters_mass
-Microphysics2M.bounded_mean_mass
-Microphysics2M.mean_mass_bounds
-Microphysics2M.bounded_number
+Parameters.Microphysics2MParams
+Parameters.Microphysics2MProcesses
+Parameters.LiquidIceCollisions
 ```
 
-### Size distributions
+## Categories of particles
 
 ```@docs
-Microphysics2M.size_distribution(::CMP.RainParticlePDF_SB2006, _, _, _)
-Microphysics2M.size_distribution(::CMP.CloudParticlePDF_SB2006, _, _, _)
-Microphysics2M.size_distribution_value
-Microphysics2M.get_size_distribution_bounds
+Parameters.ParticleCategory
+Parameters.SphericalParticle
+Parameters.IceParticleLaw
+Parameters.ExponentialShape
+Parameters.GeneralizedGammaShape
+Parameters.GammaShape
+Parameters.MeanMassLimits
+```
+
+## Parameters of the 2-moment processes
+
+```@docs
+Parameters.AcnvSB2006
+Parameters.AccrSB2006
+Parameters.SelfColSB2006
+Parameters.BreakupSB2006
+Parameters.EvaporationSB2006
+Parameters.CondEvap2M
+Parameters.SubDep2M
+```
+
+## Other autoconversion and accretion parameterizations
+
+```@docs
+Parameters.KK2000
+Parameters.AcnvKK2000
+Parameters.KK2000_autoconversion_coefficient
+Parameters.AccrKK2000
+Parameters.B1994
+Parameters.AcnvB1994
+Parameters.AccrB1994
+Parameters.TC1980
+Parameters.AcnvTC1980
+Parameters.AccrTC1980
+Parameters.LD2004
 ```
 
 ## Rates
 
 ```@docs
-Microphysics2M.LclRaiRates
 Microphysics2M.autoconversion
 Microphysics2M.accretion
 Microphysics2M.cloud_liquid_self_collection
@@ -127,39 +152,35 @@ Microphysics2M.autoconversion_and_cloud_liquid_self_collection
 Microphysics2M.rain_self_collection
 Microphysics2M.rain_breakup
 Microphysics2M.rain_self_collection_and_breakup
-Microphysics2M.rain_terminal_velocity
 Microphysics2M.rain_evaporation
-Microphysics2M.∂rain_evaporation_∂N_rai_∂q_rai
 Microphysics2M.conv_q_lcl_to_q_rai
 Microphysics2M.number_bounded_by_mass_limits
 ```
 
-## Size distributions of particle categories
+# Size distributions
 
 ```@docs
 SizeDistributions
 SizeDistributions.SizeDistribution
-SizeDistributions.particle_from_moments
-SizeDistributions.ExponentialDistribution
-SizeDistributions.number_ratio
-SizeDistributions.equivalent_diameter
-SizeDistributions.equivalent_density
-SizeDistributions.NormalizedDistribution
-SizeDistributions.normalized_distribution(::SizeDistributions.SizeDistribution{<:CloudMicrophysics.Parameters.SphericalParticle})
-SizeDistributions.slope
-SizeDistributions.moment
 SizeDistributions.size_distribution
+SizeDistributions.equivalent_diameter
+SizeDistributions.NormalizedDistribution
+SizeDistributions.normalized_distribution
+SizeDistributions.slope
+SizeDistributions.diameter_moment
+SizeDistributions.mean_diameter_power
+SizeDistributions.mass_moment
+SizeDistributions.diameter_bounds
+SizeDistributions.particle_mass
 Utilities.is_absent(::SizeDistributions.SizeDistribution)
 ```
 
-## Distribution tools for 2-moment microphysics
+# Mean terminal velocities
 
 ```@docs
-DistributionTools
-DistributionTools.generalized_gamma_quantile
-DistributionTools.generalized_gamma_cdf
-DistributionTools.exponential_cdf
-DistributionTools.exponential_quantile
+TerminalVelocities
+TerminalVelocities.terminal_velocity
+TerminalVelocities.VelocityTable
 ```
 
 # Microphysics solvers
@@ -214,31 +235,31 @@ CMP.AspectRatio
 CMP.SmoothSlopePowerLaw
 ```
 
-## Ice state
+## Ice
 
-The state of the P3 ice in one cell is a [`P3Scheme.P3State`](@ref), which holds the
-[`P3Scheme.P3Particles`](@ref) and the [`P3Scheme.P3Distribution`](@ref).
-
-```@docs
-P3Scheme.P3State
-P3Scheme.P3Particles
-P3Scheme.P3Distribution
-```
-
-As a [category of particles](@ref P3-category), the ice of a state is a `SizeDistribution` with an [`P3Scheme.IceParticle`](@ref).
+The P3 ice is a [category of particles](@ref P3-category),
+and the ice in a cell is a `SizeDistribution` with a [`P3Scheme.IceParticle`](@ref).
+The rates that integrate over the ice take its size distribution and the method that evaluates the integrals,
+a quadrature rule or [lookup tables](@ref P3-lookup-tables).
 
 ```@docs
 P3Scheme.IceParticle
+P3Scheme.size_regimes
+P3Scheme.IceSizeRegimes
 ```
 
 ### Limits of the ice moments
 
+The rime mass fraction and the rime density follow from the prognostic moments of a host.
+A host that limits these moments needs the bounds of the rime density.
+Where the rime density is outside them, the host replaces the rime volume by the nearest one that satisfies them.
+
 ```@docs
-P3Scheme.bounded_ice_number
-P3Scheme.ice_mean_particle_mass_min
-P3Scheme.ice_mean_particle_mass_max
+Utilities.rime_mass_fraction
+Utilities.rime_density
 P3Scheme.ice_moments_are_admissible
 P3Scheme.rime_density_bounds
+Utilities.nearest_admissible_b
 ```
 
 ## Particle properties
@@ -256,8 +277,6 @@ P3Scheme.ice_particle_terminal_velocity
 ## Size distribution
 
 ```@docs
-P3Scheme.size_distribution(::P3Scheme.P3Distribution)
-P3Scheme.integral_bounds
 P3Scheme.D_m
 ```
 
@@ -280,11 +299,10 @@ P3Scheme.ice_self_collection
 
 ```@docs
 Quadrature
-P3Scheme.ChebyshevGauss
+Quadrature.QuadratureRule
 Quadrature.GaussLegendre
+Quadrature.ChebyshevGauss
 ```
-
-The building blocks of these functions are listed on the [P3 internals](P3Internals.md) page.
 
 ## Lookup tables
 
@@ -296,7 +314,6 @@ of the ice with table lookups, see [Lookup tables](@ref P3-lookup-tables).
 P3Scheme.with_tables
 P3Scheme.P3Tables
 P3Scheme.P3TableGrid
-P3Scheme.tables_are_current
 ```
 
 # Aerosol model
@@ -393,10 +410,10 @@ HomIceNucleation.homogeneous_J_linear
 ```@docs
 CloudDiagnostics
 CloudDiagnostics.radar_reflectivity_1M
-CloudDiagnostics.radar_reflectivity_2M
+CloudDiagnostics.radar_reflectivity
 CloudDiagnostics.effective_radius_const
 CloudDiagnostics.effective_radius_Liu_Hallet_97
-CloudDiagnostics.effective_radius_2M
+CloudDiagnostics.effective_radius
 ```
 
 # Common Parameters
@@ -440,19 +457,14 @@ Utilities.clamp_to_nonneg
 Utilities.promote_typeof
 Utilities.real_float_type
 Utilities.return_type_of
-Utilities.find_zeros
-Utilities.scan_zeros
 Utilities.ϵ_numerics
 Utilities.is_absent(::Real)
 Utilities.precomputed
 Utilities.gamma_inc
 Utilities.gamma_inc_inv
-Utilities.rime_mass_fraction
-Utilities.rime_density
 Utilities.unrolled_logsumexp
 Utilities.fac
 Utilities.guarded_quotient
-Utilities.nearest_admissible_b
 ```
 
 # Common utility functions
@@ -483,6 +495,7 @@ Common.KK2000_accretion
 # Precipitation susceptibility
 
 ```@docs
+PrecipitationSusceptibility.precip_susceptibility_rates
 PrecipitationSusceptibility.precipitation_susceptibility_autoconversion
 PrecipitationSusceptibility.precipitation_susceptibility_accretion
 ```

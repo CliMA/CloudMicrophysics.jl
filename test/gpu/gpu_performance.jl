@@ -17,8 +17,8 @@ import CloudMicrophysics.AerosolModel as AM
 import CloudMicrophysics.AerosolActivation as AA
 import CloudMicrophysics.Common as CO
 import CloudMicrophysics.Microphysics1M as CM1
-import CloudMicrophysics.Microphysics2M as CM2
 import CloudMicrophysics.P3Scheme as P3
+import CloudMicrophysics.SizeDistributions as SD
 import CloudMicrophysics.MicrophysicsSolvers as MS
 import CloudMicrophysics.Utilities as UT
 
@@ -61,13 +61,13 @@ end
 end
 
 @kernel inbounds = true function benchmark_p3_kernel!(
-    p3_params, quad, vel_params, output, L_ice, N_ice, F_rim, ρ_rim, ρₐ,
+    category, quad, output, L_ice, N_ice, F_rim, ρ_rim, ρₐ,
 )
     i = @index(Global, Linear)
-    ρq_rim = F_rim[i] * L_ice[i]
-    state = P3.P3State(p3_params, quad, L_ice[i], N_ice[i], ρq_rim, ρq_rim / ρ_rim[i])
-    sc = P3.ice_self_collection(vel_params, state, ρₐ[i])
-    output[i] = (; state.dist.logλ, sc)
+    L_rim = F_rim[i] * L_ice[i]
+    ice = SD.SizeDistribution(category, (; L = L_ice[i], N = N_ice[i], L_rim, B_rim = L_rim / ρ_rim[i]), quad)
+    sc = P3.ice_self_collection(ice, ρₐ[i], quad)
+    output[i] = (; λ = SD.slope(ice), sc)
 end
 
 function setup_output(dims, FT, default_value = nothing)
@@ -163,9 +163,9 @@ function run_gpu_performance_benchmarks(FT)
             end
         end
 
-        a = FT(2.5);
-        x = FT(3.0);
-        p = FT(0.6);
+        a = FT(2.5)
+        x = FT(3.0)
+        p = FT(0.6)
         q = FT(0.4)
         b_sf = BT.@benchmark SF.gamma_inc($a, $x)
         b_ut = BT.@benchmark UT.gamma_inc($a, $x)
@@ -244,9 +244,9 @@ function run_gpu_performance_benchmarks(FT)
         # P3 setup
         p3_params = CMP.ParametersP3(FT)
         quad = P3.GaussLegendre(FT, 16)
-        Ch2022 = CMP.Chen2022VelType(FT)
+        category = CMP.ParticleCategory(p3_params; terminal_velocity = CMP.Chen2022VelType(FT))
 
-        DT3 = @NamedTuple{logλ::FT, sc::@NamedTuple{dNdt::FT}}
+        DT3 = @NamedTuple{λ::FT, sc::@NamedTuple{∂ₜN_ice::FT}}
         (; output, ndrange) = setup_output(N_states, DT3)
         L_ice = ArrayType(states.ρ .* states.q_icl)
 
@@ -255,7 +255,7 @@ function run_gpu_performance_benchmarks(FT)
         ρ_rim = constant_data(FT(400.0); ndrange)
 
         kernel_p3! = benchmark_p3_kernel!(backend, work_groups)
-        args_p3 = (p3_params, quad, Ch2022, output, L_ice, N_ice, F_rim, ρ_rim, ρ_arr)
+        args_p3 = (category, quad, output, L_ice, N_ice, F_rim, ρ_rim, ρ_arr)
         t_compile_p3 = @elapsed kernel_p3!(args_p3...; ndrange)
         KernelAbstractions.synchronize(backend)
         @info "P3 Kernel first call (compile + run time): $(round(t_compile_p3, digits=4)) seconds"

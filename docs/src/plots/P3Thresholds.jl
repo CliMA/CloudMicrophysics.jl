@@ -11,7 +11,7 @@ params = CMP.ParametersP3(FT)
 F_rims = FT.(0.0:0.01:0.9)
 ρ_rims = FT.(200.0:10.0:900.0)
 
-particles = P3.P3Particles.(params, F_rims, ρ_rims')
+regimes = P3.size_regimes.(P3.IceParticle.(CMP.IceParticleLaw(params), F_rims, ρ_rims'))
 
 fig = Makie.Figure(size = (1200, 900), figure_padding = 20)
 
@@ -25,7 +25,7 @@ for (i, key) in enumerate(thresh_keys)
         ""
     end
     ax = Makie.Axis(fig[i, 1], xlabel = "F_rim", ylabel = "ρ_rim", title = title)
-    threshold = getproperty.(particles, key) * 1e3
+    threshold = getproperty.(regimes, key) * 1e3
     hm = Makie.heatmap!(ax, F_rims, ρ_rims, threshold)
     Makie.Colorbar(fig[i, 2], hm, label = "mm")
 end
@@ -35,7 +35,7 @@ end
 for (i, key) in enumerate(ρ_keys)
     ax = Makie.Axis(fig[i, 3], xlabel = "F_rim", ylabel = "ρ_rim", title = string(key))
     density = if key == :ρ_g
-        getproperty.(particles, key)
+        getproperty.(regimes, key)
     else # :ρ_d
         P3.get_ρ_d.(params.mass, F_rims, ρ_rims')
     end

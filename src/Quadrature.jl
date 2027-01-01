@@ -29,6 +29,13 @@ import ..Utilities as UT
 
 export QuadratureRule, ChebyshevGauss, GaussLegendre, integrate
 
+"""
+    QuadratureRule
+
+A rule that approximates an integral over an interval by a weighted sum of the values of the integrand at its nodes.
+
+The rules are [`ChebyshevGauss`](@ref) and [`GaussLegendre`](@ref).
+"""
 abstract type QuadratureRule end
 
 Base.broadcastable(x::QuadratureRule) = tuple(x)
@@ -112,8 +119,7 @@ Integrate the function `f` over each subinterval of the integration bounds, `bnd
  - `bnds`: A tuple of bounds, `(a, b, c, d, ...)`
  - `quad`: Quadrature scheme (a `QuadratureRule`).
 
- The integral is computed as the sum of the integrals over each subinterval,
- `(a, b), (b, c), (c, d), ...` — see [`subintervals`](@ref).
+ The integral is the sum of the integrals over the subintervals `(a, b), (b, c), (c, d), ...`.
 """
 @inline function integrate(f::F, bnds::NTuple{N, T}, quad::QuadratureRule) where {F, N, T}
     result = zero(UT.return_type_of(f, bnds[1]))
@@ -206,13 +212,12 @@ construction; the object is built host-side once and shipped to the device, so
 
 # Accuracy vs `ChebyshevGauss`
 
-At matched `n`, Gauss-Legendre is more accurate on the smooth P3
-size-distribution integrals (e.g. ~20× lower error than `ChebyshevGauss(40)` on
-the dominant ice-rain collision integral, verified against an adaptive QuadGK
-reference) at equal cost, and it is the default rule on the P3 parameters.
+At matched `n`, Gauss-Legendre is more accurate on the smooth P3 size-distribution integrals
+(e.g. ~20× lower error than `ChebyshevGauss(40)` on the dominant ice-rain collision integral,
+verified against an adaptive QuadGK reference) at equal cost.
+It is the default rule of [`Microphysics2MParams`](@ref CloudMicrophysics.Parameters.Microphysics2MParams) with P3 ice.
 `ice_self_collection` places the diagonal `D_1 = D_2` on a subinterval boundary,
-so its integrand is smooth on each subinterval and Gauss-Legendre converges
-geometrically there too.
+so its integrand is smooth on each subinterval and Gauss-Legendre converges geometrically there too.
 
 # Available methods
 

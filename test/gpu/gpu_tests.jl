@@ -13,6 +13,8 @@ import SpecialFunctions as SF
 import CloudMicrophysics.Utilities as UT
 import CloudMicrophysics.ExponentialIntegrators as EI
 import CloudMicrophysics.Parameters as CMP
+import CloudMicrophysics.SizeDistributions as SD
+import CloudMicrophysics.TerminalVelocities as TV
 import CloudMicrophysics.ThermodynamicsInterface as TDI
 import CloudMicrophysics.AerosolModel as AM
 import CloudMicrophysics.AerosolActivation as AA
@@ -226,28 +228,31 @@ end
     output[i] = (; S_KK2000, S_B1994, S_TC1980)
 end
 
-function SB2006_2M_kernel(aps, tps, SB2006, SB2006Vel, qt, ql, qr, Nl, Nr, ρ, T)
+@kernel inbounds = true function test_velocity_table_kernel!(table, output, L, N, ρₐ)
+    i = @index(Global, Linear)
+    output[i] = TV.terminal_velocity(SD.SizeDistribution(table.category, (; L = L[i], N = N[i])), ρₐ[i], table)
+end
+
+function SB2006_2M_kernel(aps, tps, processes, (cloud, rain, rain_sb), qt, ql, qr, Nl, Nr, ρ, T)
     FT = eltype(aps)
-    lcl_aconv_scoll =
-        CM2.autoconversion_and_cloud_liquid_self_collection(SB2006, ql, qr, ρ, Nl)
-    accr = CM2.accretion(SB2006, ql, qr, ρ, Nl)
-    rain_scoll = CM2.rain_self_collection_and_breakup(SB2006, qr, ρ, Nr)
-    rain_vel = CM2.rain_terminal_velocity(SB2006, SB2006Vel, qr, ρ, Nr)
-    rain_evap = CM2.rain_evaporation(SB2006, aps, tps, qt, ql, FT(0), qr, FT(0), ρ, Nr, T)
-    num_mass_limit =
-        CM2.number_bounded_by_mass_limits((; x_min = SB2006.pdf_r.xr_min, x_max = SB2006.pdf_r.xr_max), qr, Nr / ρ)
-    return (;
-        lcl_aconv_scoll, accr, rain_scoll, rain_vel,
-        rain_evap, num_mass_limit,
-    )
+    d_lcl = SD.SizeDistribution(cloud, (; L = ρ * ql, N = Nl))
+    d_rai = SD.SizeDistribution(rain, (; L = ρ * qr, N = Nr))
+    d_rai_sb = SD.SizeDistribution(rain_sb, (; L = ρ * qr, N = Nr))
+    lcl_aconv_scoll = CM2.autoconversion_and_cloud_liquid_self_collection(processes.autoconversion, d_lcl, d_rai, ρ)
+    accr = CM2.accretion(processes.accretion, d_lcl, d_rai, ρ)
+    rain_scoll = CM2.rain_self_collection_and_breakup(processes.rain_self_collection, processes.breakup, d_rai, ρ)
+    rain_vel = TV.terminal_velocity(d_rai_sb, ρ)
+    rain_evap = CM2.rain_evaporation(processes.evaporation, d_rai, aps, tps, qt, ql, FT(0), qr, FT(0), ρ, T)
+    num_mass_limit = CM2.number_bounded_by_mass_limits(d_rai) / ρ
+    return (; lcl_aconv_scoll, accr, rain_scoll, rain_vel, rain_evap, num_mass_limit)
 end
 
 @kernel inbounds = true function test_2_moment_SB2006_kernel!(
-    aps, tps, SB2006, SB2006Vel, output, qt, ql, qr, Nl, Nr, ρ, T,
+    aps, tps, processes_2m, species, output, qt, ql, qr, Nl, Nr, ρ, T,
 )
     i = @index(Global, Linear)
     output[i] = SB2006_2M_kernel(
-        aps, tps, SB2006, SB2006Vel, qt[i], ql[i], qr[i], Nl[i], Nr[i], ρ[i], T[i],
+        aps, tps, processes_2m, species, qt[i], ql[i], qr[i], Nl[i], Nr[i], ρ[i], T[i],
     )
 end
 
@@ -421,22 +426,46 @@ end
     output[i] = (; x_new = Tuple(step.x_new), x_out = Tuple(step.x_out), step.ΔT)
 end
 
-@kernel inbounds = true function test_P3_distribution_logλ_kernel!(
-    p3_params, quad, output, L_ice, N_ice, F_rim, ρ_rim,
+@kernel inbounds = true function test_P3_distribution_slope_kernel!(
+    category, quad, output, L_ice, N_ice, F_rim, ρ_rim,
 )
     i = @index(Global, Linear)
-    ρq_rim = F_rim[i] * L_ice[i]
-    state = P3.P3State(p3_params, quad, L_ice[i], N_ice[i], ρq_rim, ρq_rim / ρ_rim[i])
-    output[i] = state.dist.logλ
+    L_rim = F_rim[i] * L_ice[i]
+    ice = SD.SizeDistribution(category, (; L = L_ice[i], N = N_ice[i], L_rim, B_rim = L_rim / ρ_rim[i]), quad)
+    output[i] = SD.slope(ice)
 end
 
 @kernel inbounds = true function test_P3_ice_self_collection_kernel!(
-    p3_params, quad, vel_params, output, L_ice, N_ice, F_rim, ρ_rim, ρₐ,
+    category, quad, output, L_ice, N_ice, F_rim, ρ_rim, ρₐ,
 )
     i = @index(Global, Linear)
-    ρq_rim = F_rim[i] * L_ice[i]
-    state = P3.P3State(p3_params, quad, L_ice[i], N_ice[i], ρq_rim, ρq_rim / ρ_rim[i])
-    output[i] = P3.ice_self_collection(vel_params, state, ρₐ[i])
+    L_rim = F_rim[i] * L_ice[i]
+    ice = SD.SizeDistribution(category, (; L = L_ice[i], N = N_ice[i], L_rim, B_rim = L_rim / ρ_rim[i]), quad)
+    output[i] = P3.ice_self_collection(ice, ρₐ[i], quad)
+end
+
+# The rates of the ice in one cell: the collisions with cloud droplets and raindrops, the melting, and the mean fall speeds
+function P3_rates(mp, tps, L_c, N_c, L_r, N_r, L_ice, N_ice, F_rim, ρ_rim, ρₐ, T)
+    (; processes, air_properties, integration) = mp
+    L_rim = F_rim * L_ice
+    d_c = SD.SizeDistribution(mp.cloud, (; L = L_c, N = N_c))
+    d_r = SD.SizeDistribution(mp.rain, (; L = L_r, N = N_r))
+    d_i = SD.SizeDistribution(mp.ice, (; L = L_ice, N = N_ice, L_rim, B_rim = L_rim / ρ_rim), integration)
+    sources = P3.bulk_liquid_ice_collision_sources(processes, d_c, d_r, d_i, air_properties, tps, ρₐ, T, integration)
+    return (;
+        collisions = (; sources.∂ₜL_c, sources.∂ₜL_r, sources.∂ₜN_c, sources.∂ₜN_r, sources.∂ₜL_ice, sources.∂ₜB_rim),
+        melting = P3.ice_melt(processes.ice_ventilation, d_i, air_properties, tps, ρₐ, T, integration),
+        fall_speeds = P3.ice_terminal_velocities(d_i, ρₐ, integration),
+    )
+end
+
+@kernel inbounds = true function test_P3_rates_kernel!(
+    mp, tps, output, L_c, N_c, L_r, N_r, L_ice, N_ice, F_rim, ρ_rim, ρₐ, T,
+)
+    i = @index(Global, Linear)
+    output[i] = P3_rates(
+        mp, tps, L_c[i], N_c[i], L_r[i], N_r[i], L_ice[i], N_ice[i], F_rim[i], ρ_rim[i], ρₐ[i], T[i],
+    )
 end
 
 # Evaluates the fast incomplete-gamma approximations on the device. This is the
@@ -458,10 +487,10 @@ end
 end
 
 @kernel inbounds = true function test_rain_freezing_kernel!(
-    rf, pdf_r, tps, output, q, ρ, N, T,
+    rf, rain, tps, output, L, N, T,
 )
     i = @index(Global, Linear)
-    output[i] = CMI_het.liquid_freezing_rate(rf, pdf_r, tps, q[i], ρ[i], N[i], T[i])
+    output[i] = CMI_het.liquid_freezing_rate(rf, SD.SizeDistribution(rain, (; L = L[i], N = N[i])), tps, T[i])
 end
 
 """
@@ -520,7 +549,7 @@ function test_gpu(FT)
     STVel = CMP.StokesRegimeVelType(FT)
 
     # 2-moment microphysics
-    SB2006 = CMP.SB2006(FT)
+    processes_2m = CMP.Microphysics2MProcesses(CP.create_toml_dict(FT))
     KK2000 = CMP.KK2000(FT)
     B1994 = CMP.B1994(FT)
     TC1980 = CMP.TC1980(FT)
@@ -529,6 +558,7 @@ function test_gpu(FT)
 
     # P3 microphysics
     p3_params = CMP.ParametersP3(FT)
+    ice_category = CMP.ParticleCategory(p3_params; terminal_velocity = CMP.Chen2022VelType(FT))
 
     # Bulk microphysics parameters
     mp_0m = CMP.Microphysics0MParams(FT)
@@ -866,7 +896,10 @@ function test_gpu(FT)
             TT.@test S_TC1980 ≈ FT(4.7e-6)
         end
 
-        param_types = typeof.((aps, tps, SB2006, SB2006Vel))
+        rain_2m = mp_2m_warm.rain
+        rain_sb = CMP.ParticleCategory(CMP.Rain, FT; terminal_velocity = SB2006Vel)
+        species = (mp_2m_warm.cloud, rain_2m, rain_sb)
+        param_types = typeof.((aps, tps, processes_2m, species))
         data = ntuple(i -> FT, 7)
         DT = Core.Compiler.return_type(SB2006_2M_kernel, Tuple{param_types..., data...})
         (; output, ndrange) = setup_output(10, DT)
@@ -880,7 +913,7 @@ function test_gpu(FT)
         Nr = constant_data(FT(1e7); ndrange)
 
         kernel! = test_2_moment_SB2006_kernel!(backend, work_groups)
-        kernel!(aps, tps, SB2006, SB2006Vel, output, qt, ql, qr, Nl, Nr, ρ, T; ndrange)
+        kernel!(aps, tps, processes_2m, species, output, qt, ql, qr, Nl, Nr, ρ, T; ndrange)
         out = Array(output)
         TT.@test allequal(out)
         tendencies = out[1]
@@ -888,24 +921,33 @@ function test_gpu(FT)
         (; lcl_aconv_scoll, accr, rain_scoll, rain_vel, rain_evap, num_mass_limit) =
             tendencies
 
-        TT.@test isapprox(lcl_aconv_scoll.au.dq_lcl_dt, FT(-5.742569998787898e-7), rtol = 1e-6)
+        TT.@test isapprox(lcl_aconv_scoll.au.dL_lcl_dt, FT(-6.891083998545478e-7), rtol = 1e-6)
         TT.@test isapprox(lcl_aconv_scoll.au.dN_lcl_dt, FT(-5300.833845034984), rtol = 1e-6)
-        TT.@test isapprox(lcl_aconv_scoll.au.dq_rai_dt, FT(5.742569998787898e-7), rtol = 1e-6)
+        TT.@test isapprox(lcl_aconv_scoll.au.dL_rai_dt, FT(6.891083998545478e-7), rtol = 1e-6)
         TT.@test isapprox(lcl_aconv_scoll.au.dN_rai_dt, FT(2650.416922517492), rtol = 1e-6)
         TT.@test isapprox(lcl_aconv_scoll.sc, FT(-33859.96615496501), rtol = 1e-6)
-        TT.@test isapprox(accr.dq_lcl_dt, FT(-6.358926e-6), rtol = 1e-6)
+        TT.@test isapprox(accr.dL_lcl_dt, FT(-7.6307112e-6), rtol = 1e-6)
         TT.@test isapprox(accr.dN_lcl_dt, FT(-317946.28), rtol = 1e-6)
-        TT.@test isapprox(accr.dq_rai_dt, FT(6.358926e-6), rtol = 1e-6)
+        TT.@test isapprox(accr.dL_rai_dt, FT(7.6307112e-6), rtol = 1e-6)
         TT.@test isapprox(accr.dN_rai_dt, FT(0.0), rtol = 1e-6)
-        # mean drop mass 6e-11 kg < xr_min
+        # mean drop mass 6e-11 kg < m_min
         TT.@test isapprox(rain_scoll.sc, FT(-38841.729), rtol = 1e-6)
         TT.@test isapprox(rain_scoll.br, FT(0), rtol = 1e-6)
-        TT.@test isapprox(rain_vel[1], FT(0.020535688), rtol = 1e-5)
-        TT.@test isapprox(rain_vel[2], FT(0.40780485), rtol = 1e-5)
-        TT.@test isapprox(rain_evap.∂ₜρn_rai, FT(-865912.46), rtol = 1e-6)
-        TT.@test isapprox(rain_evap.∂ₜq_rai, FT(-4.3295623e-5), rtol = 1e-6)
-        # the number bounded by the mean drop mass xr_min
+        TT.@test isapprox(rain_vel.v_n, FT(0.020535688), rtol = 1e-5)
+        TT.@test isapprox(rain_vel.v_m, FT(0.40780485), rtol = 1e-5)
+        TT.@test isapprox(rain_evap.dN_rai_dt, FT(-865912.46), rtol = 1e-6)
+        TT.@test isapprox(rain_evap.dL_rai_dt, FT(-5.19547476e-5), rtol = 1e-6)
+        # the number per kg of air, bounded by the mean drop mass m_min
         TT.@test isapprox(num_mass_limit, FT(5e-4 / 2.6e-10), rtol = 1e-5)
+
+        # a table gives the same mean terminal velocities on the device and on the host, also without rain
+        L, N, ρₐ = FT[0, 1e-6, 1e-4, 3e-3], FT[0, 1e2, 1e3, 1e4], FT[0.1, 0.4, 0.8, 1.2]
+        (; output, ndrange) = setup_output(length(L), @NamedTuple{v_n::FT, v_m::FT})
+        kernel! = test_velocity_table_kernel!(backend, work_groups)
+        kernel!(TV.VelocityTable(rain_2m, ArrayType), output, ArrayType(L), ArrayType(N), ArrayType(ρₐ); ndrange)
+        table = TV.VelocityTable(rain_2m)
+        host = map((L, N, ρₐ) -> TV.terminal_velocity(SD.SizeDistribution(rain_2m, (; L, N)), ρₐ, table), L, N, ρₐ)
+        TT.@test all(map((a, b) -> all(isapprox.(values(a), values(b); rtol = 1e-4)), Array(output), host))
     end
 
     TT.@testset "Common Kernels" begin
@@ -1106,24 +1148,22 @@ function test_gpu(FT)
         end
 
         TT.@testset "CMI_het.liquid_freezing_rate (rain, Bigg)" begin
-            DT = @NamedTuple{∂ₜn_frz::FT, ∂ₜq_frz::FT}
+            DT = @NamedTuple{∂ₜN_frz::FT, ∂ₜL_frz::FT}
             (; output, ndrange) = setup_output(1, DT)
 
             rf = CMP.RainFreezing(CP.create_toml_dict(FT))
-            pdf_r = CMP.RainParticlePDF_SB2006(CP.create_toml_dict(FT))
+            rain = CMP.ParticleCategory(CMP.Rain, FT)
             T_freeze = TDI.TD.Parameters.T_freeze(tps)
 
-            q = ArrayType([FT(1e-4)])
-            ρ = ArrayType([FT(1)])
+            L = ArrayType([FT(1e-4)])
             N = ArrayType([FT(1e3)])
             T = ArrayType([T_freeze - FT(20)])
 
             kernel! = test_rain_freezing_kernel!(backend, work_groups)
-            kernel!(rf, pdf_r, tps, output, q, ρ, N, T; ndrange)
+            kernel!(rf, rain, tps, output, L, N, T; ndrange)
             out = Array(output)[1]
 
-            TT.@test isfinite(out.∂ₜn_frz) && out.∂ₜn_frz > FT(0)
-            TT.@test isfinite(out.∂ₜq_frz) && out.∂ₜq_frz > FT(0)
+            TT.@test all(isfinite, out) && all(>(0), out)
         end
     end  # TT.@testset "Ice nucleation kernels"
 
@@ -1258,8 +1298,7 @@ function test_gpu(FT)
         end
     end  # TT.@testset "MicrophysicsSolvers coupled_step kernels"
 
-    TT.@testset "P3 distribution logλ" begin
-        p3_params = CMP.ParametersP3(FT)
+    TT.@testset "P3 distribution slope" begin
         quad = P3.GaussLegendre(FT, 16)
 
         (; output, ndrange) = setup_output(10, FT)
@@ -1269,18 +1308,18 @@ function test_gpu(FT)
         F_rim = constant_data(FT(0.5); ndrange)
         ρ_rim = constant_data(FT(400); ndrange)
 
-        kernel! = test_P3_distribution_logλ_kernel!(backend, work_groups)
-        kernel!(p3_params, quad, output, L_ice, N_ice, F_rim, ρ_rim; ndrange)
+        kernel! = test_P3_distribution_slope_kernel!(backend, work_groups)
+        kernel!(ice_category, quad, output, L_ice, N_ice, F_rim, ρ_rim; ndrange)
         out = Array(output)
 
         TT.@test allequal(out)
-        logλ = out[1]
-        TT.@test isfinite(logλ)
-        TT.@test logλ > 0  # λ > 1 for physical ice distributions
+        L_rim = FT(0.5) * FT(1e-4)
+        ice = SD.SizeDistribution(ice_category, (; L = FT(1e-4), N = FT(1e4), L_rim, B_rim = L_rim / FT(400)), quad)
+        TT.@test out[1] ≈ SD.slope(ice)
     end
 
     TT.@testset "P3 ice_self_collection" begin
-        DT = @NamedTuple{dNdt::FT}
+        DT = @NamedTuple{∂ₜN_ice::FT}
         (; output, ndrange) = setup_output(10, DT)
 
         L_ice = constant_data(FT(1e-4); ndrange)
@@ -1291,54 +1330,70 @@ function test_gpu(FT)
 
         kernel! = test_P3_ice_self_collection_kernel!(backend, work_groups)
         quad = P3.GaussLegendre(FT, 16)
-        kernel!(p3_params, quad, Ch2022, output, L_ice, N_ice, F_rim, ρ_rim, ρₐ; ndrange)
+        kernel!(ice_category, quad, output, L_ice, N_ice, F_rim, ρ_rim, ρₐ; ndrange)
         out = Array(output)
 
         TT.@test allequal(out)
         res = out[1]
-        TT.@test isfinite(res.dNdt)
-        TT.@test res.dNdt > 0
+        TT.@test isfinite(res.∂ₜN_ice)
+        TT.@test res.∂ₜN_ice < 0
     end
 
     TT.@testset "P3 lookup tables" begin
         # Coarse tables built on the device and on the host
         grid = P3.P3TableGrid(
             mp_2m_p3;
-            ice = (; logλ = 16, w = 5, ρ_rim = 3, logρₐ = 3),
-            cloud_collision = (; logλ = 8, w = 3, ρ_rim = 2, logρₐ = 2, cloud_logx̄ = 4),
-            rain_collision = (; logλ = 8, w = 3, ρ_rim = 2, logρₐ = 2, rain_logx̄ = 3),
-            rime_density = (; logλ = 4, w = 2, ρ_rim = 2, logρₐ = 2, cloud_logx̄ = 3, rain_logx̄ = 2, logR = 8),
-            wet_set = (;
-                logλ = 4, w = 3, ρ_rim = 2, logρₐ = 2, cloud_logx̄ = 3, rain_logx̄ = 2,
-                logD = 8, number_logit = 9, μ = 8,
-            ),
+            ice = (; ice_mass = 17, w = 5, ρ_rim = 3, root_ρₐ = 3),
+            cloud_collision = (; ice_mass = 9, w = 3, ρ_rim = 2, root_ρₐ = 2, cloud_logm̄ = 4),
+            rain_collision = (; ice_mass = 9, w = 3, ρ_rim = 2, root_ρₐ = 2, rain_logm̄ = 3),
+            rime_density = (; ice_mass = 9, w = 2, cloud_logm̄ = 3, rain_logm̄ = 2, logR = 8),
         )
         mp_host = P3.with_tables(mp_2m_p3, Array; grid)
         mp_device = P3.with_tables(mp_2m_p3, ArrayType; grid)
-        tables_host, tables_device = mp_host.ice.integration, mp_device.ice.integration
-        TT.@test P3.tables_are_current(mp_device)
+        tables_host, tables_device = mp_host.integration, mp_device.integration
         for name in keys(tables_host.groups)
             TT.@test tables_device.groups[name].data isa ArrayType
             TT.@test Array(tables_device.groups[name].data) ≈ tables_host.groups[name].data rtol = sqrt(eps(FT))
         end
 
         # Self-collection with the state built in a kernel and in a broadcast
-        (; output, ndrange) = setup_output(10, @NamedTuple{dNdt::FT})
+        (; output, ndrange) = setup_output(10, @NamedTuple{∂ₜN_ice::FT})
         L_ice = constant_data(FT(1e-4); ndrange)
         N_ice = constant_data(FT(1e4); ndrange)
         F_rim = constant_data(FT(0.5); ndrange)
         ρ_rim = constant_data(FT(400); ndrange)
         ρₐ = constant_data(FT(1.2); ndrange)
         kernel! = test_P3_ice_self_collection_kernel!(backend, work_groups)
-        kernel!(p3_params, tables_device, Ch2022, output, L_ice, N_ice, F_rim, ρ_rim, ρₐ; ndrange)
-        state_host = P3.P3State(p3_params, tables_host, FT(1e-4), FT(1e4), FT(0.5e-4), FT(0.5e-4 / 400))
-        expected = P3.ice_self_collection(Ch2022, state_host, FT(1.2)).dNdt
-        TT.@test all(r -> r.dNdt ≈ expected, Array(output))
-        rates = P3.ice_self_collection.(
-            Ref(Ch2022),
-            P3.P3State.(p3_params, tables_device, L_ice, N_ice, F_rim .* L_ice, F_rim .* L_ice ./ ρ_rim), ρₐ,
+        kernel!(ice_category, tables_device, output, L_ice, N_ice, F_rim, ρ_rim, ρₐ; ndrange)
+        distribution(category, L, N, F_rim, ρ_rim, tables) =
+            SD.SizeDistribution(category, (; L, N, L_rim = F_rim * L, B_rim = F_rim * L / ρ_rim), tables)
+        ice_host = distribution(ice_category, FT(1e-4), FT(1e4), FT(0.5), FT(400), tables_host)
+        expected = P3.ice_self_collection(ice_host, FT(1.2), tables_host).∂ₜN_ice
+        TT.@test all(r -> r.∂ₜN_ice ≈ expected, Array(output))
+        rates =
+            P3.ice_self_collection.(
+                distribution.(Ref(ice_category), L_ice, N_ice, F_rim, ρ_rim, tables_device), ρₐ, tables_device,
+            )
+        TT.@test all(r -> r.∂ₜN_ice ≈ expected, Array(rates))
+
+        # Collisions, melting and fall speeds on the device and on the host, with a quadrature rule and with tables.
+        # The cells have dry growth, wet growth and melting.
+        state = (
+            FT[1e-4, 2e-3, 5e-4], FT[1e8, 1e8, 1e8],  # cloud droplets: L_c, N_c
+            FT[1e-5, 1e-3, 1e-4], FT[1e3, 1e3, 1e3],  # raindrops: L_r, N_r
+            FT[1e-4, 2e-3, 1e-3], FT[1e4, 1e3, 1e4],  # ice: L_ice, N_ice
+            FT[0, 0.9, 0.5], FT[400, 800, 400],       # rime: F_rim, ρ_rim
+            FT[0.6, 0.9, 1.1], FT[250, 272, 275],     # air: ρₐ, T
         )
-        TT.@test all(r -> r.dNdt ≈ expected, Array(rates))
+        agree(a::NamedTuple, b) = all(map(agree, values(a), values(b)))
+        agree(a, b) = isapprox(a, b; rtol = FT(1e-3))
+        for (host, device) in ((mp_2m_p3, mp_2m_p3), (mp_host, mp_device))
+            expected = map((cell...) -> P3_rates(host, tps, cell...), state...)
+            (; output, ndrange) = setup_output(length(expected), eltype(expected))
+            kernel! = test_P3_rates_kernel!(backend, work_groups)
+            kernel!(device, tps, output, map(ArrayType, state)...; ndrange)
+            TT.@test all(map(agree, Array(output), expected))
+        end
     end
 
     TT.@testset "incomplete gamma (UT vs SpecialFunctions) on device" begin

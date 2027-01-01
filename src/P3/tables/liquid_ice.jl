@@ -1,107 +1,137 @@
 """
-    collision_point(params, vel, pdf, generator, (logλ, w, ρ_rim, logρₐ, logx̄))
+    collision_point(category, collisions, liquid, generator, (logm̄_ice, w, ρ_rim, root_ρₐ, logm̄))
 
-Return the collected rates of one liquid species at a point of its collision table, without the freeze and shed partition.
+Return the collection rates of one liquid species at a point of its collision table.
 
-The value is an `SVector` of the first three elements of [`collection_integrals`](@ref): the
-collected number rate per unit ice number and per unit liquid number [m³/s], the collected mass
-rate per unit ice number and per unit liquid mass [m³/s], and the impact scale `log κ̄`. The table
-stores the logarithms of the two rates. Per unit liquid number, the liquid size distribution
-depends only on its mean mass, see [`liquid_table_scales`](@ref).
+The value is an `SVector` of
+
+1. the collected number per unit time, per ice particle and per unit liquid number [m³/s], times `√ρₐ`,
+2. the collected mass per unit time, per ice particle and per unit liquid mass [m³/s], times `√ρₐ`,
+3. the mean `log κ̄` of `log κ` over the collected mass, with the impact scale `κ = r Δv` [μm m/s]
+   of a drop of radius `r` and impact speed `Δv`,
+
+with the air density `ρₐ = root_ρₐ^4` [kg/m³].
+The table stores the logarithms of the first two.
+Its first axis is the coordinate `s` of [`ice_mass_coordinate`](@ref), which [`table_groups`](@ref) converts to `logm̄_ice`.
+
+# Arguments
+- `category`: [`CMP.ParticleCategory`](@ref) of the ice
+- `collisions`: [`CMP.LiquidIceCollisions`](@ref)
+- `liquid`: [`CMP.ParticleCategory`](@ref) of the liquid species
+- `generator`: the `QuadratureRule` that evaluates the integrals of the tables
+- `logm̄_ice`, `w`, `ρ_rim`: the ice state, see `table_distribution`
+- `root_ρₐ`: fourth root of the air density [(kg/m³)^(1/4)]
+- `logm̄`: log of the mean particle mass of the liquid species [log(kg)]
 """
-function collision_point(params, vel, pdf, generator, (logλ, w, ρ_rim, logρₐ, logx̄))
-    r = collection_integrals(params, vel, pdf, generator, logλ, w, ρ_rim, logρₐ, logx̄, ())
-    return SA.SVector(r[1], r[2], r[3])
+function collision_point(category, collisions, liquid, generator, (logm̄_ice, w, ρ_rim, root_ρₐ, logm̄))
+    (number_rate, mass_rate, log_κ̄) =
+        collection_integrals(category, collisions, liquid, generator, logm̄_ice, w, ρ_rim, root_ρₐ^4, logm̄, ())
+    return SA.SVector(number_rate * root_ρₐ^2, mass_rate * root_ρₐ^2, log_κ̄)
 end
 
 """
-    rime_density_point(params, vel, pdf, generator, logR, (logλ, w, ρ_rim, logρₐ, logx̄))
+    rime_density_point(category, collisions, liquid, generator, logR, (; ρ_rim, ρₐ), (logm̄_ice, w, logm̄))
 
 Return the mean local rime density [kg/m³] of the mass of one liquid species that the ice collects, at each point of `logR`.
 
-A point of `logR` stands for the temperature `T = -exp(log κ̄ - logR)` [°C] at the impact
-scale `log κ̄` of [`collection_integrals`](@ref).
+The mean is the collected mass over the rime volume that it forms.
+A point of `logR` stands for the temperature `T = -exp(log κ̄ - logR)` [°C],
+with the mean impact scale `log κ̄` of [`collision_point`](@ref).
+
+# Arguments
+- `category`, `collisions`, `liquid`, `generator`: see [`collision_point`](@ref)
+- `logR`: `Tuple` of the points of the axis `logR`
+- `ρ_rim`, `ρₐ`: rime density of the ice and air density [kg/m³],
+  the field `rime_table_densities` of the [`P3TableGrid`](@ref)
+- `logm̄_ice`, `w`: log of the mean particle mass [log(kg)] and rime coordinate of the ice
+- `logm̄`: log of the mean particle mass of the liquid species [log(kg)]
 """
-function rime_density_point(params, vel, pdf, generator, logR, (logλ, w, ρ_rim, logρₐ, logx̄))
+function rime_density_point(category, collisions, liquid, generator, logR, (; ρ_rim, ρₐ), (logm̄_ice, w, logm̄))
     K = Val(length(logR))
-    args = (params, vel, pdf, generator, logλ, w, ρ_rim, logρₐ, logx̄)
-    log_impact = collection_integrals(args..., ())[3]
-    r = collection_integrals(args..., ntuple(k -> -exp(log_impact - logR[k]), K))
-    return SA.SVector(ntuple(k -> r[2] / r[k + 3], K))
+    args = (category, collisions, liquid, generator, logm̄_ice, w, ρ_rim, ρₐ, logm̄)
+    (_, _, log_κ̄) = collection_integrals(args..., ())
+    T°Cs = ntuple(k -> -exp(log_κ̄ - logR[k]), K)
+    rates = collection_integrals(args..., T°Cs)
+    mass_rate = rates[2]
+    return SA.SVector(ntuple(k -> mass_rate / rates[k + 3], K))  # the rime volume rates follow the first three
 end
 
 """
-    collection_integrals(params, vel, pdf, generator, logλ, w, ρ_rim, logρₐ, logx̄, T°Cs)
+    collection_integrals(category, collisions, liquid, generator, logm̄_ice, w, ρ_rim, ρₐ, logm̄, T°Cs)
 
-Return the collected rates of one liquid species by the ice of [`table_state`](@ref), without the freeze and shed partition.
+Return the rates at which the ice of `table_distribution` collects one liquid species.
 
 The result is an `SVector` of
-1. the number rate per unit ice number and per unit liquid number [m³/s],
-2. the mass rate per unit ice number and per unit liquid mass [m³/s],
-3. the impact scale `log κ̄`, the mean of `log κ` over the collected mass, see [`impact_scale`](@ref),
-4. the rime volume rate per unit ice number and per unit liquid mass at each temperature of
-   `T°Cs` [m⁶/(kg s)].
+1. the number rate per ice particle and per unit liquid number [m³/s],
+2. the mass rate per ice particle and per unit liquid mass [m³/s],
+3. the mean `log κ̄` of `log κ` over the collected mass, with the impact scale `κ` of `impact_scale`,
+4. the rime volume rate per ice particle and per unit liquid mass [m⁶/(kg s)], one element for each temperature of `T°Cs`.
 
-The integrals are those of [`∫liquid_ice_collisions`](@ref) with the rule `generator`, with the
-rates of one ice particle of [`particle_collection`](@ref).
+The integrals are those of [`collected_liquid`](@ref) with the rule `generator`.
+`particle_collection` gives the rates of one ice particle.
 
 # Arguments
-- `params`: [`CMP.ParametersP3`](@ref)
-- `vel`: [`CMP.Chen2022VelType`](@ref)
-- `pdf`: the size distribution of the liquid species
-- `generator`: `QuadratureRule`
-- `logλ`, `w`, `ρ_rim`: the ice state, see [`table_state`](@ref)
-- `logρₐ`: log air density [log(kg/m³)]
-- `logx̄`: log mean mass of the liquid species [log(kg)], see [`liquid_table_scales`](@ref)
+- `category`: [`CMP.ParticleCategory`](@ref) of the ice
+- `collisions`: [`CMP.LiquidIceCollisions`](@ref)
+- `liquid`: [`CMP.ParticleCategory`](@ref) of the liquid species
+- `generator`: the `QuadratureRule` that evaluates the integrals of the tables
+- `logm̄_ice`, `w`, `ρ_rim`: the ice state, see `table_distribution`
+- `ρₐ`: air density [kg/m³]
+- `logm̄`: log of the mean particle mass of the liquid species [log(kg)]
 - `T°Cs`: `Tuple` of temperatures [°C]
 """
-function collection_integrals(params, vel, pdf, generator, logλ, w, ρ_rim, logρₐ, logx̄, T°Cs)
-    (; particles, dist) = table_state(params, generator, logλ, w, ρ_rim)
-    liquid = table_liquid(vel, particles, pdf, exp(logρₐ), logx̄)
-    rates_at = particle_collection(params, particles, liquid, T°Cs, generator)
-    n_i = DT.size_distribution(dist)
-    p = liquid_ice_collision_quantile(eltype(particles))
-    rates = integrate(Dᵢ -> n_i(Dᵢ) * rates_at(Dᵢ), velocity_integral_bounds(particles, dist, liquid.v_i; p), generator)
+function collection_integrals(category, collisions, liquid, generator, logm̄_ice, w, ρ_rim, ρₐ, logm̄, T°Cs)
+    d_i = table_distribution(category, logm̄_ice, w, ρ_rim)
+    regimes = size_regimes(d_i.particle)
+    parts = table_liquid(regimes, liquid, ρₐ, logm̄)
+    rates_at = particle_collection(collisions, regimes, parts, T°Cs, generator)
+    N′_i = SD.size_distribution(d_i)
+    p = liquid_ice_collision_quantile(eltype(regimes))
+    ice_bounds = velocity_integral_bounds(regimes, d_i, parts.v_i; p)
+    rates = integrate(Dᵢ -> N′_i(Dᵢ) * rates_at(Dᵢ), ice_bounds, generator) / d_i.Ñ  # per ice particle
     return SA.SVector(
-        rates[1] / liquid.number,
-        rates[2] / liquid.mass,
+        rates[1] / parts.number,
+        rates[2] / parts.mass,
         rates[3] / rates[2],
-        ntuple(k -> rates[k + 3] / liquid.mass, Val(length(T°Cs)))...,
+        ntuple(k -> rates[k + 3] / parts.mass, Val(length(T°Cs)))...,
     )
 end
 
 """
-    particle_collection(params, particles, liquid, T°Cs, generator)
+    particle_collection(collisions, regimes, parts, T°Cs, generator)
 
 Return the function of the ice diameter `Dᵢ` [m] that gives the rates at which one ice particle collects one liquid species.
 
-The rates are an `SVector` of the collected number rate [1/s], the collected mass rate [kg/s],
-the collected mass rate times `log κ` (see [`impact_scale`](@ref)) [kg/s], and the rime volume
-rate at each temperature of `T°Cs` [m³/s], each integrated over the liquid size distribution
-with the rule `generator`, split at the fall-speed crossing (see
-[`crossing_integral_bounds`](@ref)).
+The rates are an `SVector` of
+1. the collected number [1/s],
+2. the collected mass [kg/s],
+3. the integral of the collected mass times `log κ` [kg/s], with the impact scale `κ` of `impact_scale`,
+4. the rime volume [m³/s], one element for each temperature of `T°Cs`.
+
+Each rate is an integral over the liquid size distribution with the rule `generator`.
+The integral is split at the diameter at which a drop falls as fast as the ice particle, see `crossing_integral_bounds`.
 
 # Arguments
-- `params`: [`CMP.ParametersP3`](@ref)
-- `particles`: [`P3Particles`](@ref)
-- `liquid`: the parts of the integrals of [`table_liquid`](@ref)
+- `collisions`: [`CMP.LiquidIceCollisions`](@ref)
+- `regimes`: [`IceSizeRegimes`](@ref)
+- `parts`: the functions and the bounds of the integrals, from `table_liquid`
 - `T°Cs`: `Tuple` of temperatures [°C]
-- `generator`: `QuadratureRule`
+- `generator`: the `QuadratureRule` that evaluates the integrals of the tables
 """
-function particle_collection(params, particles, liquid, T°Cs, generator)
-    (; v_i, v_l, n_l, bounds_l, m_liq) = liquid
+function particle_collection(collisions, regimes, parts, T°Cs, generator)
+    (; v_i, v_l, N′_l, bounds_l, m_liq) = parts
     K = Val(length(T°Cs))
-    ρ′s = ntuple(k -> CollisionRimeDensity(params.ρ_rim_local, T°Cs[k], nothing, nothing), K)
+    ρ′s = ntuple(k -> CollisionRimeDensity(collisions.ρ_rim_local, T°Cs[k], nothing, nothing), K)
     return function (Dᵢ)
         v_i_at_Dᵢ = v_i(Dᵢ)
-        coeffs = collision_cross_section_ice_liquid_coeffs(particles, Dᵢ)
+        coeffs = collision_cross_section_ice_liquid_coeffs(regimes, Dᵢ)
         inner = D -> begin
             Δv = abs(v_i_at_Dᵢ - v_l(D))
-            ∂ₜN = evalpoly(D, coeffs) * Δv * n_l(D)
-            ∂ₜM = ∂ₜN * m_liq(D)
+            ∂ₜN = evalpoly(D, coeffs) * Δv * N′_l(D)
+            ∂ₜm = ∂ₜN * m_liq(D)
             log_κ = log(max(impact_scale(D, Δv), floatmin(Δv)))
-            B = ntuple(k -> ∂ₜM / rime_density_at(ρ′s[k], Δv, D), K)
-            return SA.SVector(∂ₜN, ∂ₜM, ∂ₜM * log_κ, B...)
+            B = ntuple(k -> ∂ₜm / rime_density_at(ρ′s[k], Δv, D), K)
+            return SA.SVector(∂ₜN, ∂ₜm, ∂ₜm * log_κ, B...)
         end
         return integrate(inner, crossing_integral_bounds(bounds_l, v_l, v_i_at_Dᵢ), generator)
     end
@@ -110,191 +140,108 @@ end
 """
     impact_scale(D, Δv)
 
-Return the product `κ = r Δv` of the radius `r = D / 2` [μm] of a drop of diameter `D` [m] and its impact speed `Δv` [m/s], see [`rime_density_at`](@ref).
+Return the impact scale `κ = r Δv` [μm m/s] of a drop of diameter `D` [m] and radius `r = D / 2` [μm] at the impact speed `Δv` [m/s].
+
+The ratio of `κ` to the degrees below freezing determines the local rime density, see `rime_density_at`.
 """
 @inline impact_scale(D, Δv) = D * 1_000_000 * Δv / 2
 
 """
-    table_liquid(vel, particles, pdf, ρₐ, logx̄)
+    table_liquid(regimes, category, ρₐ, logm̄)
 
-Return the parts of the liquid-ice collision integrals with one liquid species of mean mass `exp(logx̄)`.
+Return the functions and the bounds of the liquid-ice collision integrals over 1 kg/m³ of a liquid species.
 
-The result is a `NamedTuple` with the ice and liquid terminal velocities `v_i` and `v_l`, the
-liquid size distribution `n_l`, its integration bounds `bounds_l`, the liquid particle mass
-`m_liq`, and the `mass` and `number` of the distribution, see [`liquid_table_scales`](@ref).
+The result is a `NamedTuple` of
+- `v_i`, `v_l`: terminal velocity of the ice and of the liquid, functions of the diameter [m/s],
+- `N′_l`: size distribution of the liquid, a function of the diameter [1/m⁴],
+- `bounds_l`: bounds of the liquid diameter in the integrals [m],
+- `m_liq`: mass of a drop, a function of the diameter [kg],
+- `mass`, `number`: mass [kg/m³] and number [1/m³] of the liquid.
+
+An integral divided by `mass` or by `number` does not depend on the mass of the liquid.
 
 # Arguments
-- `vel`: [`CMP.Chen2022VelType`](@ref)
-- `particles`: [`P3Particles`](@ref)
-- `pdf`: the size distribution of the liquid species
+- `regimes`: [`IceSizeRegimes`](@ref), whose particle has the terminal velocity law of the ice and of the liquid
+- `category`: [`CMP.ParticleCategory`](@ref) of the liquid species
 - `ρₐ`: air density [kg/m³]
-- `logx̄`: log mean mass of the liquid species [log(kg)]
+- `logm̄`: log of the mean particle mass of the liquid species [log(kg)]
 """
-function table_liquid(vel, particles, pdf, ρₐ, logx̄)
-    (L, N) = reference_liquid(pdf, exp(logx̄))
-    q = L / ρₐ
-    scales = liquid_table_scales(pdf, L, N, ρₐ)
-    p = liquid_ice_collision_quantile(eltype(particles))
+function table_liquid(regimes, category, ρₐ, logm̄)
+    m̄ = exp(logm̄)
+    d = SD.SizeDistribution(category, (; L = one(m̄), N = 1 / m̄))
+    p = liquid_ice_collision_quantile(eltype(regimes))
     return (;
-        v_i = ice_particle_terminal_velocity(vel, particles, ρₐ),
-        v_l = CO.particle_terminal_velocity(vel.rain, ρₐ),
-        n_l = DT.size_distribution(pdf, q, ρₐ, N),
-        bounds_l = CM2.get_size_distribution_bounds(pdf, q, ρₐ, N, p),
-        m_liq = D -> pdf.ρw * CO.volume_sphere_D(D),
-        scales.mass,
-        scales.number,
+        v_i = ice_particle_terminal_velocity(regimes, ρₐ),
+        v_l = CO.particle_terminal_velocity(regimes.particle.law.terminal_velocity.rain, ρₐ),
+        N′_l = SD.size_distribution(d),
+        bounds_l = SD.diameter_bounds(d, p),
+        m_liq = D -> SD.particle_mass(category.particle, D),
+        mass = d.L,
+        number = d.Ñ,
     )
 end
 
-# The state of a liquid species at the mean mass `x̄` of a table point,
-# with a typical number of cloud droplets or raindrops [1/m³].
-# The table entries are rates per unit liquid mass or number,
-# so the number sets only the scale of the integrals.
-# It keeps the liquid content above the presence threshold of the distribution
-# at every point of the mean mass axis, also in `Float32`.
-function reference_liquid(::CMP.CloudParticlePDF_SB2006, x̄)
-    N = oftype(x̄, 1e8)
-    return (N * x̄, N)
-end
-function reference_liquid(::CMP.RainParticlePDF_SB2006, x̄)
-    N = oftype(x̄, 1e4)
-    return (N * x̄, N)
-end
-
 """
-    liquid_table_scales(pdf, L, N, ρₐ)
+    liquid_table_scales(d)
 
-Return the scales of the liquid-ice collision tables for a liquid species of content `L` and number `N`.
+Return the scales of the liquid-ice collision tables for the size distribution `d` of a liquid category.
 
-A liquid size distribution is its number times a shape that depends only on its mean mass. The
-result is a `NamedTuple` with
-- `present`: whether the distribution is nonzero, from primal values,
-- `logx̄`: the log of its mean mass [log(kg)], the table coordinate,
-- `mass`: its mass [kg/m³], which scales the mass rates,
-- `number`: its number [1/m³], which scales the number rates.
-
-These are the values of the distribution with its bounded mean mass, whose mass is `L`.
-
-# Arguments
-- `pdf`: [`CMP.CloudParticlePDF_SB2006`](@ref) or [`CMP.RainParticlePDF_SB2006`](@ref)
-- `L`: liquid content [kg/m³]
-- `N`: number concentration [1/m³]
-- `ρₐ`: air density [kg/m³]
+The result is a `NamedTuple` of
+- `present`: whether the liquid is present, see [`UT.is_absent`](@ref),
+- `logm̄`: log of the mean particle mass [log(kg)], the coordinate of the tables,
+- `mass`: mass [kg/m³], the factor of the tabulated mass rate, zero without liquid,
+- `number`: number of the size distribution [1/m³], the factor of the tabulated number rate, zero without liquid.
 """
-@inline function liquid_table_scales((; xc_min, xc_max)::CMP.CloudParticlePDF_SB2006, L, N, ρₐ)
-    L_p, N_p = primal_value(L), primal_value(N)
-    ϵ = UT.ϵ_numerics(typeof(L_p))
-    present = L_p / primal_value(ρₐ) ≥ ϵ
-    (x̄, number) = CM2.bounded_mean_mass(max(L, floatmin(L_p)), max(N, floatmin(N_p)), xc_min, xc_max)
-    logx̄ = log(x̄)
-    return (; present, logx̄, mass = ifelse(present, L, zero(L)), number = ifelse(present, number, zero(number)))
-end
-@inline function liquid_table_scales(pdf::CMP.RainParticlePDF_SB2006, L, N, ρₐ)
-    (; N₀r, Dr_mean) = CM2.pdf_rain_parameters(pdf, L / ρₐ, ρₐ, N)
-    present = primal_value(N₀r) > 0
-    # The number and mass of the exponential distribution `N₀r exp(-D / Dr_mean)`
-    number = N₀r * Dr_mean
-    mass = π * pdf.ρw * number * Dr_mean^3
-    logx̄ = log(π * pdf.ρw) + 3 * log(max(Dr_mean, floatmin(primal_value(Dr_mean))))
-    return (; present, logx̄, mass = ifelse(present, mass, zero(mass)), number = ifelse(present, number, zero(number)))
+@inline function liquid_table_scales(d::SD.SizeDistribution)
+    (; L) = d
+    present = !UT.is_absent(d)
+    return (; present, logm̄ = log(d.m̄), mass = ifelse(present, L, zero(L)), number = ifelse(present, d.Ñ, zero(d.Ñ)))
 end
 
 """
-    table_log_temperature(T, T_freeze)
+    log_supercooling(T, T_freeze)
 
-Return `log|T - T_freeze|` [log(°C)] of the temperature `T` [K], at least the log of `floatmin`.
+Return the log of the supercooling `ΔT = T_freeze - T` [log(°C)] at the temperature `T` [K].
 
-The rime density tables are read at `logR = log κ̄ - log|T - T_freeze|`, see
-[`tabulated_collection`](@ref).
+The rime density tables are read at `logR = log κ̄ - log ΔT`, see `tabulated_collection`.
+At and above freezing, the result is the log of `floatmin`.
+`logR` is then beyond the upper end of its axis, where the rime density is that of solid ice.
 """
-@inline function table_log_temperature(T, T_freeze)
+@inline function log_supercooling(T, T_freeze)
     T°C = T - T_freeze
-    return log(max(-T°C, floatmin(primal_value(T°C))))
+    return log(max(-T°C, floatmin(UT.primal_value(T°C))))
 end
 
 """
-    tabulated_collection(collision, rime_density, key, pdf, L, N, ρₐ, logT)
+    tabulated_collection(collision, rime_density, key, d, logΔT, Ñ_i)
 
-Return the collected rates of one liquid species per unit ice number from its liquid-ice tables, without the partition.
-
-The result is a `NamedTuple` with the mass rate `M` [kg/s], the number rate `N` [1/s], the mean
-local rime density `ρ′` [kg/m³], and the `mass` and `logx̄` of [`liquid_table_scales`](@ref).
+Return the collected rates of one liquid species from its liquid-ice tables, a `NamedTuple` as in [`collected_liquid`](@ref).
 
 # Arguments
 - `collision`: the collision table of the species, see [`collision_point`](@ref)
 - `rime_density`: the rime density table of the species, see [`rime_density_point`](@ref)
 - `key`: the ice coordinates of [`ice_table_key`](@ref)
-- `pdf`: the size distribution of the species
-- `L`: liquid content [kg/m³]
-- `N`: number concentration [1/m³]
-- `ρₐ`: air density [kg/m³]
-- `logT`: the temperature coordinate of [`table_log_temperature`](@ref)
+- `d`: the size distribution of the liquid, a [`SD.SizeDistribution`](@ref)
+- `logΔT`: log of the supercooling, see `log_supercooling`
+- `Ñ_i`: number of the ice size distribution [1/m³], zero without ice
 """
-@inline function tabulated_collection(collision, rime_density, key, pdf, L, N, ρₐ, logT)
-    (; present, logx̄, mass, number) = liquid_table_scales(pdf, L, N, ρₐ)
-    (log_number, log_mass, log_impact) = lookup_or(present, 0, collision, key..., logx̄)
-    return (;
-        M = exp(log_mass) * mass,
-        N = exp(log_number) * number,
-        ρ′ = lookup_or(present, 1, rime_density, log_impact - logT, key..., logx̄)[1],
-        mass,
-        logx̄,
-        present,
-    )
+@inline function tabulated_collection(collision, rime_density, key, d, logΔT, Ñ_i)
+    (; present, logm̄, mass, number) = liquid_table_scales(d)
+    (log_number, log_mass, log_impact) = lookup_or(present, 0, collision, key..., logm̄)
+    (s, w, _, root_ρₐ) = key
+    scale = Ñ_i / root_ρₐ^2  # the tables hold the rates times √ρₐ
+    ρ′ = lookup_or(present, 1, rime_density, log_impact - logΔT, s, w, logm̄)[1]
+    ∂ₜL_col = scale * (exp(log_mass) * mass)
+    return (; ∂ₜN_col = scale * (exp(log_number) * number), ∂ₜL_col, ∂ₜB_col = ∂ₜL_col / ρ′)
 end
 
-"""
-    ∫liquid_ice_collisions(
-        psd_c, psd_r, aps, tps, vel, m_liq, state::TabulatedP3State,
-        L_c, N_c, L_r, N_r, ρₐ, T,
-    )
-
-Return the liquid-ice collision rates of [`∫liquid_ice_collisions`](@ref) from the tables, as an `SVector` in the same order.
-
-The collected rates come from [`tabulated_collection`](@ref), and the freeze and shed partition
-from [`tabulated_wet_set`](@ref). Above the freezing temperature every collected particle sheds,
-and below `T_freeze - L_f / cp_l` every one freezes.
-"""
-@inline function ∫liquid_ice_collisions(
-    psd_c, psd_r, aps, tps, vel, m_liq, state::TabulatedP3State,
-    L_c, N_c, L_r, N_r, ρₐ, T,
-)
-    (; particles, dist) = state
-    tables = state.integration
+@inline function collected_liquid((; T_freeze), d_c, d_r, d_i, ρₐ, T, tables::P3Tables)
     (; groups) = tables
-    key = ice_table_key(state, ρₐ)
-    (; heat, denom, T_frz) = max_freeze_rate_scalars(aps, tps, ρₐ, T)
-    logT = table_log_temperature(T, particles.params.T_freeze)
-    cloud = tabulated_collection(groups.cloud_collision, groups.cloud_rime_density, key, psd_c, L_c, N_c, ρₐ, logT)
-    rain = tabulated_collection(groups.rain_collision, groups.rain_rime_density, key, psd_r, L_r, N_r, ρₐ, logT)
-    (a, b) = CO.ventilation_coefficients(particles.params.vent, aps)
-    A = 2 * (π * heat) / denom
-    ρn, M_c, M_r, N_c_col, N_r_col, B_c, B_r, c₁, c₂ = promote(
-        dist.ρn, cloud.M, rain.M, cloud.N, rain.N, cloud.M / cloud.ρ′, rain.M / rain.ρ′, A * a, A * b,
-    )
-    R = typeof(ρn)
-
-    # Above freezing everything sheds, and without a limit to the freezing nothing does
-    warm = primal_value(T) ≥ primal_value(T_frz)
-    partial = !warm & (primal_value(denom) > 0) & (primal_value(M_c + M_r) > 0)
-    wet =
-        partial ?
-        tabulated_wet_set(tables, state, key, (; cloud..., M = M_c), (; rain..., M = M_r), (c₁, c₂), logT) :
-        (;
-            cloud_frozen = M_c,
-            rain_frozen = M_r,
-            cloud_shed = zero(R),
-            rain_shed = zero(R),
-            cloud_rime = B_c,
-            rain_rime = B_r,
-        )
-    QCFRZ = ifelse(warm, zero(R), ρn * wet.cloud_frozen)
-    QRFRZ = ifelse(warm, zero(R), ρn * wet.rain_frozen)
-    QCSHD = ifelse(warm, ρn * M_c, ρn * wet.cloud_shed)
-    QRSHD = ifelse(warm, ρn * M_r, ρn * wet.rain_shed)
-    return SA.SVector(
-        QCFRZ, QCSHD, ρn * N_c_col,
-        QRFRZ, QRSHD, ρn * N_r_col,
-        ρn * M_c + ρn * M_r, ifelse(warm, zero(R), ρn * wet.cloud_rime), ifelse(warm, zero(R), ρn * wet.rain_rime),
+    key = ice_table_key(tables, d_i, ρₐ)
+    logΔT = log_supercooling(T, T_freeze)
+    Ñ_i = ifelse(UT.is_absent(d_i), zero(d_i.Ñ), d_i.Ñ)
+    return (;
+        cloud = tabulated_collection(groups.cloud_collision, groups.cloud_rime_density, key, d_c, logΔT, Ñ_i),
+        rain = tabulated_collection(groups.rain_collision, groups.rain_rime_density, key, d_r, logΔT, Ñ_i),
     )
 end

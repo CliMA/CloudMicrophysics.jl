@@ -5,6 +5,7 @@ import ClimaParams
 import CloudMicrophysics
 import CloudMicrophysics.Microphysics1M as CM1
 import CloudMicrophysics.Microphysics2M as CM2
+import CloudMicrophysics.SizeDistributions as SD
 import CloudMicrophysics.Parameters as CMP
 
 FT = Float64
@@ -16,7 +17,9 @@ const B1994 = CMP.B1994(FT)
 const TC1980 = CMP.TC1980(FT)
 const LD2004 = CMP.LD2004(FT)
 const VarTSc = CMP.VarTimescaleAcnv(FT)
-const SB2006 = CMP.SB2006(FT)
+const processes = CMP.Microphysics2MProcesses(FT)
+const cloud_2m = CMP.ParticleCategory(CMP.CloudLiquid, FT)
+const rain_2m = CMP.ParticleCategory(CMP.Rain, FT)
 
 const mp_1m = CMP.Microphysics1MParams(FT)
 
@@ -38,6 +41,10 @@ q_lcl = 5e-4
 q_rai = 5e-4
 N_d = 1e8
 ρ_air = 1.0 # kg m^-3
+N_rai = 1e4  # raindrop number [1/m³], on which the mass rates of SB2006 do not depend
+
+cloud_distribution(q_lcl, N_d) = SD.SizeDistribution(cloud_2m, (; L = ρ_air * q_lcl, N = N_d))
+rain_distribution(q_rai) = SD.SizeDistribution(rain_2m, (; L = ρ_air * q_rai, N = N_rai))
 
 q_lcl_KK2000 = [
     CM2.conv_q_lcl_to_q_rai(KK2000, q_lcl, ρ_air, N_d) for q_lcl in q_lcl_range
@@ -55,13 +62,8 @@ q_lcl_VarTimeScaleAcnv = [
 ]
 q_lcl_SB2006 = [
     CM2.autoconversion(
-        SB2006.acnv,
-        SB2006.pdf_c,
-        q_lcl,
-        q_rai,
-        ρ_air,
-        N_d,
-    ).dq_rai_dt for q_lcl in q_lcl_range
+        processes.autoconversion, cloud_distribution(q_lcl, N_d), rain_distribution(q_rai), ρ_air,
+    ).dL_rai_dt / ρ_air for q_lcl in q_lcl_range
 ]
 q_lcl_K1969 = [
     CM1.conv_q_lcl_to_q_rai(
@@ -84,13 +86,8 @@ N_d_VarTimeScaleAcnv = [
 ]
 N_d_SB2006 = [
     CM2.autoconversion(
-        SB2006.acnv,
-        SB2006.pdf_c,
-        q_lcl,
-        q_rai,
-        ρ_air,
-        N_d,
-    ).dq_rai_dt for N_d in N_d_range
+        processes.autoconversion, cloud_distribution(q_lcl, N_d), rain_distribution(q_rai), ρ_air,
+    ).dL_rai_dt / ρ_air for N_d in N_d_range
 ]
 
 accKK2000_q_lcl =
@@ -99,8 +96,9 @@ accB1994_q_lcl =
     [CM2.accretion(B1994, q_lcl, q_rai, ρ_air) for q_lcl in q_lcl_range]
 accTC1980_q_lcl = [CM2.accretion(TC1980, q_lcl, q_rai) for q_lcl in q_lcl_range]
 accSB2006_q_lcl = [
-    CM2.accretion(SB2006, q_lcl, q_rai, ρ_air, 1e8).dq_rai_dt for
-    q_lcl in q_lcl_range
+    CM2.accretion(
+        processes.accretion, cloud_distribution(q_lcl, N_d), rain_distribution(q_rai), ρ_air,
+    ).dL_rai_dt / ρ_air for q_lcl in q_lcl_range
 ]
 accK1969_q_lcl = [
     CM1.accretion(liquid, rain, blk1mvel.rain, E_lcl_rai, q_lcl, q_rai, ρ_air) for
@@ -113,8 +111,9 @@ accB1994_q_rai =
     [CM2.accretion(B1994, q_lcl, q_rai, ρ_air) for q_rai in q_rai_range]
 accTC1980_q_rai = [CM2.accretion(TC1980, q_lcl, q_rai) for q_rai in q_rai_range]
 accSB2006_q_rai = [
-    CM2.accretion(SB2006, q_lcl, q_rai, ρ_air, 1e8).dq_rai_dt for
-    q_rai in q_rai_range
+    CM2.accretion(
+        processes.accretion, cloud_distribution(q_lcl, N_d), rain_distribution(q_rai), ρ_air,
+    ).dL_rai_dt / ρ_air for q_rai in q_rai_range
 ]
 accK1969_q_rai = [
     CM1.accretion(liquid, rain, blk1mvel.rain, E_lcl_rai, q_lcl, q_rai, ρ_air) for

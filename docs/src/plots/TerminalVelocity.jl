@@ -6,7 +6,8 @@ FT = Float64
 
 import CloudMicrophysics.MicrophysicsNonEq as CMNe
 import CloudMicrophysics.Microphysics1M as CM1
-import CloudMicrophysics.Microphysics2M as CM2
+import CloudMicrophysics.SizeDistributions as SD
+import CloudMicrophysics.TerminalVelocities as TV
 import CloudMicrophysics.Parameters as CMP
 import CloudMicrophysics.Common as CMO
 
@@ -15,7 +16,7 @@ const liquid = CMP.CloudLiquid(FT)
 const ice = CMP.CloudIce(FT)
 const snow = CMP.Snow(FT)
 
-const SB2006 = CMP.SB2006(FT)
+const cloud_2m = CMP.Microphysics2MParams(FT).cloud
 
 const Chen2022 = CMP.Chen2022VelType(FT)
 const STVel = CMP.StokesRegimeVelType(FT)
@@ -144,8 +145,8 @@ bCh_rain = [CM1.terminal_velocity(rain, Chen2022.rain,     ρ_air, q) for q in q
 bCh_snow = [CM1.terminal_velocity(snow, Chen2022.large_ice, ρ_air, q) for q in q_range]
 bCh_snow_oblate =  [CM1.terminal_velocity(snow, Chen2022.large_ice, ρ_air, q, oblate) for q in q_range]
 bCh_snow_prolate = [CM1.terminal_velocity(snow, Chen2022.large_ice, ρ_air, q, prolate) for q in q_range]
-bSt_N_lcl = [CM2.cloud_terminal_velocity(SB2006.pdf_c, STVel, q, ρ_air, N_lcl)[1] for q in q_range]
-bSt_lcl = [CM2.cloud_terminal_velocity(SB2006.pdf_c, STVel, q, ρ_air, N_lcl)[2] for q in q_range]
+bSt_N_lcl = [TV.terminal_velocity(SD.SizeDistribution(cloud_2m, (; L = ρ_air * q, N = N_lcl)), ρ_air).v_n for q in q_range]
+bSt_lcl = [TV.terminal_velocity(SD.SizeDistribution(cloud_2m, (; L = ρ_air * q, N = N_lcl)), ρ_air).v_m for q in q_range]
 bCh_lcl = [CMNe.terminal_velocity(liquid, STVel, ρ_air, q) for q in q_range]
 bCh_icl = [CMNe.terminal_velocity(ice,    Chen2022.small_ice, ρ_air, q) for q in q_range]
 

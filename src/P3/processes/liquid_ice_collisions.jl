@@ -1,221 +1,141 @@
 """
     collision_cross_section_ice_liquid_coeffs(rᵢ)
-    collision_cross_section_ice_liquid_coeffs(particles, Dᵢ)
+    collision_cross_section_ice_liquid_coeffs(regimes, Dᵢ)
 
-Return the monomial coefficients `(k₀, k₁, k₂)` of the ice-liquid collision cross-section.
+Return the coefficients `(k₀, k₁, k₂)` of the cross section of a collision, a polynomial in the drop diameter `Dₗ`.
 
-The cross-section is a polynomial in the liquid diameter `Dₗ`,
+The cross section [m²] is
 
-```math
-σ(Dᵢ, Dₗ) = π (rᵢ + Dₗ/2)² = k₀ + k₁ Dₗ + k₂ Dₗ²,
-```
+    K(Dᵢ, Dₗ) = π (rᵢ + Dₗ/2)² = k₀ + k₁ Dₗ + k₂ Dₗ²,    k₀ = π rᵢ²,  k₁ = π rᵢ,  k₂ = π/4
 
-with `k₀ = π rᵢ²`, `k₁ = π rᵢ`, `k₂ = π/4`, where the ice effective radius
-is `rᵢ = √(ice_area(particles, Dᵢ)/π)`; see [`ice_area`](@ref).
-
-Used in [`collision_cross_section_ice_liquid`](@ref)
+where `rᵢ = √(ice_area(regimes, Dᵢ) / π)` is the radius [m] of a circle with the projected area of the ice particle.
+The coefficients depend only on the ice particle, so an integral over the drops computes them once.
 """
 @inline collision_cross_section_ice_liquid_coeffs(rᵢ::FT) where {FT} =
     (π * rᵢ^2, π * rᵢ, FT(π / 4))
-@inline collision_cross_section_ice_liquid_coeffs(particles, Dᵢ) =
-    collision_cross_section_ice_liquid_coeffs(√(ice_area(particles, Dᵢ) / π))
+@inline collision_cross_section_ice_liquid_coeffs(regimes, Dᵢ) =
+    collision_cross_section_ice_liquid_coeffs(√(ice_area(regimes, Dᵢ) / π))
 
 """
-    collision_cross_section_ice_liquid(particles, Dᵢ, Dₗ)
+    collision_cross_section_ice_liquid(regimes, Dᵢ, Dₗ)
 
-Return the ice-liquid collision cross-section [m²], `π (rᵢ(Dᵢ) + Dₗ/2)²`.
-
-It is evaluated by Horner from the shared [`collision_cross_section_ice_liquid_coeffs`](@ref).
+Return the cross section `π (rᵢ(Dᵢ) + Dₗ/2)²` [m²] of a collision between an ice particle and a drop.
 """
-collision_cross_section_ice_liquid(particles, Dᵢ, Dₗ) =
-    evalpoly(Dₗ, collision_cross_section_ice_liquid_coeffs(particles, Dᵢ))
+collision_cross_section_ice_liquid(regimes, Dᵢ, Dₗ) =
+    evalpoly(Dₗ, collision_cross_section_ice_liquid_coeffs(regimes, Dᵢ))
 
 """
-    volumetric_collision_rate_integrand(velocity_params, particles, ρₐ)
+    volumetric_collision_rate_integrand(regimes, ρₐ)
 
-Return a function that computes the volumetric collision rate integrand for ice-liquid collisions [m³/s].
+Return the volumetric collision rate `∂ₜV(Dᵢ, Dₗ)` [m³/s] of an ice particle and a drop, as a function of their diameters [m].
 
-The returned function takes ice and liquid particle diameters as arguments.
+The rate is `E K |vᵢ - vₗ|` with
+
+- `E`: collision efficiency, which is 1,
+- `K`: cross section `π (rᵢ + Dₗ/2)²` [m²], where `rᵢ` is the radius of a circle with the projected area of the ice particle,
+- `vᵢ`, `vₗ`: terminal velocities of the ice particle and of the drop [m/s].
+
+The rate times both size distributions is the integrand of the collected number, see [`collected_liquid`](@ref).
 
 # Arguments
-- `velocity_params`: velocity parameterization, e.g. [`CMP.Chen2022VelType`](@ref)
-- `particles`: [`P3Particles`](@ref)
+- `regimes`: [`IceSizeRegimes`](@ref), whose particle has the terminal velocity laws of the ice and of rain.
+  Cloud droplets also fall with the law of rain.
 - `ρₐ`: air density [kg/m³]
-
-# Returns
-A [`VolumetricCollisionRate`](@ref), a function `(D_ice, D_liq) -> E * K * |vᵢ - vₗ|` where:
-- `D_ice` and `D_liq` are the (maximum) diameters of the ice and liquid particles
-- `E` is the collision efficiency
-- `K` is the collision cross section
-- `vᵢ` and `vₗ` are the terminal velocities of ice and liquid particles
-
-Note that `E`, `K`, `vᵢ` and `vₗ` are all, in general, functions of `D_ice` and `D_liq`.
-
-This function is a component of integrals like
-
-```math
-∫ ∫ E * K * |vᵢ - vₗ| * N'_i * N'_l dD_i dD_l
-```
 """
-function volumetric_collision_rate_integrand(velocity_params, particles, ρₐ)
-    v_ice = ice_particle_terminal_velocity(velocity_params, particles, ρₐ)
-    v_liq = CO.particle_terminal_velocity(velocity_params.rain, ρₐ)
-    return VolumetricCollisionRate(particles, v_ice, v_liq)
+function volumetric_collision_rate_integrand(regimes, ρₐ)
+    v_ice = ice_particle_terminal_velocity(regimes, ρₐ)
+    v_liq = CO.particle_terminal_velocity(regimes.particle.law.terminal_velocity.rain, ρₐ)
+    return VolumetricCollisionRate(regimes, v_ice, v_liq)
 end
 
 """
-    VolumetricCollisionRate(particles, v_i, v_l)
+    VolumetricCollisionRate(regimes, v_i, v_l)
 
 The volumetric collision rate `(D_ice, D_liq) -> E * K * |vᵢ - vₗ|` [m³/s] of ice-liquid collisions.
 
 See [`volumetric_collision_rate_integrand`](@ref).
 
 # Fields
-- `particles`: [`P3Particles`](@ref)
+- `regimes`: [`IceSizeRegimes`](@ref)
 - `v_i`, `v_l`: ice and liquid terminal velocity functions [m/s]
 """
 struct VolumetricCollisionRate{P, VI, VL} <: Function
-    particles::P
+    regimes::P
     v_i::VI
     v_l::VL
 end
 function (∂ₜV::VolumetricCollisionRate)(D_ice::FT, D_liq::FT) where {FT}
-    E = FT(1)  # TODO - Make collision efficiency a function of Dᵢ and Dₗ
-    K = collision_cross_section_ice_liquid(∂ₜV.particles, D_ice, D_liq)
+    # TODO - Make the collision efficiency a function of Dᵢ and Dₗ,
+    # also in `liquid_collision_integrand` and in `particle_collection` of the tables, which assume E = 1
+    E = FT(1)
+    K = collision_cross_section_ice_liquid(∂ₜV.regimes, D_ice, D_liq)
     return E * K * abs(∂ₜV.v_i(D_ice) - ∂ₜV.v_l(D_liq))
 end
 
 """
-    compute_max_freeze_rate(aps, tps, velocity_params, particles, ρₐ, Tₐ)
+    freezing_heat_budget(aps, tps, ρₐ, T)
 
-Return a function `max_freeze_rate(Dᵢ)` of the maximum possible freezing rate [kg/s].
+Return the heat budget `(; heat_loss, heat_release)` of a wet particle with its surface at the freezing temperature `T_frz`.
 
-The rate is that of an ice particle of diameter `Dᵢ` [m]. It evaluates to `0` if `T ≥ T_freeze`.
-
-# Arguments
-- `aps`: [`CMP.AirProperties`](@ref)
-- `tps`: `TDP.ThermodynamicsParameters`
-- `velocity_params`: velocity parameterization, e.g. [`CMP.Chen2022VelType`](@ref)
-- `particles`: [`P3Particles`](@ref)
-- `ρₐ`: air density [kg/m³]
-- `Tₐ`: air temperature [K]
-
-This rate represents the thermodynamic upper limit to collisional freezing,
-which occurs when the heat transfer from the ice particle to the environment is
-balanced by the latent heat of fusion.
-
-From Eq (A7) in Musil (1970), [Musil1970](@cite).
-"""
-function compute_max_freeze_rate(aps, tps, velocity_params, particles, ρₐ, Tₐ)
-    (; heat, denom, T_frz) = max_freeze_rate_scalars(aps, tps, ρₐ, Tₐ)
-    v_term = ice_particle_terminal_velocity(velocity_params, particles, ρₐ)
-    F_v = CO.ventilation_factor(particles.params.vent, aps, v_term)
-    function max_freeze_rate(Dᵢ)
-        # fallback values typed by the promotion of the node and the captured particles
-        # (mixed plain/Dual under differentiation)
-        FT = UT.promote_typeof(Dᵢ, heat, denom)
-        Tₐ ≥ T_frz && return zero(FT)  # No collisional freezing above the freezing temperature
-        denom > 0 || return floatmax(FT)
-        return 2 * (π * Dᵢ) * F_v(Dᵢ) * heat / denom
-    end
-    return max_freeze_rate
-end
-
-"""
-    max_freeze_rate_scalars(aps, tps, ρₐ, Tₐ)
-
-Return the factors of the maximum freezing rate of [`compute_max_freeze_rate`](@ref) that do not depend on the particle.
-
-The maximum freezing rate of an ice particle of diameter `Dᵢ` is `2π Dᵢ F_v(Dᵢ) heat / denom`
-below the freezing temperature `T_frz` if `denom > 0`, and unbounded if `denom ≤ 0`.
+A particle of diameter `D` freezes at most the mass `D F_v(D) heat_loss / heat_release` [kg/s],
+Eq. (A7) in Musil (1970), [Musil1970](@cite), with the ventilation factor `F_v` of [`CO.ventilation_factor`](@ref).
+The air is taken as saturated with respect to ice, see [Collisions with liquid droplets](@ref P3-collisions).
 
 # Arguments
 - `aps`: [`CMP.AirProperties`](@ref)
 - `tps`: `TDP.ThermodynamicsParameters`
 - `ρₐ`: air density [kg/m³]
-- `Tₐ`: air temperature [K]
+- `T`: air temperature [K]
 
 # Returns
-A `NamedTuple` `(; heat, denom, T_frz)`, where:
-- `heat`: heat flux from the particle surface per unit capacity, by conduction and by vapor
-  diffusion [W/m]
-- `denom`: heat to remove per unit mass of collected liquid, which warms from `Tₐ` to the
-  surface temperature and freezes there [J/kg]; it is nonpositive for `T_frz - Tₐ ≥ L_f / cp_l
-  ≈ 80 K`, where every collected droplet freezes
-- `T_frz`: freezing temperature [K]
+- `heat_loss`: heat that the particle loses to the air by conduction and by vapor diffusion, per unit of `D F_v(D)` [W/m].
+  It is zero at and above `T_frz`.
+- `heat_release`: heat of fusion of one kilogram of liquid, less the heat that warms it from `T` to `T_frz` [J/kg].
+  It is zero where `T` is about 80 K or more below `T_frz`, because this warming then takes all of the heat of fusion.
 """
-@inline function max_freeze_rate_scalars(aps, tps, ρₐ, Tₐ)
+@inline function freezing_heat_budget(aps, tps, ρₐ, T)
     (; D_vapor, K_therm) = aps
-    cp_l = TDI.cp_l(tps)
     T_frz = TDI.T_freeze(tps)
-    Tₛ = T_frz  # the surface of the ice particle is assumed to be at the freezing temperature
-    Lᵥ = TDI.Lᵥ(tps, Tₛ)
-    L_f = TDI.Lf(tps, Tₛ)
-    ΔT = Tₛ - Tₐ  # temperature difference between the surface of the ice particle and the air
+    Lᵥ = TDI.Lᵥ(tps, T_frz)
+    L_f = TDI.Lf(tps, T_frz)
+    ΔT = T_frz - T  # temperature difference between the surface of the particle and the air
     Δρᵥ_sat =
-        ρₐ * (  # saturation vapor density difference between the surface of the ice particle and the air
-            TDI.p2q(tps, Tₛ, ρₐ, TDI.saturation_vapor_pressure_over_ice(tps, Tₛ)) -
-            TDI.p2q(tps, Tₐ, ρₐ, TDI.saturation_vapor_pressure_over_ice(tps, Tₐ))
+        ρₐ * (  # saturation vapor density difference between the surface of the particle and the air
+            TDI.p2q(tps, T_frz, ρₐ, TDI.saturation_vapor_pressure_over_ice(tps, T_frz)) -
+            TDI.p2q(tps, T, ρₐ, TDI.saturation_vapor_pressure_over_ice(tps, T))
         )
-    heat = K_therm * ΔT + Lᵥ * D_vapor * Δρᵥ_sat
-    denom = L_f - cp_l * ΔT
-    return (; heat, denom, T_frz)
+    heat_loss = 2 * (π * (K_therm * ΔT + Lᵥ * D_vapor * Δρᵥ_sat))  # `2π` would be a `Float64`
+    heat_release = L_f - TDI.cp_l(tps) * ΔT
+    return (; heat_loss = max(heat_loss, 0), heat_release = max(heat_release, 0))
 end
 
 """
-    compute_local_rime_density(velocity_params, particles, ρₐ, T)
+    compute_local_rime_density((; T_freeze, ρ_rim_local), regimes, ρₐ, T)
 
-Return a function `ρ′_rim(Dᵢ, Dₗ)` that computes the local rime density [kg/m³].
+Return the local rime density `ρ′_rim(Dᵢ, Dₗ)` [kg/m³] of an ice particle and a drop, as a function of their diameters [m].
 
-The arguments are the ice particle diameter `Dᵢ` [m] and the liquid particle diameter `Dₗ` [m].
+It is the [`CMP.LocalRimeDensity`](@ref) at the ratio
+
+    Rᵢ = 10⁶ Dₗ |vᵢ - vₗ| / (2 (T_freeze - T))
+
+of the impact of the drop, with its diameter in μm, to the degrees below freezing [μm m s⁻¹ °C⁻¹].
+`vᵢ` and `vₗ` are the terminal velocities of the ice particle and of the drop [m/s].
+At and above the freezing temperature, the density is that of solid ice.
+The function applies to all drops.
+Its assumptions are in the note on the local rime density of [Collisions with liquid droplets](@ref P3-collisions).
 
 # Arguments
-- `velocity_params`: velocity parameterization, e.g. [`CMP.Chen2022VelType`](@ref)
-- `particles`: [`P3Particles`](@ref)
+- `(; T_freeze, ρ_rim_local)`: the [`CMP.LiquidIceCollisions`](@ref),
+  with the freezing temperature [K] and the [`CMP.LocalRimeDensity`](@ref)
+- `regimes`: [`IceSizeRegimes`](@ref), whose particle has the terminal velocity laws of the ice and of rain
 - `ρₐ`: air density [kg/m³]
 - `T`: temperature [K]
-
-# Returns
-A function that computes the local rime density [kg/m³] using the equation:
-
-```math
-ρ'_{rim} = a + b R_i + c R_i^2
-```
-where
-```math
-R_i = -\\frac{ 10^6 ⋅ D_{liq} ⋅ |v_{liq} - v_{ice}| }{ 2 T_{sfc} }
-```
-and ``T_{sfc} < 0`` is the sub-zero surface temperature [°C], ``D_{liq}`` is the liquid
-particle diameter [m], ``v_{liq/ice}`` is the particle terminal velocity [m/s].
-With the ``10^6`` factor converting ``D_{liq}`` from [m] to [μm], the units of
-``R_i`` are [μm m s⁻¹ °C⁻¹]. The units of ``ρ'_{rim}`` are [kg/m³].
-
-We assume for simplicity that ``T_{sfc}`` equals ``T``, the ambient air temperature.
-For real graupel, ``T_{sfc}`` is slightly higher than ``T`` due to latent heat release
-of freezing liquid particles onto the ice particle. Morrison & Milbrandt (2013)
-found little sensitivity to "realistic" increases in ``T_{sfc}``.
-
-See also [`LocalRimeDensity`](@ref CloudMicrophysics.Parameters.LocalRimeDensity).
-
-# Extended help
-
- Implementation follows Cober and List (1993), Eq. 16 and 17.
- The range of the calculation extends to ``R_i ≤ 12``, as in the
- [P3 Fortran code](https://github.com/P3-microphysics/P3-microphysics/blob/v5.3.15/src/microphy_p3.f90#L3197-L3206),
- with the density of solid ice, ``ρ_ice = 916.7 kg/m^3``, at the upper limit, where the Fortran code has ``900 kg/m^3``.
- At and above ``T_{sfc} = 0``, the local rime density is ``ρ_ice``.
-
- Note that Morrison & Milbrandt (2015) [MorrisonMilbrandt2015](@cite) only uses this
- parameterization for collisions with cloud droplets.
- For rain drops, they use a value near the solid bulk ice density, ``ρ^* = 900 kg/m^3``.
- We do not consider this distinction, and use this parameterization for all liquid particles.
 """
-function compute_local_rime_density(velocity_params, particles, ρₐ, T)
-    (; T_freeze, ρ_rim_local) = particles.params
+function compute_local_rime_density((; T_freeze, ρ_rim_local), regimes, ρₐ, T)
     T°C = T - T_freeze  # Convert to °C
 
-    v_ice = ice_particle_terminal_velocity(velocity_params, particles, ρₐ)
-    v_liq = CO.particle_terminal_velocity(velocity_params.rain, ρₐ)
+    v_ice = ice_particle_terminal_velocity(regimes, ρₐ)
+    v_liq = CO.particle_terminal_velocity(regimes.particle.law.terminal_velocity.rain, ρₐ)
     return CollisionRimeDensity(ρ_rim_local, T°C, v_ice, v_liq)
 end
 
@@ -243,7 +163,7 @@ end
 Return the local rime density [kg/m³] of a collision at the fall-speed difference `Δv`.
 
 # Arguments
-- `ρ′`: [`CollisionRimeDensity`](@ref)
+- `ρ′`: `CollisionRimeDensity`
 - `Δv`: fall-speed difference `|vᵢ - vₗ|` [m/s]
 - `Dₗ`: drop diameter [m]
 """
@@ -257,83 +177,78 @@ end
 
 
 """
-    get_liquid_integrals(n, ∂ₜV, m_liq, ρ′_rim, liq_bounds, quad)
+    get_liquid_integrals(N′, ∂ₜV, m_liq, ρ′_rim, liq_bounds, quad)
 
-Return a function `liquid_integrals(Dᵢ)` of the liquid particle integrals at ice diameter `Dᵢ`.
+Return the function `liquid_integrals(Dᵢ)` of the rates at which one ice particle of diameter `Dᵢ` collects liquid.
 
-For a [`VolumetricCollisionRate`](@ref) and a [`CollisionRimeDensity`](@ref), the integrals are split at the
-fall-speed crossing, see [`crossing_integral_bounds`](@ref).
+It returns an `SVector` of the collected number [1/s], the collected mass [kg/s] and the collected rime volume [m³/s].
+For a `VolumetricCollisionRate` and a `CollisionRimeDensity`, the integrals are split at the fall-speed crossing,
+see `crossing_integral_bounds`.
 
 # Arguments
-- `n`: liquid particle size distribution function `n(D)`
+- `N′`: liquid particle size distribution function `N′(D)`
 - `∂ₜV`: volumetric collision rate integrand function `∂ₜV(Dᵢ, D)`
 - `m_liq`: liquid particle mass function `m_liq(D)`
 - `ρ′_rim`: local rime density function `ρ′_rim(Dᵢ, D)`
 - `liq_bounds`: integration bounds for liquid particles
 - `quad`: quadrature rule, a `QuadratureRule`
-
-# Notes
-The function `liquid_integrals(Dᵢ)` returns a tuple `(∂ₜN_col, ∂ₜM_col, ∂ₜB_col)`
-    of collision rates at `Dᵢ`, where:
-- `∂ₜN_col`: number collision rate [1/s]
-- `∂ₜM_col`: mass collision rate [kg/s]
-- `∂ₜB_col`: rime volume collision rate [m³/s]
 """
-@inline function get_liquid_integrals(n, ∂ₜV, m_liq, ρ′_rim, liq_bounds, quad)
+@inline function get_liquid_integrals(N′, ∂ₜV, m_liq, ρ′_rim, liq_bounds, quad)
     function liquid_integrals(Dᵢ)
         integrand = D -> begin
-            ∂ₜN = ∂ₜV(Dᵢ, D) * n(D)
-            ∂ₜM = ∂ₜN * m_liq(D)
-            ∂ₜB = ∂ₜM / ρ′_rim(Dᵢ, D)
-            return SA.SVector((∂ₜN, ∂ₜM, ∂ₜB))
+            ∂ₜN = ∂ₜV(Dᵢ, D) * N′(D)
+            ∂ₜm = ∂ₜN * m_liq(D)
+            ∂ₜB = ∂ₜm / ρ′_rim(Dᵢ, D)
+            return SA.SVector((∂ₜN, ∂ₜm, ∂ₜB))
         end
-        (∂ₜN_col, ∂ₜM_col, ∂ₜB_col) = integrate(integrand, liq_bounds, quad)
-        return ∂ₜN_col, ∂ₜM_col, ∂ₜB_col
+        return integrate(integrand, liq_bounds, quad)
     end
     return liquid_integrals
 end
 @inline function get_liquid_integrals(
-    n, ∂ₜV::VolumetricCollisionRate, m_liq, ρ′_rim::CollisionRimeDensity, liq_bounds, quad,
+    N′, ∂ₜV::VolumetricCollisionRate, m_liq, ρ′_rim::CollisionRimeDensity, liq_bounds, quad,
 )
     function liquid_integrals(Dᵢ)
         v_i_at_Dᵢ = ∂ₜV.v_i(Dᵢ)
-        coeffs = collision_cross_section_ice_liquid_coeffs(∂ₜV.particles, Dᵢ)
-        integrand = liquid_collision_integrand(n, ∂ₜV.v_l, m_liq, ρ′_rim, v_i_at_Dᵢ, coeffs)
+        coeffs = collision_cross_section_ice_liquid_coeffs(∂ₜV.regimes, Dᵢ)
+        integrand = liquid_collision_integrand(N′, ∂ₜV.v_l, m_liq, ρ′_rim, v_i_at_Dᵢ, coeffs)
         bounds = crossing_integral_bounds(liq_bounds, ∂ₜV.v_l, v_i_at_Dᵢ)
-        (∂ₜN_col, ∂ₜM_col, ∂ₜB_col) = integrate(integrand, bounds, quad)
-        return ∂ₜN_col, ∂ₜM_col, ∂ₜB_col
+        return integrate(integrand, bounds, quad)
     end
     return liquid_integrals
 end
 
 """
-    liquid_collision_integrand(n, v_l, m_liq, ρ′_rim, v_i_at_Dᵢ, coeffs)
+    liquid_collision_integrand(N′, v_l, m_liq, ρ′_rim, v_i_at_Dᵢ, coeffs)
 
-Return the integrand `D -> (∂ₜN, ∂ₜM, ∂ₜB)` of [`get_liquid_integrals`](@ref) at one ice diameter.
+Return the integrand `D -> (∂ₜN, ∂ₜm, ∂ₜB)` of `get_liquid_integrals` at one ice diameter.
 
 # Arguments
-- `n`: liquid particle size distribution function `n(D)`
+- `N′`: liquid particle size distribution function `N′(D)`
 - `v_l`: liquid terminal velocity function [m/s]
 - `m_liq`: liquid particle mass function `m_liq(D)`
-- `ρ′_rim`: local rime density, a [`CollisionRimeDensity`](@ref)
+- `ρ′_rim`: local rime density, a `CollisionRimeDensity`
 - `v_i_at_Dᵢ`: terminal velocity of the ice particle [m/s]
-- `coeffs`: cross-section coefficients from [`collision_cross_section_ice_liquid_coeffs`](@ref)
+- `coeffs`: cross-section coefficients from `collision_cross_section_ice_liquid_coeffs`
 """
-@inline function liquid_collision_integrand(n, v_l, m_liq, ρ′_rim, v_i_at_Dᵢ, coeffs)
+@inline function liquid_collision_integrand(N′, v_l, m_liq, ρ′_rim, v_i_at_Dᵢ, coeffs)
     return D -> begin
         Δv = abs(v_i_at_Dᵢ - v_l(D))
         ∂ₜV = evalpoly(D, coeffs) * Δv  # E = 1, as in `VolumetricCollisionRate`
-        ∂ₜN = ∂ₜV * n(D)
-        ∂ₜM = ∂ₜN * m_liq(D)
-        ∂ₜB = ∂ₜM / rime_density_at(ρ′_rim, Δv, D)
-        return SA.SVector((∂ₜN, ∂ₜM, ∂ₜB))
+        ∂ₜN = ∂ₜV * N′(D)
+        ∂ₜm = ∂ₜN * m_liq(D)
+        ∂ₜB = ∂ₜm / rime_density_at(ρ′_rim, Δv, D)
+        return SA.SVector((∂ₜN, ∂ₜm, ∂ₜB))
     end
 end
 
 """
     crossover_diameter(v_target, v_l, D_min, D_max)
 
-Find the diameter `D` in `[D_min, D_max]` where `v_l(D) = v_target`
+Return the diameter `D` in `[D_min, D_max]` [m] at which a drop has the terminal velocity `v_l(D) = v_target` [m/s].
+
+If all drops in this range are faster or all are slower than `v_target`,
+the result is the end of the range with the nearer velocity.
 """
 function crossover_diameter(v_target, v_l::F, D_min, D_max) where {F}
     FT = float(promote_type(typeof(v_target), typeof(D_min), typeof(D_max)))
@@ -349,249 +264,189 @@ end
 """
     crossing_integral_bounds((D_min, D_max), v_l, v_i_at_Dᵢ)
 
-Return the liquid integration bounds `(D_min, D*, D_max)` split at the fall-speed crossing `D*`.
+Return the bounds `(D_min, D*, D_max)` [m] of an integral over the drops, split at the fall-speed crossing `D*`.
 
-At `D*` a drop falls as fast as the ice particle, `v_l(D*) = v_i_at_Dᵢ`, and `|v_i_at_Dᵢ - v_l(D)|` is
-not smooth.
+At `D*`, a drop falls as fast as the ice particle, `v_l(D*) = v_i_at_Dᵢ`, so `|v_i_at_Dᵢ - v_l(D)|` is not smooth there.
+Without a crossing, `D*` is at one of the ends, and one of the two intervals is empty.
 """
 @inline function crossing_integral_bounds((D_min, D_max), v_l, v_i_at_Dᵢ)
     Dstar = crossover_diameter(v_i_at_Dᵢ, v_l, D_min, D_max)
-    return (D_min, clamp(Dstar, D_min, D_max), D_max)
+    return promote(D_min, clamp(Dstar, D_min, D_max), D_max)
 end
 
 """
-    ∫liquid_ice_collisions(
-        n_i, ∂ₜM_max, cloud_integrals, rain_integrals, ice_bounds, quad,
-    )
+    collected_liquid(collisions, d_c, d_r, d_i, ρₐ, T, method)
 
-Computes the bulk collision rate integrands between ice and liquid particles.
+Return the rates `(; cloud, rain)` at which the ice collects cloud droplets and raindrops.
 
-# Arguments
-- `n_i`: ice particle size distribution function n_i(D)
-- `∂ₜM_max`: maximum freezing rate function ∂ₜM_max(Dᵢ)
-- `cloud_integrals`: inner liquid integrals for cloud particles, e.g. from [`get_liquid_integrals`](@ref)
-- `rain_integrals`: inner liquid integrals for rain particles, e.g. from [`get_liquid_integrals`](@ref)
-- `ice_bounds`: integration bounds for ice particles, from [`integral_bounds`](@ref)
-- `quad`: quadrature rule, a `QuadratureRule`
-
-# Returns
-A 9-element vector of integrated rates,
-`(QCFRZ, QCSHD, NCCOL, QRFRZ, QRSHD, NRCOL, ∫M_col, BCCOL, BRCOL)`;
-see the method below for the definition of each entry.
-"""
-@inline function ∫liquid_ice_collisions(
-    n_i, ∂ₜM_max, cloud_integrals, rain_integrals, ice_bounds, quad,
-)
-    function liquid_ice_collisions_integrands(Dᵢ)
-        # Inner integrals over liquid particle diameters
-        ∂ₜN_c_col, ∂ₜM_c_col, ∂ₜB_c_col = cloud_integrals(Dᵢ)
-        ∂ₜN_r_col, ∂ₜM_r_col, ∂ₜB_r_col = rain_integrals(Dᵢ)
-
-        # Partition the mass collisions between freezing and shedding
-        ∂ₜM_col = ∂ₜM_c_col + ∂ₜM_r_col  # [kg / s]
-
-        ∂ₜM_frz = min(∂ₜM_col, ∂ₜM_max(Dᵢ))
-        f_frz = ∂ₜM_col ≥ floatmin(typeof(∂ₜM_col)) ? ∂ₜM_frz / ∂ₜM_col : zero(∂ₜM_frz)
-
-        n = n_i(Dᵢ)
-        # Integrating over `Dᵢ` gives another unit of `[m]`, so `[X / s / m]` --> `[X / s]`
-        # ∂ₜX = ∫ ∂ₜX(Dᵢ) nᵢ(Dᵢ) dDᵢ
-        return SA.SVector((
-            n * ∂ₜM_c_col * f_frz,        # QCFRZ
-            n * ∂ₜM_c_col * (1 - f_frz),  # QCSHD
-            n * ∂ₜN_c_col,                # NCCOL
-            n * ∂ₜM_r_col * f_frz,        # QRFRZ
-            n * ∂ₜM_r_col * (1 - f_frz),  # QRSHD
-            n * ∂ₜN_r_col,                # NRCOL
-            n * ∂ₜM_col,                  # ∫M_col,      total collision rate
-            n * ∂ₜB_c_col * f_frz,        # BCCOL,       ∂ₜB_rim source
-            n * ∂ₜB_r_col * f_frz,        # BRCOL,       ∂ₜB_rim source
-        ))
-    end
-    return integrate(liquid_ice_collisions_integrands, ice_bounds, quad)
-end
-
-"""
-    ∫liquid_ice_collisions(
-        psd_c, psd_r, aps, tps, vel, m_liq, state,
-        L_c, N_c, L_r, N_r, ρₐ, T,
-    )
-
-Compute key liquid-ice collision rates and quantities. Used by [`bulk_liquid_ice_collision_sources`](@ref).
+The rates of each species are a `NamedTuple` of
+- `∂ₜN_col`: collected number [1/m³/s],
+- `∂ₜL_col`: collected mass [kg/m³/s],
+- `∂ₜB_col`: volume of the collected mass at its local rime density [m³/m³/s].
 
 # Arguments
-- `psd_c`: [`CMP.CloudParticlePDF_SB2006`](@ref)
-- `psd_r`: [`CMP.RainParticlePDF_SB2006`](@ref)
-- `aps`: [`CMP.AirProperties`](@ref)
-- `tps`: `TDP.ThermodynamicsParameters`
-- `vel`: velocity parameterization, e.g. [`CMP.Chen2022VelType`](@ref)
-- `m_liq`: liquid particle mass function `m_liq(D)`
-- `state`: [`P3State`](@ref)
-- `L_c`: cloud liquid water content [kg/m³]
-- `N_c`: cloud liquid water number concentration [1/m³]
-- `L_r`: rain water content [kg/m³]
-- `N_r`: rain number concentration [1/m³]
+- `collisions`: [`CMP.LiquidIceCollisions`](@ref)
+- `d_c`, `d_r`, `d_i`: size distributions of the cloud droplets, the raindrops and the ice, [`SD.SizeDistribution`](@ref).
+  That of the ice is built with `method`.
 - `ρₐ`: air density [kg/m³]
 - `T`: temperature [K]
-
-# Returns
-A tuple `(QCFRZ, QCSHD, NCCOL, QRFRZ, QRSHD, NRCOL, ∫M_col, BCCOL, BRCOL)`, where:
-1. `QCFRZ` - Cloud mass collision rate due to freezing [kg/s]
-2. `QCSHD` - Cloud mass collision rate due to shedding [kg/s]
-3. `NCCOL` - Cloud number collision rate [1/s]
-4. `QRFRZ` - Rain mass collision rate due to freezing [kg/s]
-5. `QRSHD` - Rain mass collision rate due to shedding [kg/s]
-6. `NRCOL` - Rain number collision rate [1/s]
-7. `∫M_col` - Total collision rate [kg/s]
-8. `BCCOL` - Cloud rime volume source [m³/m³/s]
-9. `BRCOL` - Rain rime volume source [m³/m³/s]
+- `method`: how the integrals are evaluated, a `QuadratureRule` or [`P3Tables`](@ref)
 """
-@inline function ∫liquid_ice_collisions(
-    psd_c, psd_r, aps, tps, vel, m_liq, state,
-    L_c, N_c, L_r, N_r, ρₐ, T,
-)
-    FT = eltype(state)
-    (; particles, integration, dist) = state
-
-    # Particle size distributions
-    n_c = DT.size_distribution(psd_c, L_c / ρₐ, ρₐ, N_c)  # n_c(Dₗ)
-    n_r = DT.size_distribution(psd_r, L_r / ρₐ, ρₐ, N_r)  # n_r(Dₗ)
-    n_i = DT.size_distribution(dist)                      # n_i(Dᵢ)
-
-    p = liquid_ice_collision_quantile(FT)
-    ice_bounds = velocity_integral_bounds(particles, dist, ice_particle_terminal_velocity(vel, particles, ρₐ); p)
-    bounds_c = CM2.get_size_distribution_bounds(psd_c, L_c / ρₐ, ρₐ, N_c, p)
-    bounds_r = CM2.get_size_distribution_bounds(psd_r, L_r / ρₐ, ρₐ, N_r, p)
-
-    # Integrand components
+@inline function collected_liquid(collisions, d_c, d_r, d_i, ρₐ, T, rule::QuadratureRule)
+    regimes = size_regimes(d_i.particle)
+    N′_i = SD.size_distribution(d_i)  # N′_i(Dᵢ)
     # NOTE: We assume collision efficiency, shape (spherical), and terminal velocity is the
     #   same for cloud and precipitating liquid particles ⟹ same volumetric collision rate, ∂ₜV
-    ∂ₜV = volumetric_collision_rate_integrand(vel, particles, ρₐ)  # ∂ₜV(Dᵢ, Dₗ)
-    ρ′_rim = compute_local_rime_density(vel, particles, ρₐ, T)  # ρ′_rim(Dᵢ, Dₗ)
-    ∂ₜM_max = compute_max_freeze_rate(aps, tps, vel, particles, ρₐ, T)  # ∂ₜM_max(Dᵢ)
-
-    cloud_integrals = get_liquid_integrals(n_c, ∂ₜV, m_liq, ρ′_rim, bounds_c, integration)  # (∂ₜN_c_col, ∂ₜM_c_col, ∂ₜB_c_col)
-    rain_integrals = get_liquid_integrals(n_r, ∂ₜV, m_liq, ρ′_rim, bounds_r, integration)  # (∂ₜN_r_col, ∂ₜM_r_col, ∂ₜB_r_col)
-
-    # Split the ice integral at the wet-growth onset diameters, where the freeze-shed partition is not smooth
-    D_wet = wet_growth_onset_diameters(cloud_integrals, rain_integrals, ∂ₜM_max, first(ice_bounds), last(ice_bounds))
-    ice_bounds = insert_breakpoints(ice_bounds, D_wet)
-
-    return ∫liquid_ice_collisions(n_i, ∂ₜM_max, cloud_integrals, rain_integrals, ice_bounds, integration)
+    ∂ₜV = volumetric_collision_rate_integrand(regimes, ρₐ)  # ∂ₜV(Dᵢ, Dₗ)
+    ρ′_rim = compute_local_rime_density(collisions, regimes, ρₐ, T)  # ρ′_rim(Dᵢ, Dₗ)
+    p = liquid_ice_collision_quantile(eltype(regimes))
+    ice_bounds = velocity_integral_bounds(regimes, d_i, ∂ₜV.v_i; p)
+    # The rates at which the ice collects the liquid with the size distribution `d`
+    function collected(d)
+        m_l(D) = SD.particle_mass(d.particle, D)
+        liquid_integrals =
+            get_liquid_integrals(SD.size_distribution(d), ∂ₜV, m_l, ρ′_rim, SD.diameter_bounds(d, p), rule)
+        (∂ₜN_col, ∂ₜL_col, ∂ₜB_col) = integrate(Dᵢ -> N′_i(Dᵢ) * liquid_integrals(Dᵢ), ice_bounds, rule)
+        return (; ∂ₜN_col, ∂ₜL_col, ∂ₜB_col)
+    end
+    return (; cloud = collected(d_c), rain = collected(d_r))
 end
 
 """
     liquid_ice_collision_quantile(FT)
 
-Return the quantile `p` of the size distributions at which the liquid-ice collision integrals are cut.
+Return the fraction `p` of the particles that the collision integrals leave out at each end of a size distribution.
 
-The integrals extend from the quantile `p` to the quantile `1 - p` of the ice, cloud and rain size
-distributions, see [`integral_bounds`](@ref).
+The bounds follow from `p` with [`velocity_integral_bounds`](@ref) for the ice,
+and with [`SD.diameter_bounds`](@ref) for the cloud droplets and the raindrops.
 """
-liquid_ice_collision_quantile(::Type{FT}) where {FT} = FT(1e-5)
+liquid_ice_collision_quantile(::Type{FT}) where {FT} = UT.real_float_type(FT)(1e-5)
 
 """
-    wet_growth_onset_diameters(cloud_integrals, rain_integrals, ∂ₜM_max, D_lo, D_hi)
+    frozen_fractions(∂ₜL_col_c, ∂ₜL_col_r, V_i, Ñ_i, V_drop, Ñ_r, (; heat_loss, heat_release))
 
-Return the two ice diameters in `[D_lo, D_hi]` at which the collected liquid mass rate equals `∂ₜM_max`.
+Return the fractions `(; cloud, rain)` of the collected cloud water and rain that freeze.
 
-The collected rate is the sum of the mass rates of `cloud_integrals` and `rain_integrals`, see
-[`get_liquid_integrals`](@ref). The crossings are found by [`CloudMicrophysics.Utilities.find_zeros`](@ref) on a
-log-spaced grid, and an absent crossing is returned as `D_lo`.
+The heat loss to the air limits the freezing.
+The ice freezes at most the rate `C_i = V_i heat_loss / heat_release` [kg/m³/s],
+and the raindrops freeze at most the rate `C_r = Ñ_r V_drop heat_loss / heat_release` [kg/m³/s].
+The wetness of the ice is the ratio of the mass that it collects to the mass that it can freeze.
+It differs for the cloud droplets, `W_c`, and the raindrops, `W_r`:
+
+    W_c = (∂ₜL_col_c + ∂ₜL_col_r / (1 + ∂ₜL_col_r / C_r)) / C_i
+    W_r = ∂ₜL_col_c / C_i + ∂ₜL_col_r / (C_i + Ñ_i C_r / Ñ_r)
+
+    cloud = 1 / (1 + W_c^4)^(1/4)
+    rain = 1 / ((1 + W_r^4)^(1/4) + ∂ₜL_col_r / C_r)
+
+[Collisions with liquid droplets](@ref P3-collisions) explains these equations.
+Nothing freezes for `heat_loss = 0`, and everything freezes for `heat_release = 0`.
+
+# Arguments
+- `∂ₜL_col_c`, `∂ₜL_col_r`: collected cloud water and rain [kg/m³/s]
+- `V_i`: ventilation integral of the ice [1/m²], see [`ice_ventilation_integral`](@ref)
+- `V_drop`: ventilation integral per raindrop [m], the product `D_eq F̄_v` of `Microphysics2M.rain_ventilation`
+- `Ñ_i`, `Ñ_r`: numbers of the size distributions of the ice and of the raindrops [1/m³]
+- `(; heat_loss, heat_release)`: heat budget of [`freezing_heat_budget`](@ref)
 """
-function wet_growth_onset_diameters(cloud_integrals, rain_integrals, ∂ₜM_max, D_lo, D_hi)
-    # The onset diameters enter as breakpoints only, so the search drops the dual partials
-    excess_mass_rate(D) = FD.value(cloud_integrals(D)[2] + rain_integrals(D)[2] - ∂ₜM_max(D))
-    D_lo, D_hi = FD.value(D_lo), FD.value(D_hi)
-    FT = typeof(D_lo)
-    # Scan 16 log-spaced diameters and refine each sign change by three regula falsi steps
-    (; roots, n_found) = UT.find_zeros(
-        l -> excess_mass_rate(exp(l)), RS.RegulaFalsiMethod, log(D_lo), log(D_hi),
-        Val(16), Val(2), FixedIterations{FT}(), 3,
+@inline function frozen_fractions(∂ₜL_col_c, ∂ₜL_col_r, V_i, Ñ_i, V_drop, Ñ_r, (; heat_loss, heat_release))
+    # The terms of the equations are multiplied by `heat_loss` [W/m], because `C_i` and `C_r` can be zero or infinite:
+    # in_drops = heat_loss ∂ₜL_col_r / C_r,  on_ice_c = heat_loss W_c,  on_ice_r = heat_loss W_r
+    in_drops = heat_release * UT.guarded_quotient(∂ₜL_col_r, Ñ_r * V_drop)
+    ∂ₜL_frz_dry = ∂ₜL_col_r * UT.guarded_quotient(heat_loss, heat_loss + in_drops)  # rain that would freeze in dry growth
+    on_ice_c = heat_release * UT.guarded_quotient(∂ₜL_col_c + ∂ₜL_frz_dry, V_i)
+    on_ice_r = heat_release * (UT.guarded_quotient(∂ₜL_col_c, V_i) + UT.guarded_quotient(∂ₜL_col_r, V_i + Ñ_i * V_drop))
+    return (;
+        cloud = UT.guarded_quotient(heat_loss, UT.smooth_maximum(heat_loss, on_ice_c)),
+        rain = UT.guarded_quotient(heat_loss, UT.smooth_maximum(heat_loss, on_ice_r) + in_drops),
     )
-    return ntuple(i -> i ≤ n_found ? exp(roots[i]) : D_lo, Val(2))
 end
 
 """
     bulk_liquid_ice_collision_sources(
-        psd_c, psd_r, aps, tps, vel, state,
-        L_c, N_c, L_r, N_r, ρₐ, T,
+        processes, d_c, d_r, d_i, aps, tps, ρₐ, T, method,
+        V_i = ice_ventilation_integral(processes.ice_ventilation, d_i, aps, ρₐ, method),
     )
 
-Computes the bulk rates for ice and liquid particle collisions.
+Compute the bulk rates of the collisions of ice with cloud droplets and raindrops.
+
+The processes are riming, shedding and densification, see [Collisions with liquid droplets](@ref P3-collisions).
 
 # Arguments
-- `psd_c`: a [`CMP.CloudParticlePDF_SB2006`](@ref)
-- `psd_r`: a [`CMP.RainParticlePDF_SB2006`](@ref)
+- `processes`: [`CMP.Microphysics2MProcesses`](@ref) with P3 ice.
+  The function uses its fields `liquid_ice_collisions` and `ice_ventilation`,
+  and `evaporation` for the ventilation of the raindrops.
+- `d_c`, `d_r`, `d_i`: size distributions of the cloud droplets, the raindrops and the ice, [`SD.SizeDistribution`](@ref).
+  That of the ice is built with `method`.
 - `aps`: [`CMP.AirProperties`](@ref)
 - `tps`: thermodynamics parameters
-- `vel`: the velocity parameterization, e.g. [`CMP.Chen2022VelType`](@ref)
-- `state`: [`P3State`](@ref)
-- `L_c`: cloud liquid water content [kg/m³]
-- `N_c`: cloud liquid water number concentration [1/m³]
-- `L_r`: rain water content [kg/m³]
-- `N_r`: rain number concentration [1/m³]
 - `ρₐ`: air density [kg/m³]
 - `T`: temperature [K]
+- `method`: how the integrals are evaluated, a `QuadratureRule` or [`P3Tables`](@ref)
+- `V_i`: ventilation integral of the ice [1/m²], evaluated if it is not given
 
 # Returns
-A `NamedTuple` of `(; ∂ₜq_c, ∂ₜq_r, ∂ₜN_c, ∂ₜN_r, ∂ₜL_rim, ∂ₜL_ice, ∂ₜB_rim)`, where:
-1. `∂ₜq_c`: cloud liquid water content tendency [kg/kg/s]
-2. `∂ₜq_r`: rain water content tendency [kg/kg/s]
-3. `∂ₜN_c`: cloud number concentration tendency [1/m³/s]
-4. `∂ₜN_r`: rain number concentration tendency [1/m³/s]
-5. `∂ₜL_rim`: riming mass tendency [kg/m³/s]
-6. `∂ₜL_ice`: ice water content tendency [kg/m³/s]
-7. `∂ₜB_rim`: rime volume tendency [m³/m³/s]
+A `NamedTuple` of the rates of change of masses `L` [kg/m³/s], numbers `N` [1/m³/s] and the rime volume `B_rim` [m³/m³/s].
+A loss is negative, and the number of ice particles does not change.
+- `∂ₜL_c`, `∂ₜL_r`, `∂ₜN_c`, `∂ₜN_r`, `∂ₜL_rim`, `∂ₜL_ice`, `∂ₜB_rim`: sums over the processes.
+- `∂ₜL_c_riming`, `∂ₜL_r_riming`, `∂ₜN_r_riming`: cloud water and raindrops that freeze on the ice.
+- `∂ₜB_rim_riming_c`, `∂ₜB_rim_riming_r`: rime volume from the cloud water and from the rain.
+- `∂ₜL_r_shedding`, `∂ₜN_r_shedding`: raindrops from the collected cloud water that does not freeze.
+- `∂ₜL_rim_densification`, `∂ₜB_rim_densification`: densification of the rime in wet growth.
 """
 @inline function bulk_liquid_ice_collision_sources(
-    psd_c, psd_r, aps, tps, vel, state,
-    L_c, N_c, L_r, N_r, ρₐ, T,
+    processes, d_c, d_r, d_i, aps, tps, ρₐ, T, method,
+    V_i = ice_ventilation_integral(processes.ice_ventilation, d_i, aps, ρₐ, method),
 )
-    FT = promote_type(eltype(state), UT.promote_typeof(L_c, N_c, L_r, N_r, ρₐ, T))
-    (; τ_wet, ρ_i) = state.particles.params
-    D_shd = FT(1e-3) # 1mm  # TODO: Externalize this parameter
+    (; evaporation, liquid_ice_collisions) = processes
+    (; τ_wet) = liquid_ice_collisions
+    (; ρ_i) = d_i.particle.law
+    D_shd = oftype(ρ_i, 1e-3) # 1mm  # TODO: Externalize this parameter
 
-    ρw = psd_c.ρw
-    m_liq(Dₗ) = ρw * CO.volume_sphere_D(Dₗ)
+    collected = collected_liquid(liquid_ice_collisions, d_c, d_r, d_i, ρₐ, T, method)
+    (∂ₜL_col_c, ∂ₜL_col_r) = (collected.cloud.∂ₜL_col, collected.rain.∂ₜL_col)
 
-    rates = ∫liquid_ice_collisions(
-        psd_c, psd_r, aps, tps, vel, m_liq, state,
-        L_c, N_c, L_r, N_r, ρₐ, T,
-    )
-    (QCFRZ, QCSHD, NCCOL, QRFRZ, QRSHD, NRCOL, ∫∂ₜM_col, BCCOL, BRCOL) = rates
+    (; D_eq, F̄_v) = CM2.rain_ventilation(evaporation, d_r, aps, ρₐ)
+    budget = freezing_heat_budget(aps, tps, ρₐ, T)
+    f_frz = frozen_fractions(∂ₜL_col_c, ∂ₜL_col_r, V_i, d_i.Ñ, D_eq * F̄_v, d_r.Ñ, budget)
 
-    freezing = T < TDI.T_freeze(tps)
+    # Riming: the collected cloud water and rain that freeze
+    ∂ₜL_c_riming = -f_frz.cloud * ∂ₜL_col_c
+    ∂ₜL_r_riming = -f_frz.rain * ∂ₜL_col_r
+    ∂ₜB_rim_riming_c = f_frz.cloud * collected.cloud.∂ₜB_col
+    ∂ₜB_rim_riming_r = f_frz.rain * collected.rain.∂ₜB_col
+    # The factor N / Ñ applies the loss of drops of the distribution to the drops of the state
+    ∂ₜN_r_riming = -f_frz.rain * collected.rain.∂ₜN_col * SD.number_ratio(d_r)
 
-    # The shed fraction drives the rime densification, which needs freezing
-    f_shd = ifelse(freezing, UT.guarded_quotient(QCSHD + QRSHD, ∫∂ₜM_col), zero(∫∂ₜM_col))
+    # Shedding: the cloud water that does not freeze becomes drops of 1 mm.
+    # The rain that does not freeze stays unchanged.
+    ∂ₜL_r_shedding = ∂ₜL_col_c + ∂ₜL_c_riming
+    ∂ₜN_r_shedding = ∂ₜL_r_shedding / SD.particle_mass(d_r.particle, D_shd)
 
-    # Shed cloud water, and the rain that wet growth does not freeze, become drops of 1 mm.
-    # Above freezing, the collected rain returns to rain unchanged: no drops are lost or added.
-    NRSHD = (QCSHD + ifelse(freezing, QRSHD, zero(QRSHD))) / m_liq(D_shd)
-    NRCOL = ifelse(freezing, NRCOL, zero(NRCOL))
+    # Densification of rime in wet growth, only below the freezing temperature:
+    # relax the rime mass and volume toward `(L, L / ρ_i)`
+    (; L) = d_i
+    (; F_rim, ρ_rim) = d_i.particle
+    # The rime volume at the rime density of the particle, which is limited.
+    # It differs from that of the state if the rime density of the state is outside the limits.
+    B_rim = UT.guarded_quotient(L * F_rim, ρ_rim)
+    f_wet = ifelse(UT.primal_value(T) < TDI.T_freeze(tps), 1 - f_frz.cloud, zero(f_frz.cloud))
+    ∂ₜL_rim_densification = f_wet * L * (1 - F_rim) / τ_wet
+    ∂ₜB_rim_densification = f_wet * (L / ρ_i - B_rim) / τ_wet
 
-    # Densification of rime: relax the prognostic `(L_rim, ρb_rim)` toward `(ρq_ice, ρq_ice / ρ_i)`
-    (; ρq_ice, ρb_rim) = state
-    (; F_rim) = state.particles
-    QIWET = f_shd * ρq_ice * (1 - F_rim) / τ_wet   # densification of rime mass
-    BIWET = f_shd * (ρq_ice / ρ_i - ρb_rim) / τ_wet  # densification of rime volume
+    # Liquid phase
+    ∂ₜL_c = -∂ₜL_col_c
+    ∂ₜL_r = ∂ₜL_r_riming + ∂ₜL_r_shedding
+    ∂ₜN_c = -collected.cloud.∂ₜN_col * SD.number_ratio(d_c)
+    ∂ₜN_r = ∂ₜN_r_riming + ∂ₜN_r_shedding
+    # Ice phase, whose number does not change
+    ∂ₜL_ice = -(∂ₜL_c_riming + ∂ₜL_r_riming)
+    ∂ₜL_rim = ∂ₜL_ice + ∂ₜL_rim_densification
+    ∂ₜB_rim = ∂ₜB_rim_riming_c + ∂ₜB_rim_riming_r + ∂ₜB_rim_densification
 
-    # Bulk rates
-    ## Liquid phase
-    ∂ₜq_c = (-QCFRZ - QCSHD) / ρₐ
-    ∂ₜq_r = (-QRFRZ + QCSHD) / ρₐ
-    # The collected droplets and drops are losses of the bounded distributions,
-    # applied to the droplets and drops of the state: ∂N/∂t = -(N / N̄) * NCOL
-    ∂ₜN_c = -NCCOL * max(N_c, zero(N_c)) / CM2.bounded_number(psd_c, L_c / ρₐ, ρₐ, N_c)
-    ∂ₜN_r = -NRCOL * max(N_r, zero(N_r)) / CM2.bounded_number(psd_r, L_r / ρₐ, ρₐ, N_r) + NRSHD
-    ## Ice phase
-    ∂ₜL_rim = QCFRZ + QRFRZ + QIWET
-    ∂ₜL_ice = QCFRZ + QRFRZ
-    # ∂ₜN_ice = 0
-    ∂ₜB_rim = BCCOL + BRCOL + BIWET
-
-    return @NamedTuple{∂ₜq_c::FT, ∂ₜq_r::FT, ∂ₜN_c::FT, ∂ₜN_r::FT, ∂ₜL_rim::FT, ∂ₜL_ice::FT, ∂ₜB_rim::FT}(
-        (∂ₜq_c, ∂ₜq_r, ∂ₜN_c, ∂ₜN_r, ∂ₜL_rim, ∂ₜL_ice, ∂ₜB_rim)
+    return (;
+        ∂ₜL_c, ∂ₜL_r, ∂ₜN_c, ∂ₜN_r, ∂ₜL_rim, ∂ₜL_ice, ∂ₜB_rim,
+        ∂ₜL_c_riming, ∂ₜL_r_riming, ∂ₜN_r_riming, ∂ₜB_rim_riming_c, ∂ₜB_rim_riming_r,
+        ∂ₜL_r_shedding, ∂ₜN_r_shedding, ∂ₜL_rim_densification, ∂ₜB_rim_densification,
     )
 end

@@ -246,34 +246,21 @@ name_map(::Type{LD2004}) = (;
     :density_liquid_water => :ρ_w,
     :threshold_smooth_transition_steepness => :k,
 )
-name_map(::Type{RainParticlePDF_SB2006}) = (;
-    :SB2006_raindrops_min_mass => :xr_min,
-    :SB2006_raindrops_max_mass => :xr_max,
-    :density_liquid_water => :ρw,
-    :SB2006_reference_air_density => :ρ0,
-)
-name_map(::Type{CloudParticlePDF_SB2006}) = (;
-    :SB2006_cloud_gamma_distribution_coeff_nu => :νc,
-    :SB2006_cloud_gamma_distribution_coeff_mu => :μc,
-    :SB2006_cloud_droplets_min_mass => :xc_min,
-    :SB2006_raindrops_min_mass => :xc_max,
-    :density_liquid_water => :ρw,
-)
 name_map(::Type{ParticleCategory}, ::Type{Rain}) = (;
-    :SB2006_raindrops_min_mass => :x_min,
-    :SB2006_raindrops_max_mass => :x_max,
+    :SB2006_raindrops_min_mass => :m_min,
+    :SB2006_raindrops_max_mass => :m_max,
     :density_liquid_water => :ρw,
 )
 name_map(::Type{ParticleCategory}, ::Type{CloudLiquid}) = (;
     :SB2006_cloud_gamma_distribution_coeff_nu => :νc,
     :SB2006_cloud_gamma_distribution_coeff_mu => :μc,
-    :SB2006_cloud_droplets_min_mass => :x_min,
-    :SB2006_raindrops_min_mass => :x_max,
+    :SB2006_cloud_droplets_min_mass => :m_min,
+    :SB2006_raindrops_min_mass => :m_max,
     :density_liquid_water => :ρw,
 )
 name_map(::Type{AcnvSB2006}) = (;
     :SB2006_collection_kernel_coeff_kcc => :kcc,
-    :SB2006_raindrops_min_mass => :x_star,
+    :SB2006_raindrops_min_mass => :m_star,
     :SB2006_reference_air_density => :ρ0,
     :SB2006_autoconversion_correcting_function_coeff_A => :A,
     :SB2006_autoconversion_correcting_function_coeff_a => :a,
@@ -289,9 +276,10 @@ name_map(::Type{SelfColSB2006}) = (;
     :SB2006_collection_kernel_coeff_krr => :krr,
     :SB2006_collection_kernel_coeff_kapparr => :κrr,
     Symbol("SB2006_raindrops_self-collection_coeff_d") => :d,
+    :SB2006_reference_air_density => :ρ0,
 )
 name_map(::Type{BreakupSB2006}) = (;
-    :SB2006_raindrops_equilibrium_mean_diameter => :Deq,
+    :SB2006_raindrops_equilibrium_mean_diameter => :D_br,
     :SB2006_raindrops_breakup_mean_diameter_threshold => :Dr_th,
     :SB2006_raindrops_breakup_coeff_kbr => :kbr,
     :SB2006_raindrops_breakup_coeff_kappabr => :κbr,
@@ -677,7 +665,6 @@ const PLAIN_PARAMETER_TYPES = (
     AccrKK2000,
     AcnvB1994,
     LD2004,
-    RainParticlePDF_SB2006,
     AcnvSB2006,
     AccrSB2006,
     SelfColSB2006,
@@ -865,8 +852,6 @@ parameter_groups() = (
         AcnvB1994,
         AcnvTC1980,
         LD2004,
-        RainParticlePDF_SB2006,
-        CloudParticlePDF_SB2006,
         (ParticleCategory, CloudLiquid),
         (ParticleCategory, Rain),
         AcnvSB2006,
