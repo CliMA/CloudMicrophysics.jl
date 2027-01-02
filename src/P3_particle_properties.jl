@@ -132,7 +132,7 @@ The struct holds:
 
 - the [`P3Particles`](@ref) `particles`,
 - the evaluation of the size-distribution integrals, `integration`,
-- the ice mass `ρq_ice`, the prognostic ice number `ρn_ice`, and the prognostic rime volume `ρb_rim`,
+- the ice mass `ρq_ice` and the prognostic ice number `ρn_ice`,
 - the [`P3Distribution`](@ref) `dist`.
 
 # Construction
@@ -147,8 +147,6 @@ The constructor builds each part once:
    `ρq_rim / ρb_rim` lies within [`rime_density_bounds`](@ref), see
    [`UT.nearest_admissible_b`](@ref).
 3. The distribution is [`P3Distribution`](@ref)`(particles, integration, ρq_ice, ρn_ice)`.
-
-The field `ρb_rim` keeps the prognostic rime volume, not the moved one.
 
 # Arguments
 - `params`: [`CMP.ParametersP3`](@ref)
@@ -171,8 +169,6 @@ struct P3State{FT, P <: P3Particles, R, D}
     ρq_ice::FT
     "Volumetric prognostic ice number concentration [1/m³]"
     ρn_ice::FT
-    "Volumetric prognostic rime volume [m³/m³]"
-    ρb_rim::FT
     "Size distribution, a [`P3Distribution`](@ref)"
     dist::D
 end
@@ -190,7 +186,7 @@ function P3State(params::CMP.ParametersP3, integration, ρq_ice, ρn_ice, ρq_ri
     ρ_rim = min(UT.rime_density(ρq_rim, ρb_rim_admissible), params.ρ_i)
     particles = P3Particles(params, F_rim, ρ_rim)
     dist = P3Distribution(particles, integration, ρq_ice, ρn_ice)
-    return P3State(particles, integration, ρq_ice, ρn_ice, ρb_rim, dist)
+    return P3State(particles, integration, ρq_ice, ρn_ice, dist)
 end
 
 """
@@ -275,7 +271,7 @@ end
 
 Base.show(io::IO, mime::MIME"text/plain", x::P3State) =
     ShowMethods.verbose_show_type_and_fields(io, mime, x)
-ShowMethods.field_units(::P3State) = (; ρq_ice = "kg/m³", ρn_ice = "1/m³", ρb_rim = "m³/m³")
+ShowMethods.field_units(::P3State) = (; ρq_ice = "kg/m³", ρn_ice = "1/m³")
 Base.show(io::IO, mime::MIME"text/plain", x::P3Particles) =
     ShowMethods.verbose_show_type_and_fields(io, mime, x)
 ShowMethods.field_units(::P3Particles) = (; ρ_rim = "kg/m³", ρ_g = "kg/m³", D_th = "m", D_gr = "m", D_cr = "m")

@@ -91,7 +91,7 @@ function table_state(params, generator, logλ, w, ρ_rim)
     particles = P3Particles(params, F_rim, ρ_rim)
     dist = P3Distribution(params.slope, one(logλ), logλ)
     m̄ = exp(logLdivN(particles, logλ))
-    return P3State(particles, generator, m̄, one(m̄), F_rim * m̄ / ρ_rim, dist)
+    return P3State(particles, generator, m̄, one(m̄), dist)
 end
 
 """
