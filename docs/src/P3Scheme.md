@@ -965,6 +965,8 @@ The rime mass and volume relax toward those of solid ice of the density ``ρ_i``
 \qquad
 ∂_t B_{rim}^\text{densification} = \frac{f_\text{wet}}{τ_\text{wet}} \left(\frac{L_{ice}}{ρ_i} - B_{rim}\right).
 ```
+``L_{rim}`` and ``B_{rim}`` are the rime mass and volume of the particles:
+the rime mass is at most ``L_{ice}``, and the rime density is within its limits.
 
 !!! note "Differences with Morrison & Milbrandt (2015)"
     The collisions of this package differ from those of [MorrisonMilbrandt2015](@cite):

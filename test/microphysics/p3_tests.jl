@@ -60,8 +60,6 @@ function test_state_construction(FT)
             else
                 @test state.particles.F_rim == 0 && state.particles.ρ_rim == 0
             end
-            # The state holds the prognostic rime volume, clamped to be nonnegative
-            @test state.ρb_rim == max(ρb_rim, 0)
             f_q(q) = P3.P3State(params, P3.GaussLegendre(FT, 12), ρq_ice, ρn_ice, q, ρb_rim).particles.ρ_rim
             f_b(b) = P3.P3State(params, P3.GaussLegendre(FT, 12), ρq_ice, ρn_ice, ρq_rim, b).particles.ρ_rim
             @test isfinite(FD.derivative(f_q, ρq_rim))
@@ -1268,66 +1266,45 @@ function test_p3_bulk_liquid_ice_collisions(FT)
         end
     end
 
-    # The state clamps ρ_rim to ρ_i, so only the prognostic rime volume shows the excess volume
-    @testset "wet-growth densification uses the prognostic rime volume" begin
+    @testset "wet-growth densification uses the rime density of the particles" begin
         toml_dict = CP.create_toml_dict(FT)
         psd_c = CMP.ParticleCategory(CMP.CloudLiquid, toml_dict)
         psd_r = CMP.ParticleCategory(CMP.Rain, toml_dict)
         # Graupel in much cloud water
         L_ice, N_ice = FT(1e-3), FT(300)
         L_c, N_c, L_r, N_r = FT(3e-3), FT(1e8), FT(3e-4), FT(1e4)
-        T = T_freeze - FT(3)
         (; ρ_i, τ_wet) = params
         L_rim = L_ice * F_rim
 
-        # The state `st` with the prognostic rime volume `B`
-        with_ρb_rim(st, B) = P3.P3State(st.particles, st.integration, st.ρq_ice, st.ρn_ice, B, st.dist)
-        collide(st, B; T = T) = P3.bulk_liquid_ice_collision_sources(
-            psd_c, psd_r, evap, aps, tps, vel_params, with_ρb_rim(st, B), L_c, N_c, L_r, N_r, ρₐ, T,
+        state_with(ρ_rim, L_rim = L_rim) =
+            P3.P3State(params, P3.GaussLegendre(FT, 12), L_ice, N_ice, L_rim, L_rim / ρ_rim)
+        collide(st; T = T_freeze - 3) = P3.bulk_liquid_ice_collision_sources(
+            psd_c, psd_r, evap, aps, tps, vel_params, st, L_c, N_c, L_r, N_r, ρₐ, T,
         )
-        # The rime volume implied by the state's clamped rime density
-        recon_B((; ρq_ice, particles)) = particles.ρ_rim > 0 ? ρq_ice * particles.F_rim / particles.ρ_rim : zero(FT)
-
-        st = rimed_state(params, L_ice, N_ice, F_rim, ρ_rim)
-        # On a consistent state the two volumes agree
-        @test st.particles.ρ_rim ≈ ρ_rim rtol = 8 * eps(FT)
-        @test all(Tuple(collide(st, L_rim / ρ_rim)) .=== Tuple(collide(st, recon_B(st))))
 
         # The densification acts in proportion to the wet growth, the part of the cloud water that does not freeze
-        sources = collide(st, L_rim / ρ_rim)
+        sources = collide(state_with(ρ_rim))
         f_wet = 1 - sources.∂ₜL_c_riming / sources.∂ₜL_c
         @test 0.01 < f_wet < 1
         @test sources.∂ₜL_rim_densification ≈ f_wet * L_ice * (1 - F_rim) / τ_wet rtol = 1e-3
         @test sources.∂ₜB_rim_densification ≈ f_wet * (L_ice / ρ_i - L_rim / ρ_rim) / τ_wet rtol = 1e-3
 
-        # Above solid ice, the prognostic volume is smaller, so the increment's density is below ρ_i
-        recon_B_rims = FT[]
-        ∂ₜB_rims = FT[]
-        for δ in FT[1e-3, 2e-2]
-            B_hard = L_rim / (ρ_i * (1 + δ))
-            st_h = P3.P3State(params, P3.GaussLegendre(FT, 12), L_ice, N_ice, L_rim, B_hard)
-            @test st_h.ρb_rim == B_hard
-            @test st_h.particles.ρ_rim ≈ ρ_i rtol = 8 * eps(FT)
-
-            prog = collide(st_h, B_hard)
-            recon = collide(st_h, recon_B(st_h))
-            @test prog.∂ₜB_rim > recon.∂ₜB_rim
-            @test prog.∂ₜL_rim == recon.∂ₜL_rim
-
-            (∂ₜL, ∂ₜB_p, ∂ₜB_r) = (prog.∂ₜL_rim_densification, prog.∂ₜB_rim_densification, recon.∂ₜB_rim_densification)
-            @test ∂ₜL > 0 && ∂ₜB_p > 0 && ∂ₜB_r > 0
-            @test ∂ₜL / ∂ₜB_r ≈ ρ_i rtol = 1e-3
-            @test ∂ₜL / ∂ₜB_p ≈ ρ_i * (1 - F_rim) / (1 - F_rim / (1 + δ)) rtol = 1e-3
-            push!(recon_B_rims, recon.∂ₜB_rim)
-            push!(∂ₜB_rims, prog.∂ₜB_rim)
+        # A rime density outside its limits has the rates of the nearer limit
+        (ρ_min, ρ_max) = P3.rime_density_bounds(params)
+        for (ρ_outside, ρ_limit) in ((ρ_min / 2, ρ_min), (FT(1.02) * ρ_max, ρ_max))
+            (outside, limited) = (Tuple(collide(state_with(ρ))) for ρ in (ρ_outside, ρ_limit))
+            @test all(isapprox.(outside, limited; rtol = 1e-5))
         end
-        # The same clamped density with different prognostic volumes densifies differently
-        @test recon_B_rims[1] ≈ recon_B_rims[2] rtol = 1e-3
-        @test ∂ₜB_rims[1] != ∂ₜB_rims[2]
+        # More rime than ice has the rates of ice that is all rime
+        (more, all_rime) = (Tuple(collide(state_with(ρ_rim, L))) for L in (FT(1.2) * L_ice, L_ice))
+        @test all(isapprox.(more, all_rime; rtol = 1e-5))
+        # At the density of solid ice, the densification adds solid ice
+        sources = collide(state_with(ρ_i))
+        @test sources.∂ₜL_rim_densification / sources.∂ₜB_rim_densification ≈ ρ_i rtol = 1e-3
 
         # Densification needs freezing, so it vanishes at and above the freezing temperature
         for T_warm in (T_freeze, T_freeze + 1)
-            warm = collide(st, L_rim / ρ_rim; T = T_warm)
+            warm = collide(state_with(ρ_rim); T = T_warm)
             @test warm.∂ₜL_rim_densification == warm.∂ₜB_rim_densification == 0
         end
     end

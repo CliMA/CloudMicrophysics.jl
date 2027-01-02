@@ -463,12 +463,14 @@ of masses `L` [kg/m³/s], numbers `N` [1/m³/s] and the rime volume `B_rim` [m³
     ∂ₜN_r_shedding = ∂ₜL_r_shedding / SD.particle_mass(rain.particle, D_shd)
 
     # Densification of rime in wet growth, which needs freezing:
-    # relax the prognostic `(L_rim, ρb_rim)` toward `(ρq_ice, ρq_ice / ρ_i)`
-    (; ρq_ice, ρb_rim) = state
-    (; F_rim) = state.particles
+    # relax the rime mass and volume toward `(ρq_ice, ρq_ice / ρ_i)`.
+    # The rime volume is that of the particles, whose rime density is limited.
+    (; ρq_ice) = state
+    (; F_rim, ρ_rim) = state.particles
+    B_rim = UT.guarded_quotient(ρq_ice * F_rim, ρ_rim)
     f_wet = ifelse(primal_value(T) < TDI.T_freeze(tps), 1 - f_frz.cloud, zero(f_frz.cloud))
     ∂ₜL_rim_densification = f_wet * ρq_ice * (1 - F_rim) / τ_wet
-    ∂ₜB_rim_densification = f_wet * (ρq_ice / ρ_i - ρb_rim) / τ_wet
+    ∂ₜB_rim_densification = f_wet * (ρq_ice / ρ_i - B_rim) / τ_wet
 
     # Liquid phase
     ∂ₜL_c = -∂ₜL_col_c
