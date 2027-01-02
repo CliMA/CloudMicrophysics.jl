@@ -7,8 +7,6 @@ import CloudMicrophysics.ThermodynamicsInterface as TDI
 import CloudMicrophysics.Parameters as CMP
 import CloudMicrophysics.Common as CMC
 import CloudMicrophysics.Microphysics2M as CM2
-import CloudMicrophysics.P3Scheme as P3
-import CloudMicrophysics.DistributionTools as DT
 import CloudMicrophysics.SizeDistributions as SD
 import CloudMicrophysics.TerminalVelocities as TV
 import CloudMicrophysics.Utilities as UT
@@ -35,7 +33,6 @@ function test_microphysics2M(FT)
         pkgdir(CM), "src", "parameters", "toml", "SB2006_paper.toml",
     )
     toml_dict = CP.create_toml_dict(FT; override_file)
-    SB2006 = (; pdf_c = CMP.CloudParticlePDF_SB2006(toml_dict), pdf_r = CMP.RainParticlePDF_SB2006(toml_dict))
     processes = CMP.Microphysics2MProcesses(toml_dict)
     cloud = CMP.ParticleCategory(CMP.CloudLiquid, toml_dict)
     rain = CMP.ParticleCategory(CMP.Rain, toml_dict)
@@ -152,63 +149,6 @@ function test_microphysics2M(FT)
     end
 
     # 2M_microphysics - Seifert and Beheng 2006 double moment scheme tests
-    TT.@testset "Seifert and Beheng 2006 - PDF parameters limiting behavior" begin
-        N = 0.0
-        q = 0.0
-        ρₐ = 1.2
-        # limited rain drop size distribution
-        params = CM2.pdf_rain_parameters(SB2006.pdf_r, q, ρₐ, N)
-        TT.@test all(iszero, params)
-        n = CM2.size_distribution(SB2006.pdf_r, q, ρₐ, N)
-        TT.@test all(iszero, (n(0), n(0.1), n(Inf)))
-        bnds = CM2.get_size_distribution_bounds(SB2006.pdf_r, q, ρₐ, N)
-        TT.@test all(iszero, bnds)
-        # cloud drop size distribution
-        logA, logB = CM2.log_pdf_cloud_parameters_mass(SB2006.pdf_c, q, ρₐ, N)
-        TT.@test logA == -Inf
-        TT.@test logB == Inf
-        A, B = CM2.pdf_cloud_parameters_mass(SB2006.pdf_c, q, ρₐ, N)
-        TT.@test A == 0
-        TT.@test B == Inf
-        n = CM2.size_distribution(SB2006.pdf_c, q, ρₐ, N)
-        TT.@test all(iszero, (n(0), n(0.1), n(Inf)))
-    end
-    TT.@testset "bounded mean raindrop mass - Seifert and Beheng 2006" begin
-        ρ = FT(1.2)
-        (; xr_min, xr_max, ρw) = SB2006.pdf_r
-        for N_rai in (FT(1e-2), FT(1e1), FT(1e3), FT(1e5), FT(1e8)), q_rai in (FT(1e-6), FT(1e-4), FT(1e-2))
-            (; N₀r, Dr_mean, xr_mean) = CM2.pdf_rain_parameters(SB2006.pdf_r, q_rai, ρ, N_rai)
-            TT.@test xr_min * (1 - 4eps(FT)) <= xr_mean <= xr_max * (1 + 4eps(FT))
-            # the distribution holds the rain mass
-            number = N₀r * Dr_mean
-            TT.@test FT(π) * ρw * number * Dr_mean^3 ≈ ρ * q_rai rtol = 16eps(FT)
-            TT.@test number ≈ ρ * q_rai / xr_mean rtol = 16eps(FT)
-            within_bounds = xr_min <= ρ * q_rai / N_rai <= xr_max
-            TT.@test !within_bounds || isapprox(number, N_rai; rtol = 16eps(FT))
-        end
-    end
-
-    TT.@testset "bounded mean cloud droplet mass - Seifert and Beheng 2006" begin
-        ρ = FT(1.2)
-        (; xc_min, xc_max) = SB2006.pdf_c
-        for N_lcl in (FT(1e2), FT(1e6), FT(1e8), FT(1e12)), q_lcl in (FT(1e-8), FT(1e-5), FT(1e-3))
-            # the distribution holds the cloud mass
-            n = CM2.size_distribution(SB2006.pdf_c, q_lcl, ρ, N_lcl)
-            k_m = FT(π) * SB2006.pdf_c.ρw / 6
-            x̄ = clamp(ρ * q_lcl / N_lcl, xc_min, xc_max)
-            D̄ = cbrt(x̄ / k_m)
-            mass = QGK.quadgk(D -> k_m * D^3 * n(D), 0, 100 * D̄)[1]
-            TT.@test mass ≈ ρ * q_lcl rtol = 1e-4
-            # its number is the bounded number, which is the state number within the bounds
-            number = QGK.quadgk(n, 0, 100 * D̄)[1]
-            N̄_lcl = CM2.bounded_number(SB2006.pdf_c, q_lcl, ρ, N_lcl)
-            TT.@test number ≈ ρ * q_lcl / x̄ rtol = 1e-4
-            TT.@test N̄_lcl ≈ ρ * q_lcl / x̄ rtol = 8eps(FT)
-            within_bounds = xc_min <= ρ * q_lcl / N_lcl <= xc_max
-            TT.@test !within_bounds || isapprox(N̄_lcl, N_lcl; rtol = 8eps(FT))
-        end
-    end
-
     TT.@testset "float type of the parameters" begin
         TT.@test eltype(cloud) == eltype(rain) == FT
         TT.@test eltype(CMP.Microphysics2MParams(toml_dict)) == FT
@@ -595,157 +535,6 @@ function test_microphysics2M(FT)
         # without rain, both rates are zero
         TT.@test all(iszero, evaporation(SD.SizeDistribution(rain, (; L = FT(0), N = N_rai)), FT(0)))
 
-    end
-
-    TT.@testset "2M_microphysics - Seifert and Beheng 2006 rain distribution sanity checks" begin
-
-        # air and liquid water densities
-        ρₐ = FT(1.2)  # kg/m³
-        (; ρw) = SB2006.pdf_r
-        (νr, μr) = CM2._exponential_mass_exponents(FT)
-
-        # example number concentration and specific content
-        Nᵣ = FT(0.5 * 1e6)   # 0.5 1/cm3
-        qᵣ = FT(0.5 * 1e-3)  # 0.5 g/kg
-
-        # distribution parameters for rain
-        (; N₀r, Dr_mean) = CM2.pdf_rain_parameters(SB2006.pdf_r, qᵣ, ρₐ, Nᵣ)
-        (; Ar, Br) = CM2.pdf_rain_parameters_mass(SB2006.pdf_r, qᵣ, ρₐ, Nᵣ)
-        TT.@test all(x -> x isa FT, (N₀r, Dr_mean, Ar, Br))
-
-        # mass of liquid droplet as a function of its diameter
-        k_m = π * ρw / 6
-        m(D) = k_m * D^3
-
-        ### Write the size distribution functions manually
-        # rain drop diameter distribution (eq.(3) from 2M docs)
-        f_D(D) = N₀r * exp(-D / Dr_mean)
-        # rain drop mass distribution (eq.(4) from 2M docs)
-        f_x(x) = iszero(x) ? zero(x) : Ar * x^νr * exp(-Br * x^μr)
-
-        ### Fetch the size distribution functions from the module
-        psd = CM2.size_distribution(SB2006.pdf_r, qᵣ, ρₐ, Nᵣ)
-
-        Mⁿ(n, psd) = y -> y^n * psd(y)
-
-        # integral bounds computed based on the size distribution
-        p = FT(1e-6)
-        D_min, D_max = CM2.get_size_distribution_bounds(SB2006.pdf_r, ρₐ, qᵣ, Nᵣ, p)
-        x_min = DT.generalized_gamma_quantile(νr, μr, Br, p)
-        x_max = DT.generalized_gamma_quantile(νr, μr, Br, 1 - p)
-
-        # Test that these bounds correspond to the correct probability levels
-        TT.@test DT.generalized_gamma_cdf(νr, μr, Br, x_min) ≈ p
-        TT.@test DT.generalized_gamma_cdf(νr, μr, Br, x_max) ≈ 1 - p
-        TT.@test DT.exponential_cdf(Dr_mean, D_min) ≈ p
-        TT.@test DT.exponential_cdf(Dr_mean, D_max) ≈ 1 - p
-
-        # Sanity checks for number concentrations for rain
-        ND = P3.integrate(f_D, D_min, D_max, P3.ChebyshevGauss(FT, 1000))
-        Nx = P3.integrate(f_x, x_min, x_max, P3.ChebyshevGauss(FT, 100_000))
-        ND_psd = P3.integrate(psd, D_min, D_max, P3.ChebyshevGauss(FT, 1000))
-        TT.@test ND ≈ Nᵣ rtol = 1e-6
-        if FT == Float64
-            TT.@test Nx ≈ Nᵣ rtol = 7e-3
-        else
-            TT.@test Nx ≈ Nᵣ rtol = 4e-2  # TODO: poor convergence for Float32
-        end
-        TT.@test ND_psd == ND
-
-        # Sanity checks for specific contents for rain
-        qD = P3.integrate(Mⁿ(3, f_D), D_min, D_max, P3.ChebyshevGauss(FT, 100)) * k_m / ρₐ
-        qx = P3.integrate(Mⁿ(1, f_x), x_min, x_max, P3.ChebyshevGauss(FT, 100)) / ρₐ
-        qD_psd = P3.integrate(Mⁿ(3, psd), D_min, D_max, P3.ChebyshevGauss(FT, 100)) * k_m / ρₐ
-        TT.@test qD ≈ qᵣ rtol = 6e-4
-        TT.@test qx ≈ qᵣ rtol = 5e-4
-        TT.@test qD_psd == qD
-
-        # Test relationship between exponential moments in diameter space and generalized gamma moments in mass space
-        # For raindrops, we expect:
-        # - 0th moment in D (number concentration) = 0th moment in mass
-        # - 3rd moment in D (mass) = 1st moment in mass
-        # - 6th moment in D (mass^2) = 2nd moment in mass
-        M⁰_D = DT.exponential_Mⁿ(Dr_mean, Nᵣ, 0)
-        M⁰_x = DT.generalized_gamma_Mⁿ(νr, μr, Br, Nᵣ, 0)
-        TT.@test M⁰_D ≈ M⁰_x
-        TT.@test M⁰_D ≈ Nᵣ
-        TT.@test M⁰_x ≈ Nᵣ
-
-        Lᵣ = qᵣ * ρₐ
-        M³_D = DT.exponential_Mⁿ(Dr_mean, Nᵣ, 3) * k_m
-        M¹_x = DT.generalized_gamma_Mⁿ(νr, μr, Br, Nᵣ, 1)
-        TT.@test M³_D ≈ M¹_x
-        TT.@test M³_D ≈ Lᵣ
-        TT.@test M¹_x ≈ Lᵣ
-
-        # Proportional to radar reflectivity
-        M⁶_D = DT.exponential_Mⁿ(Dr_mean, Nᵣ, 6) * k_m^2
-        M²_x = DT.generalized_gamma_Mⁿ(νr, μr, Br, Nᵣ, 2)
-        TT.@test M⁶_D ≈ M²_x rtol = 1e-6
-
-    end  # end of testset
-
-    TT.@testset "2M_microphysics - Seifert and Beheng 2006 cloud distribution sanity checks" begin
-
-        # example number concentration and specific content
-        Nₗ = FT(1e3 * 1e6) # 1000 1/cm3
-        qₗ = FT(1e-3)      # 1 g/kg
-
-        # air and liquid water densities in kg/m3
-        ρₐ = FT(1.2)
-        (; pdf_c) = SB2006
-        (; νc, μc, ρw) = pdf_c
-        # distribution parameters for cloud
-        (; Ac, Bc) = CM2.pdf_cloud_parameters_mass(pdf_c, qₗ, ρₐ, Nₗ)
-        (; logN₀c, λc, νcD, μcD) = CM2.pdf_cloud_parameters(pdf_c, qₗ, ρₐ, Nₗ)
-
-        logAc, logBc = CM2.log_pdf_cloud_parameters_mass(pdf_c, qₗ, ρₐ, Nₗ)
-        TT.@test all(x -> x isa FT, (Ac, Bc, logN₀c, λc, νcD, μcD, logAc, logBc))
-
-        # mass of liquid droplet as a function of its diameter
-        k_m = π * ρw / 6
-        m(D) = k_m * D^3
-
-        # cloud droplet mass distribution (Eq. (2) from 2M docs, but in log space)
-        logf_x(x) = logAc + νc * log(x) - Bc * x^μc
-        f_x(x) = exp(logf_x(x))
-
-        # cloud droplet diameter distribution (Eq. (6) from 2M docs)
-        logf_D(D) = logN₀c + (3νc + 2) * log(D) - λc * D^(3μc)
-        f_D(D) = exp(logf_D(D))
-
-        psd = CM2.size_distribution(pdf_c, qₗ, ρₐ, Nₗ)
-
-        Mⁿ(n, psd) = y -> y^n * psd(y)
-
-        # integral bounds guesstimated in meters for the mass distribution
-        p = FT(1e-6)
-        D_min, D_max = CM2.get_size_distribution_bounds(pdf_c, ρₐ, qₗ, Nₗ, p)
-        x_min = DT.generalized_gamma_quantile(νc, μc, Bc, p)
-        x_max = DT.generalized_gamma_quantile(νc, μc, Bc, 1 - p)
-
-        # Test that these bounds correspond to the correct probability levels
-        TT.@test DT.generalized_gamma_cdf(νc, μc, Bc, x_min) ≈ p
-        TT.@test DT.generalized_gamma_cdf(νc, μc, Bc, x_max) ≈ 1 - p
-        TT.@test DT.generalized_gamma_cdf(νcD, μcD, λc, D_min) ≈ p
-        TT.@test DT.generalized_gamma_cdf(νcD, μcD, λc, D_max) ≈ 1 - p
-
-
-        # Sanity checks of specific content and number concentration with mass distribution
-        Nx = P3.integrate(Mⁿ(0, f_x), x_min, x_max, P3.ChebyshevGauss(FT, 100))
-        qx = P3.integrate(Mⁿ(1, f_x), x_min, x_max, P3.ChebyshevGauss(FT, 100)) / ρₐ
-        TT.@test qx ≈ qₗ rtol = 2e-5
-        TT.@test Nx ≈ Nₗ rtol = 1e-5
-
-        # Sanity checks of specific content and number concentration with diameter distribution
-        ND = P3.integrate(Mⁿ(0, f_D), D_min, D_max, P3.ChebyshevGauss(FT, 100))
-        ND_psd = P3.integrate(Mⁿ(0, psd), D_min, D_max, P3.ChebyshevGauss(FT, 100))
-        qD = P3.integrate(Mⁿ(3, f_D), D_min, D_max, P3.ChebyshevGauss(FT, 100)) * k_m / ρₐ
-        qD_psd = P3.integrate(Mⁿ(3, psd), D_min, D_max, P3.ChebyshevGauss(FT, 100)) * k_m / ρₐ
-        TT.@test ND ≈ Nₗ rtol = 1e-5
-        TT.@test ND_psd ≈ Nₗ rtol = 1e-5
-        TT.@test qD ≈ qₗ rtol = 2e-5
-        TT.@test qD_psd ≈ qₗ rtol = 2e-5
     end
 
     TT.@testset "2M_microphysics - Seifert and Beheng 2006 size distribution sanity checks" begin

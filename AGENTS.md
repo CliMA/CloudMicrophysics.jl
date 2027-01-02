@@ -35,7 +35,6 @@ Before making changes that are externally visible or scientifically consequentia
 | `src/Nucleation.jl` | General nucleation routines |
 | `src/Common.jl` | Shared helper functions (terminal velocity, ventilation, etc.) |
 | `src/CloudDiagnostics.jl` | Radar reflectivity and effective radius diagnostics |
-| `src/DistributionTools.jl` | Generalized gamma and exponential distribution tools |
 | `src/SizeDistributions.jl` | Size distributions of the particle categories, their moments and quantiles |
 | `src/TerminalVelocities.jl` | Mean terminal velocities of the cloud droplets and the raindrops |
 | `src/Quadrature.jl` | Gauss–Legendre and Chebyshev–Gauss quadrature rules |

@@ -17,7 +17,6 @@ import CloudMicrophysics.AerosolModel as AM
 import CloudMicrophysics.AerosolActivation as AA
 import CloudMicrophysics.Common as CO
 import CloudMicrophysics.Microphysics1M as CM1
-import CloudMicrophysics.Microphysics2M as CM2
 import CloudMicrophysics.P3Scheme as P3
 import CloudMicrophysics.MicrophysicsSolvers as MS
 import CloudMicrophysics.Utilities as UT

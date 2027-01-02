@@ -157,32 +157,6 @@ Microphysics2M.conv_q_lcl_to_q_rai
 Microphysics2M.number_bounded_by_mass_limits
 ```
 
-## Former size distributions
-
-No other function of the package uses these types and functions.
-
-```@docs
-Parameters.CloudParticlePDF_SB2006
-Parameters.RainParticlePDF_SB2006
-Microphysics2M.pdf_cloud_parameters
-Microphysics2M.pdf_rain_parameters
-Microphysics2M.pdf_cloud_parameters_mass
-Microphysics2M.pdf_rain_parameters_mass
-Microphysics2M.log_pdf_cloud_parameters_mass
-Microphysics2M.bounded_mean_mass
-Microphysics2M.mean_mass_bounds
-Microphysics2M.bounded_number
-Microphysics2M.size_distribution(::CMP.RainParticlePDF_SB2006, _, _, _)
-Microphysics2M.size_distribution(::CMP.CloudParticlePDF_SB2006, _, _, _)
-Microphysics2M.size_distribution_value
-Microphysics2M.get_size_distribution_bounds
-DistributionTools
-DistributionTools.generalized_gamma_quantile
-DistributionTools.generalized_gamma_cdf
-DistributionTools.exponential_cdf
-DistributionTools.exponential_quantile
-```
-
 # Size distributions
 
 ```@docs
