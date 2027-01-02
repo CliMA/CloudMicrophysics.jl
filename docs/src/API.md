@@ -466,8 +466,6 @@ Utilities.clamp_to_nonneg
 Utilities.promote_typeof
 Utilities.real_float_type
 Utilities.return_type_of
-Utilities.find_zeros
-Utilities.scan_zeros
 Utilities.ϵ_numerics
 Utilities.is_absent(::Real)
 Utilities.precomputed

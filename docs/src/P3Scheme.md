@@ -390,19 +390,23 @@ P3 describes all ice with one [`ParticleCategory`](@ref CloudMicrophysics.Parame
 | Moments | ``L``, ``N`` | ``L``, ``N``, ``L_{rim}``, ``B_{rim}`` |
 | Scaled slope ``\hat{λ}`` from the mean mass | in closed form | from a solve |
 
-A [`SizeDistribution`](@ref CloudMicrophysics.SizeDistributions.SizeDistribution) stores the mean particle mass ``\overline{m}``, which is ``L / N`` within the limits of the category,
-and the number ``\tilde{N} = L / \overline{m}`` of the distribution.
-Both set the scales of the distribution ``N'(D) = \tilde{N} \, \hat{N}'(\hat{D}) / D_{eq}`` with the scaled diameter ``\hat{D} = D / D_{eq}``, as for the [drops](@ref drop-categories).
-``D`` is the maximum dimension of a particle. A solid ice sphere of the mass ``m`` has the diameter
+A [`SizeDistribution`](@ref CloudMicrophysics.SizeDistributions.SizeDistribution) stores the mean particle mass ``\overline{m}``,
+which is ``L / N`` within the limits of the category, and the number ``\tilde{N} = L / \overline{m}`` of the distribution.
+Both set the scales of the distribution ``N'(D) = \tilde{N} \, \hat{N}'(\hat{D}) / D_{eq}``
+with the scaled diameter ``\hat{D} = D / D_{eq}``, as for the [drops](@ref drop-categories).
+``D`` is the maximum dimension of a particle.
+A solid ice sphere of the mass ``m`` has the diameter
 ```math
 D_{eq}(m) = \left(\frac{6 m}{π ρ_i}\right)^{1/3},
 ```
-and ``D_{eq}`` without an argument is that of the mean particle mass ``\overline{m}``. It needs no solve.
+and the scale ``D_{eq}``, without an argument, is the diameter for the mean particle mass ``\overline{m}``.
+It follows from the moments without a solve.
+
 The normalized distribution ``\hat{N}'`` has the scaled slope ``\hat{λ} = λ D_{eq}`` and the power exponent ``μ(λ)``.
 ``\hat{λ}`` follows from the condition that the average mass of the particles is ``\overline{m}``.
 It depends on ``D_{eq} / D_{th}``, ``F_{rim}`` and ``ρ_{rim} / ρ_i``.
 The size threshold ``D_{th}`` is a constant of the category. ``D_{gr}`` and ``D_{cr}`` depend on the rime of the state, and are computed only where they are needed.
-Where ``D_{eq}`` is far below ``D_{th}``, all particles are solid spheres and ``\hat{N}'`` is constant, as for drops.
+Where ``D_{eq}`` is far below ``D_{th}``, all particles are solid spheres and ``\hat{N}'`` does not depend on the state, as for drops.
 
 The multi-category version of P3 has several populations of this one category, called "free categories" in the literature.
 Each population has its own `SizeDistribution`.
@@ -597,265 +601,309 @@ When modifying process rates, we now need to consider whether they are concerned
 
 ## Microphysical Process Rates
 
-At a high level, we can categorize the microphysical process rates that affect the P3 prognostic variables into the following categories:
-
-| Symbol | Description |
-|:-------|:------------|
-| $\textcolor{magenta}{\textsf{NUC}}$    | Ice nucleation, including homogeneous and heterogeneous freezing |
-| $\textcolor{brown}{\textsf{COL}}$    | Collision/collection between liquid and ice, including wet growth and shedding |
-| $\textcolor{lime}{\textsf{DEP/SUB}}$    | Ice deposition/sublimation |
-| $\textcolor{pink}{\textsf{MLT}}$    | Melting of ice |
-| $\textcolor{orange}{\textsf{SLF}}$    | Self-collection of ice |
-
-The scheme is coupled to the 2-moment Seifert & Beheng (2006) warm rain microphysics scheme with non-equilibrium moisture.
-Some of the "P3 processes" naturally affect the 2-moment prognostic variables, and will be described in the following sections.
-At a high level, the processes enter as sources and sinks of the prognostic variables, as follows:
-
-Liquid phase:
+The rate at which the microphysics changes a prognostic variable ``x`` is a sum over the processes:
 ```math
-S_x = \textcolor{pink}{    \text{MLT}}
-      \textcolor{brown}{ - \text{COL}},
-      \qquad x ∈ \{q_c, q_r, N_c, N_r\}
+∂_t x = \sum_\text{process} ∂_t x^\text{process},
+\qquad x ∈ \{L_c, N_c, L_r, N_r, L_{ice}, N_{ice}, L_{rim}, B_{rim}\}.
+```
+The superscript names the process, and a term is negative if the process removes ``x``.
+For example, ``∂_t L_r^\text{melting}`` is the rate at which melting changes the rain mass ``L_r``.
+The masses ``L_c`` and ``L_r`` and the numbers ``N_c`` and ``N_r``, all per volume of air,
+are those of the cloud droplets and the raindrops of the [2-moment warm rain](@ref drop-categories).
+
+The table shows which variables each process increases (+), decreases (-), or changes in either direction (±):
+
+| Process | Transfer | ``L_c`` | ``N_c`` | ``L_r`` | ``N_r`` | ``L_{ice}`` | ``N_{ice}`` | ``L_{rim}`` | ``B_{rim}`` |
+|:--------|:---------|:-:|:-:|:-:|:-:|:-:|:-:|:-:|:-:|
+| [Riming](@ref P3-collisions) of cloud droplets | cloud to ice | - | - | | | + | | + | + |
+| [Riming](@ref P3-collisions) of raindrops | rain to ice | | | - | - | + | | + | + |
+| [Shedding](@ref P3-collisions) | cloud to rain | - | - | + | + | | | | |
+| [Densification](@ref P3-collisions) | within the ice | | | | | | | + | ± |
+| [Immersion freezing](@ref P3-immersion-freezing) | cloud to ice | - | - | | | + | + | + | + |
+| [Melting](@ref P3-melting) | ice to rain | | | + | + | - | - | - | - |
+| Deposition | vapor to ice | | | | | + | | | |
+| Sublimation | ice to vapor | | | | | - | - | - | - |
+| [Self-collection](@ref P3-self-collection) | within the ice | | | | | | - | | |
+
+Melting and sublimation remove the rime in proportion to the ice mass,
+so the rime mass fraction ``F_{rim}`` and the rime density ``ρ_{rim}`` stay the same:
+```math
+∂_t L_{rim}^\text{melting} = F_{rim} \, ∂_t L_{ice}^\text{melting},
+\qquad
+∂_t B_{rim}^\text{melting} = \frac{F_{rim}}{ρ_{rim}} \, ∂_t L_{ice}^\text{melting}.
 ```
 
-Ice phase:
-```math
-\begin{alignat*}{6}
-  S_{L_{rim}} &= % NUC + COL + F_rim (- SUB - MLT)
-                              \textcolor{magenta}{\text{NUC}}
-    &&                        \textcolor{brown}{ + \text{COL}}
-    &&         + F_{rim} (
-                              \textcolor{lime}{  - \text{SUB}}
-    &&                        \textcolor{pink}{  - \text{MLT}}
-                         )
-    &&
-    \\
-  S_{L_{ice}} &= % NUC + COL - SUB - MLT + DEP
-                              \textcolor{magenta}{\text{NUC}}
-    &&                        \textcolor{brown}{+ \text{COL}}
-    &&\phantom{ + F_{rim} ( }
-                              \textcolor{lime}{  - \text{SUB}}
-    &&                        \textcolor{pink}{ - \text{MLT}}
-                          %)
-    &&                        \textcolor{lime}{+ \text{DEP}}
-    \\
-  S_{N_{ice}} &= % NUC - SUB - MLT - SLF
-                              \textcolor{magenta}{\text{NUC}}
-    &&\phantom{               \textcolor{brown}{+ \text{COL}} }
-    &&\phantom{ + F_{rim} ( }
-                              \textcolor{lime}{ - \text{SUB}}
-    &&                        \textcolor{pink}{ - \text{MLT}}
-                              \textcolor{orange}{ - \text{SLF}}
-    \\
-  S_{B_{rim}} &=
-                              \textcolor{magenta}{\text{NUC}}
-    &&                        \textcolor{brown}{ + \text{COL}}
-    &&         + F_{rim} (
-                              \textcolor{lime}{  - \text{SUB}}
-    &&                        \textcolor{pink}{  - \text{MLT}}
-                         )
-    &&
-    \\
-              % NUC + COL + F_rim (- SUB - MLT)
-\end{alignat*}
-```
+The `P3Scheme` module has functions for all of these processes except deposition and sublimation:
 
-!!! note "Differences with Morrison & Milbrandt (2015)"
-    There are numerous differences between the P3 scheme in Morrison & Milbrandt (2015) and the P3 scheme in this package:
-    - the maximum freezing rate (wet growth limit) is computed at the particle level, instead of as a bulk process
-    - changes in rime volume due to (dry) collisions with cloud and rain are computed at the particle level, with a local rime density evaluated as a function of both the liquid and ice particle diameters
-    - in the wet growth regime, the densification process is computed as a rapidly adjusting bulk process, instead of instantenous particle-level densification. We also scale by the fraction of the collected liquid mass that is shed.
+| Function | Processes | Returned rates |
+|:---------|:----------|:---------------|
+| [`bulk_liquid_ice_collision_sources`](@ref CloudMicrophysics.P3Scheme.bulk_liquid_ice_collision_sources) | riming, shedding and densification | the sum for each variable, and its parts by process, negative for a loss |
+| [`het_ice_nucleation`](@ref CloudMicrophysics.P3Scheme.het_ice_nucleation) | immersion freezing | the gain of ``L_{ice}`` and of ``N_{ice}`` |
+| [`ice_melt`](@ref CloudMicrophysics.P3Scheme.ice_melt) | melting | the loss of ``L_{ice}`` and of ``N_{ice}``, as positive numbers |
+| [`ice_self_collection`](@ref CloudMicrophysics.P3Scheme.ice_self_collection) | self-collection | the loss of ``N_{ice}``, as a positive number |
 
+A host model applies the rates to its prognostic variables.
+It also derives the rates that these functions do not return, such as:
+- the rain that melting forms, ``∂_t L_r^\text{melting} = -∂_t L_{ice}^\text{melting}``,
+- the rime that melting removes and that immersion freezing adds.
 
-Below, we describe the different processes in more detail.
+### [Collisions with liquid droplets](@id P3-collisions)
 
-### [Collisions with liquid droplets (``\textcolor{brown}{\textsf{COL}}``)](@id P3-collisions)
+Ice collects cloud droplets and raindrops, which leads to three processes:
+- Riming: the collected liquid that freezes becomes rime.
+- Shedding: the collected cloud water that does not freeze becomes raindrops.
+- Densification: below the freezing temperature, the rime of ice that sheds cloud water becomes denser.
 
-At a high level, collisions between liquid droplets (cloud or rain) and ice particles lead to sources and sinks of the form:
-
-Liquid phase:
+The collected rain that does not freeze stays rain.
+The three processes change the variables at the rates
 ```math
 \begin{align*}
-  S_{q_c} &= \frac{\textcolor{brown}{ - \text{QCFRZ} - \text{QCSHD}}}{ρ_a}
-          \\
-  S_{q_r} &= \frac{\textcolor{brown}{ - \text{QRFRZ} + \text{QCSHD}}}{ρ_a}
-          \\
-  S_{N_c} &= \textcolor{brown}{ - \text{NCCOL}}
-          \\
-  S_{N_r} &= \textcolor{brown}{ - \text{NRCOL} + \text{NRSHD}}
-          \\
+  ∂_t L_c &= ∂_t L_c^\text{riming} + ∂_t L_c^\text{shedding} = -∂_t L_{\text{col},c},
+  \\
+  ∂_t N_c &= -\frac{N_c}{\tilde{N}_c} \, ∂_t N_{\text{col},c},
+  \\
+  ∂_t L_r &= ∂_t L_r^\text{riming} + ∂_t L_r^\text{shedding},
+  \\
+  ∂_t N_r &= ∂_t N_r^\text{riming} + ∂_t N_r^\text{shedding},
+  \\
+  ∂_t L_{ice} &= ∂_t L_{ice}^\text{riming} = -∂_t L_c^\text{riming} - ∂_t L_r^\text{riming},
+  \\
+  ∂_t L_{rim} &= ∂_t L_{ice}^\text{riming} + ∂_t L_{rim}^\text{densification},
+  \\
+  ∂_t B_{rim} &= ∂_t B_{rim}^\text{riming} + ∂_t B_{rim}^\text{densification}.
 \end{align*}
 ```
-Ice phase:
+The number of ice particles does not change.
+The collected mass ``∂_t L_{\text{col},l}`` and the collected number ``∂_t N_{\text{col},l}`` of the liquid ``l ∈ \{c, r\}`` are positive.
+All collected cloud droplets leave the cloud water, whether they freeze or are shed.
+The factor ``N_c / \tilde{N}_c`` converts their number from that of the size distribution to that of the state,
+see [Bounding the mean particle mass](@ref).
+
+#### Collected liquid
+
+The collected mass and number are integrals of the volumetric collision rate ``∂_t\mathcal{V}_l`` [m³/s] over the size distributions.
+An ice particle of the diameter ``D_i`` and a drop of the diameter ``D_l`` have the rate
+```math
+∂_t\mathcal{V}_l(D_i, D_l) = E(D_i, D_l) \, K(D_i, D_l) \, |v_i(D_i) - v_l(D_l)|,
+```
+with
+- the collision efficiency ``E``, which is 1,
+- the collision cross section ``K(D_i, D_l) = π (r_i + D_l/2)^2``,
+  where ``r_i`` is the radius of a circle with the projected area of the ice particle,
+- the terminal velocities ``v_i(D_i)`` of the ice particle and ``v_l(D_l)`` of the drop.
+  Here, cloud droplets and raindrops have the same law, the rain law that belongs to the terminal velocity law of the ice,
+  and not the laws of their own categories.
+
+An ice particle of the diameter ``D_i`` collects the number ``∂_t\mathcal{N}_{\text{col},l}`` [1/s]
+and the mass ``∂_t\mathcal{M}_{\text{col},l}`` [kg/s] of drops per unit time:
 ```math
 \begin{align*}
-  S_{L_{rim}} &= \textcolor{brown}{\text{QCFRZ} + \text{QRFRZ} + \text{QIWET}}
-              \\
-  S_{L_{ice}} &= \textcolor{brown}{\text{QCFRZ} + \text{QRFRZ}}
-              \\
-  S_{N_{ice}} &= 0
-              \\
-  S_{B_{rim}} &= \textcolor{brown}{\text{BCCOL} + \text{BRCOL} + \text{BIWET}}
-              \\
+  ∂_t\mathcal{N}_{\text{col},l}(D_i) &= ∫_0^∞ ∂_t\mathcal{V}_l(D_i, D_l) \, N'_l(D_l) \, \mathrm{d}D_l,
+  \\
+  ∂_t\mathcal{M}_{\text{col},l}(D_i) &= ∫_0^∞ ∂_t\mathcal{V}_l(D_i, D_l) \, m_l(D_l) \, N'_l(D_l) \, \mathrm{d}D_l,
 \end{align*}
 ```
-
-where $\textcolor{brown}{\text{COL}}$ is the collision rate between liquid droplets and ice particles, $\textcolor{brown}{\text{FRZ}}$ is the component of the collisions that freezes, and $\textcolor{brown}{\text{SHD}}$ is the component of the collisions that lead to droplet shedding (shedding + freezing = collisions). The first letter of the prefix ``Q``, ``N``, and ``B`` specifies that the process rates affect the mass, number, and bulk rime volume of the ice particle, respectively. The second letter, ``C``, ``R``, and ``I``, specify that the process rates affect the cloud, rain, and ice particles, respectively. For multispecies interactions, the reduced species determine the second letter.
-
-Collisions between liquid droplets (cloud or rain) and ice particles are parameterized
- by integrating the volumetric collision rate $∂_t\mathcal{V}$ [$\text{m}^3/\text{s}$]
- over the particle size distributions. The volumetric collision rate is on the form
+with the mass ``m_l(D_l)`` of a drop and the size distribution ``N'_l`` of the liquid.
+All ice particles in a volume of air collect
 ```math
-∂_t\mathcal{V}_l(D_i, D_l) = E(D_i, D_l) K(D_i, D_l) |v_i(D_i) - v_l(D_l)|
-```
-where $l ∈ \{c, r\}$ denotes cloud or rain,
-- ``E(D_i, D_l)`` is the collision efficiency (which we assume to be 1),
-- ``K(D_i, D_l) = π (r_i + D_l/2)^2`` is the collision cross section,
-  - ``r_i`` is the effective radius of the ice particle, which is the radius of a circle with the same cross-sectional area as the (in general, non-spherical) ice particle,
-- ``v_i(D_i)`` and ``v_l(D_l)`` are the terminal velocities of the ice particle and the liquid droplet, respectively.
-
-!!! note "Number of collisions per unit time"
-    If we multiply $∂_t\mathcal{V}_l(D_i, D_l)$ by the liquid droplet size distribution $N'_l(D_l)$, we obtain the kernel
-    ```math
-    ∂_t\mathcal{V}_l(D_i, D_l) N'_l(D_l),
-    ```
-    which represents the number of liquid droplets of size ``D_l`` colliding with an ice particle of size ``D_i`` per unit time. If we know, say, the mass of each liquid droplet, and integrate the mass-kernel over all liquid drop sizes, we get the total mass of the collected liquid droplets by an ice particle of size ``D_i``.
-
-The quantity $∂_t\mathcal{N}_{\text{col},l}(D_i)$ [$\text{s}^{-1}$],
-```math
-∂_t\mathcal{N}_{\text{col},l}(D_i) = ∫_0^∞ ∂_t\mathcal{V}_l(D_i, D_l) N'_l(D_l) \mathrm{d}D_l
-```
-quantifies how many liquid droplets collide with an ice particle of size $D_i$ per unit time.
-
-!!! note "Bulk loss of liquid droplets"
-    The bulk loss of liquid droplets is then given by
-    ```math
-    \textcolor{brown}{\text{NCCOL}} = ∫_0^∞ ∂_t\mathcal{N}_{\text{col},l}(D_i) N'_i(D_i) \mathrm{d}D_i,
-    \quad
-    \textcolor{brown}{\text{NRCOL}} = ∫_0^∞ ∂_t\mathcal{N}_{\text{col},r}(D_i) N'_i(D_i) \mathrm{d}D_i,
-    ```
-
-The total mass of the collected liquid droplets $∂_t\mathcal{M}_{col,l}(D_i)$ [$\text{kg/s}$] can be expressed as
-```math
-∂_t\mathcal{M}_{\text{col},l}(D_i)
-  = ∫_0^∞ ∂_t\mathcal{V}_l(D_i, D_l) N'_l(D_l) m_l(D_l) \mathrm{d}D_l
+∂_t N_{\text{col},l} = ∫_0^∞ ∂_t\mathcal{N}_{\text{col},l}(D_i) \, N'_i(D_i) \, \mathrm{d}D_i,
+\qquad
+∂_t L_{\text{col},l} = ∫_0^∞ ∂_t\mathcal{M}_{\text{col},l}(D_i) \, N'_i(D_i) \, \mathrm{d}D_i.
 ```
 
-When liquid droplets collide with ice particles, we assume that they can either freeze or be shed as
- rain particles. Above freezing, all particles are shed. In subfreezing temperatures, normally all particles are frozen. However,
- close to the freezing temperature, there may not be enough time for all particles to freeze.
- We refer to this as the wet growth regime. In this case, the particles that are not frozen are shed as rain.
- The wet growth regime is determined by comparing the freezing rate to the collection rate.
+The collected liquid freezes only as fast as it loses its latent heat to the air.
+At and above the freezing temperature, it does not freeze.
 
-The maximum freezing rate is based on Musil (1970) [Musil1970](@cite),
- which considers the heat transfer rate for a spherical wet hailstone.
- The maximum freezing rate [kg/s] is computed as
+#### Heat budget of the freezing
+
+The maximum freezing rate of one particle follows Musil (1970) [Musil1970](@cite),
+who considers the heat transfer from a spherical wet hailstone with its surface at the freezing temperature.
+A particle of diameter $D$ freezes at most the mass
 ```math
-∂_t\mathcal{M}_\text{max}(D_i)
-  = 2π D_i F_v(D_i) \frac{K_t ΔT + L_v D_v Δρ_{v,\text{sat}}}{L_f - C_p ΔT}
+\frac{2π \left( K_t ΔT + L_v D_v Δρ_{v,\text{sat}} \right)}{L_f - C_p ΔT} \, D F_v(D)
 ```
-where the first term in the numerator is the heat transfer rate to the air surrounding the hailstone,
- and the second term is evaporative cooling. The denominator is the heat that must be dissipated by the hailstone.
+per unit time.
+The ventilation factor ``F_v(D)`` is the heat and vapor exchange of a falling particle with the air,
+relative to that of a particle at rest.
+The numerator is the heat that the particle loses to the air,
+by conduction in the first term and by evaporation in the second.
+The denominator is the heat that one kilogram of the collected liquid releases:
+the latent heat of fusion, less the heat that warms the liquid to the freezing temperature.
 The latent heats ``L_v`` and ``L_f`` are evaluated at the freezing temperature, the temperature of the particle surface.
+
+The evaporation term holds for air that is saturated with respect to ice.
+In drier air, the evaporation removes more heat,
+so the scheme freezes too little within a few degrees of the freezing temperature.
+At half of this saturation, the heat loss is 1.15 times that of the formula at -10 °C, and 3.8 times at -1 °C.
 
 !!! details "Symbol definitions"
     | Symbol     | Units | Description |
     |:-----------|:------|:------------|
-    | $D_i$      | $\text{m}$       | diameter of the ice particle |
-    | $F_v(D_i)$ | $-$              | ventilation factor |
+    | $D$        | $\text{m}$       | diameter of the particle |
+    | $F_v(D)$   | $-$              | ventilation factor |
     | $K_t$      | $\text{W/(m K)}$ | thermal conductivity |
-    | $ΔT$       | $\text{K}$       | temperature difference between the surface of the ice particle and the surrounding air |
+    | $ΔT$       | $\text{K}$       | temperature difference between the surface of the particle and the surrounding air |
     | $L_v$      | $\text{J/kg}$    | latent heat of vaporization |
     | $D_v$      | $\text{m}^2/\text{s}$    | vapor diffusivity |
-    | $Δρ_{v,\text{sat}}$  | $\text{kg}/\text{m}^3$ | difference in saturation vapor density over ice, between the surface of the ice particle and the surrounding air |
+    | $Δρ_{v,\text{sat}}$  | $\text{kg}/\text{m}^3$ | difference in saturation vapor density over ice, between the surface of the particle and the surrounding air |
     | $L_f$      | $\text{J/kg}$     | latent heat of fusion |
     | $C_p$      | $\text{J/(kg K)}$ | specific heat capacity of water |
 
-For collisions with ice particles of size $D_i$, the freezing (riming) rate $∂_t\mathcal{M}_\text{frz}$ [$\text{kg/s}$] is thus
+Only ``D F_v(D)`` depends on the particle.
+A population of particles therefore freezes at most the rate
 ```math
-∂_t\mathcal{M}_\text{frz} = \min \left( ∂_t\mathcal{M}_\text{col}, ∂_t\mathcal{M}_\text{max} \right),
-\quad \textsf{where} \quad
-∂_t\mathcal{M}_\text{col} = ∂_t\mathcal{M}_\text{col,c} + ∂_t\mathcal{M}_\text{col,r},
+C = \frac{2π \left( K_t ΔT + L_v D_v Δρ_{v,\text{sat}} \right)}{L_f - C_p ΔT} ∫_0^∞ D F_v(D) N'(D) \mathrm{d}D,
 ```
-where $∂_t\mathcal{M}_{col}$ is the total mass of the collected liquid droplets. The fraction of the collected liquid that freezes is given by
-```math
-f_\text{frz}(D_i)
-  = \frac{∂_t \mathcal{M}_\text{frz}(D_i)}{∂_t \mathcal{M}_\text{col}(D_i)}
-```
+which is its freezing capacity [kg/m³/s].
+The ice has the capacity ``C_i``, and its integral also sets the rate of [melting](@ref P3-melting).
+The raindrops have the capacity ``C_r``, and the section [Rain evaporation](@ref) gives the closed form of their integral.
 
-!!! note "Bulk freezing rates"
-    The bulk freezing rates are obtained by integrating the per-particle freezing rates over the ice particle size distribution,
+Both capacities decrease to zero at the freezing temperature.
+They are infinite for ``ΔT ≥ L_f / C_p ≈ 80 \text{ K}``, where the warming of the liquid absorbs all of its latent heat.
+
+#### Wet growth of the ice
+
+An ice particle freezes all the liquid that it collects if it loses the latent heat in less time than it takes to collect the liquid.
+This regime is dry growth, and the opposite regime is wet growth.
+The ratio of the two times is the wetness ``W`` of the ice.
+For cloud water alone, it is ``W = ∂_t L_{\text{col},c} / C_i``, and the fraction of the collected cloud water that freezes is
+```math
+f_c = \frac{1}{\left(1 + W^4\right)^{1/4}}.
+```
+The denominator is a smooth maximum of 1 and ``W``,
+so the frozen mass ``f_c \, ∂_t L_{\text{col},c}`` is a smooth minimum of the collected mass ``∂_t L_{\text{col},c}`` and of the capacity ``C_i``.
+
+!!! details "Derivation from the limit of each ice particle"
+    An ice particle of diameter ``D_i`` collects the mass ``u(D_i)`` of cloud water per unit time, and freezes at most the mass ``c(D_i)``.
+    With its wetness ``W(D_i) = u / c``, it freezes the fraction ``\min(1, 1/W(D_i))``.
+    The fraction for all ice is the mean of this fraction over the collected mass,
     ```math
-    \textcolor{brown}{\text{QCFRZ}}
-      = ∫_0^∞ ∂_t\mathcal{M}_{\text{col},c}(D_i) f_\text{frz}(D_i) N'_i(D_i) \mathrm{d}D_i,
-    \quad
-    \textcolor{brown}{\text{QRFRZ}}
-      = ∫_0^∞ ∂_t\mathcal{M}_{\text{col},r}(D_i) f_\text{frz}(D_i) N'_i(D_i) \mathrm{d}D_i,
+    f_c = \left\langle \min\big(1, 1/W(D_i)\big) \right\rangle,
+    \qquad
+    \langle g \rangle = \frac{∫_0^∞ g \, u N'_i \, \mathrm{d}D_i}{∫_0^∞ u N'_i \, \mathrm{d}D_i}.
     ```
-    which can be combined to give the bulk liquid freezing rate
+    The mean of ``1/W(D_i)`` is exactly ``1/W``, so ``y = W/W(D_i)`` has the mean 1, and its distribution does not depend on ``W``.
+    With the probability ``P(y > t)`` that ``y`` exceeds ``t``, the fraction is
     ```math
-    \textcolor{brown}{\text{QCFRZ} + \text{QRFRZ}}
-      = ∫_0^∞ ∂_t \mathcal{M}_\text{frz}(D_i)                   N'_i(D_i) \mathrm{d}D_i
-      = ∫_0^∞ ∂_t \mathcal{M}_\text{col}(D_i) f_\text{frz}(D_i) N'_i(D_i) \mathrm{d}D_i
+    f_c = \frac{1}{W} \left\langle \min(W, y) \right\rangle = \frac{1}{W} ∫_0^W P(y > t) \, \mathrm{d}t.
     ```
-
-Any excess mass $∂_t\mathcal{M}_{shd}$ [$\text{kg/s}$] is shed as rain, where
-```math
-∂_t\mathcal{M}_\text{shd} = ∂_t\mathcal{M}_{col} - ∂_t\mathcal{M}_\text{frz}
-```
-We assume that all shed droplets are shed at some fixed diameter $D_\text{shd}$.
-  Following [MorrisonMilbrandt2015](@cite), we set $D_\text{shd} = 1 \text{ mm}$.
-  This implies that the number of shed droplets is
-```math
-∂_t\mathcal{N}_\text{shd} = \frac{∂_t\mathcal{M}_\text{shd}}{m(D_\text{shd})}
-```
-
-!!! note "Bulk source to rain mass and number"
-    The corresponding bulk source to rain mass and number is
+    The form ``f_c = (1 + W^p)^{-1/p}`` is the exact result for
     ```math
-    \begin{align*}
-    \textcolor{brown}{\text{QCSHD}}
-    &= ∫_0^∞ (1 - f_{\text{frz}}(D_i)) ∂_t\mathcal{M}_\text{c,col}(D_i) N'_i(D_i) \mathrm{d}D_i
-    \\
-    \textcolor{brown}{\text{QRSHD}}
-    &= ∫_0^∞ (1 - f_{\text{frz}}(D_i)) ∂_t\mathcal{M}_\text{r,col}(D_i) N'_i(D_i) \mathrm{d}D_i
-    \\
-    \textcolor{brown}{\text{NRSHD}}
-    &= \frac{\textcolor{brown}{\text{QCSHD} + \text{QRSHD}}}{m(D_\text{shd})} \quad \text{below freezing},
-    \end{align*}
+    P(y > t) = \left(1 + t^p\right)^{-(1 + 1/p)},
     ```
-    Because we assume that any shed droplets are rain, the shed cloud water
-    ``\text{QCSHD}`` is a source of rain mass, while the shed rain water
-    ``\text{QRSHD}`` returns to the rain category and does not change the
-    rain mass.
-    The shed drops re-enter rain at the shedding diameter ``D_\text{shd}``,
-    which gives the rain number source ``\text{NRSHD}``.
+    a Burr distribution of type XII with the mean 1.
+    The standard deviation ``s`` of ``\log W(D_i)`` over the collected mass gives the exponent, with the trigamma function ``ψ_1``:
+    ```math
+    p^2 s^2 = ψ_1(1) + ψ_1(1 + 1/p).
+    ```
+    The minimum ``\min(1, 1/W)`` is the limit ``s → 0``, in which all particles have the same wetness.
+    For an area ``A ∝ D^σ``, a fall speed ``v ∝ D^β`` and large Reynolds numbers, the wetness is ``W(D_i) ∝ D_i^{σ - 3/2 + β/2}``.
+    The collected cloud mass then has a gamma distribution in ``D_i`` with the shape parameter ``1 + μ + σ + β``, so
+    ```math
+    s = \left(σ - \frac{3}{2} + \frac{β}{2}\right) \sqrt{ψ_1(1 + μ + σ + β)}.
+    ```
+    An exponential size distribution, ``μ = 0``, with ``σ = 2`` and ``β = 1/2`` gives ``s = 0.43`` and ``p = 3.9``.
+    Ice with a mean mass above 1 mg has a flatter fall speed and a smaller spread.
+    The best exponent is then about 6 for a rime mass fraction up to 0.8, and between 3 and 14 for graupel and hail.
+    The scheme uses ``p = 4`` for all ice, which needs two square roots.
+    The fraction ``f_c`` then differs from the mean of ``\min(1, 1/W(D_i))`` by at most 0.11
+    for the three populations of the figure in [Cloud water and rain together](@ref),
+    and by up to 0.22 for rimed ice of a few micrograms and a low rime density.
 
-    Above freezing, the scheme holds no liquid on the ice, so it sheds all the liquid that the ice collects.
-    The mass of the collected rain never leaves the rain, and the number of raindrops then stays the same as well:
-    ``\text{NRCOL} = 0`` in the sources, and ``\text{NRSHD} = \text{QCSHD} / m(D_\text{shd})``.
-    This is a net closure and not a description of single collisions:
-    small ice retains the drops that it collects until it melts, and large or dense ice sheds them as new drops.
-    [MorrisonMilbrandt2015](@cite) shed the collected rain as drops of 1 mm above freezing.
-    The reference code removes the collected drops and adds none, while their mass stays in the rain,
-    so the mean drop mass grows as long as the ice collects rain.
+#### Freezing of the raindrops
 
-The particles that collect more liquid than they can freeze, ``∂_t\mathcal{M}_\text{col}(D_i) > ∂_t\mathcal{M}_\text{max}(D_i)``, form the wet set, where ``f_\text{frz} < 1``.
-The figure shows the collected mass and the maximum freezing rate of one particle for a rimed ice population at -10 °C with cloud and some rain.
-The smallest particles collect mostly rain, about the same mass whatever their diameter, while their maximum freezing rate falls as the diameter decreases.
-The particles below about 0.1 mm therefore form the wet set and shed, and the larger particles freeze all the liquid they collect.
+A raindrop freezes after two steps: ice has to touch it, and it has to lose its latent heat.
+
+The first step takes the mean time ``1/k``, with the rate ``k = ∂_t L_{\text{col},r} / L_r``.
+
+In the second step, ice first grows through the supercooled drop within a short time,
+until the latent heat has warmed the drop to the freezing temperature, see Section 16.1.4 of [PruppacherKlett2010](@cite).
+Only the fraction ``C_p ΔT / L_f`` of the drop, about ``ΔT / 80 \text{ K}``, freezes in this time.
+The rest freezes as fast as the drop loses heat to the air.
+A drop of 1 mm needs about 12 s at -10 °C and 120 s at -1 °C.
+The rain mass ``L_r`` needs the time ``τ = L_r / C_r``,
+which is about 1.7 times that of a drop of the mean mass, because large drops need more time.
+
+The two steps follow each other, so the fraction of the rain that freezes per unit time is
+```math
+\frac{1}{1/k + τ} = \frac{k}{1 + kτ}, \qquad kτ = \frac{∂_t L_{\text{col},r}}{C_r}.
+```
+The ice takes up part of the latent heat of the drops that touch it.
+In wet growth it cannot lose this heat fast enough,
+and only the fraction ``(1 + W^4)^{-1/4}`` of the liquid that touches the ice freezes on it.
+The mean time until a drop touches ice that can freeze it is then ``(1 + W^4)^{1/4} / k`` instead of ``1/k``,
+and the fraction of the collected rain that freezes is
+```math
+f_r = \frac{1}{\left(1 + W^4\right)^{1/4} + ∂_t L_{\text{col},r} / C_r}.
+```
+
+#### Cloud water and rain together
+
+Cloud droplets and raindrops share the heat loss of the ice, but they meet a different wetness.
+The fraction ``f_c`` has ``W_c`` in place of ``W``, and the fraction ``f_r`` has ``W_r``:
+```math
+W_c = \frac{1}{C_i} \left( ∂_t L_{\text{col},c} + \frac{∂_t L_{\text{col},r}}{1 + ∂_t L_{\text{col},r} / C_r} \right),
+\qquad
+W_r = \frac{∂_t L_{\text{col},c}}{C_i} + \frac{∂_t L_{\text{col},r}}{C_i + \tilde{N}_i C_r / \tilde{N}_r}.
+```
+Here, ``\tilde{N}_i`` and ``\tilde{N}_r`` are the numbers of the size distributions of the ice and of the raindrops.
+- In ``W_c``, the rain counts with the rate at which it would freeze in dry growth,
+  ``∂_t L_{\text{col},r} / (1 + ∂_t L_{\text{col},r} / C_r)``, which is at most ``C_r``.
+  Rain then takes from the cloud water at most the heat loss that its own freezing needs,
+  and never lowers the total freezing rate below its value without rain.
+- In ``W_r``, the capacity of each ice particle for rain includes the capacity ``C_r / \tilde{N}_r`` of one raindrop,
+  because a particle that has collected a raindrop loses at least the heat that the drop would lose.
+
+Together, the ice and the raindrops freeze at most the rate ``C_i + C_r``.
+
+The figure shows each liquid alone, for three populations of ice.
+The left panel compares ``f_c`` for cloud water without rain with the limit of each ice particle.
+The right panel shows ``f_r`` for rain without cloud water against the temperature,
+for 1 g/m³ of rain whose mean mass is that of a drop of 1 mm.
+The crystals of the figure touch each raindrop many times while it freezes, so ``f_r`` is small, and the time ``τ`` sets the rate.
+A hailstone collects its liquid from a small part of the raindrops, and its wetness sets the rate close to the freezing temperature.
 
 ```@example
-include("plots/P3WetSet.jl")
+include("plots/P3FrozenFractions.jl") # hide
 nothing # hide
 ```
-![](P3WetSet.svg)
+![](P3FrozenFractions.svg)
 
-Finally, how does this affect the rime volume?
+Riming removes the mass and the number of the drops that freeze:
+```math
+∂_t L_c^\text{riming} = -f_c \, ∂_t L_{\text{col},c},
+\qquad
+∂_t L_r^\text{riming} = -f_r \, ∂_t L_{\text{col},r},
+\qquad
+∂_t N_r^\text{riming} = -f_r \, \frac{N_r}{\tilde{N}_r} \, ∂_t N_{\text{col},r}.
+```
 
-Collisions with rain, cloud, and shedded wet growth all contribute to the rime volume.
+#### Liquid that does not freeze
 
-The change in rime volume is given by the change in mass divided by some rime density.
+P3 has no liquid on the ice, so the liquid that does not freeze is rain:
+
+- The cloud water is shed as raindrops of a fixed diameter $D_\text{shd}$.
+  Following [MorrisonMilbrandt2015](@cite), we set $D_\text{shd} = 1 \text{ mm}$.
+- A raindrop that has touched ice and is not frozen yet stays rain, with its mass, number and size.
+  It falls as rain, and it freezes later or arrives at the melting level as liquid.
+
+The shed cloud water adds the mass and the number
+```math
+∂_t L_r^\text{shedding} = -∂_t L_c^\text{shedding} = (1 - f_c) \, ∂_t L_{\text{col},c},
+\qquad
+∂_t N_r^\text{shedding} = \frac{∂_t L_r^\text{shedding}}{m_r(D_\text{shd})}
+```
+to the rain, with the mass ``m_r(D_\text{shd})`` of a raindrop of the diameter ``D_\text{shd}``.
+
+At and above the freezing temperature, ``f_c = f_r = 0``,
+so the ice sheds all the cloud water that it collects, and the collected rain does not change.
+The reference implementation of P3 instead removes the collected raindrops above freezing and keeps their mass in the rain,
+so the mean drop mass grows as long as the ice collects rain.
+
+#### Rime volume
+
+Riming adds the volume of the frozen liquid at its local rime density,
+which depends on the diameters of the ice particle and of the drop.
 
 !!! note "Local rime density parameterization"
     Following [MorrisonMilbrandt2015](@cite), we apply the Cober & List (1993) [CoberList1993](@cite) parameterization to calculate the local rime density for each collision pair.
@@ -870,13 +918,23 @@ The change in rime volume is given by the change in mass divided by some rime de
     \begin{cases}
       a_\text{CL} + b_\text{CL} R_i + c_\text{CL} R_i^2         & \text{if }\, 1 ≤ R_i ≤ 8,
       \\
-      (1 - \frac{R_i-8}{12-8}) ρ'_{rim}(8) + \frac{R_i-8}{12-8} ρ^* & \text{if }\, 8 < R_i ≤ 12,
+      (1 - \frac{R_i-8}{12-8}) ρ'_{rim}(8) + \frac{R_i-8}{12-8} ρ_i & \text{if }\, 8 < R_i ≤ 12,
     \end{cases}
     \end{align}
     ```
-    where $ρ^* = 916.7$ kg/m³ is the density of solid bulk ice, and $a_\text{CL}, b_\text{CL}, c_\text{CL}$ are the coefficients for the Cober & List (1993) parameterization [CoberList1993](@cite).
-    The $R_i$ quantity is limited to the range $1 ≤ R_i ≤ 12$.
+    where $ρ_i = 916.7$ kg/m³ is the density of solid bulk ice, and $a_\text{CL}, b_\text{CL}, c_\text{CL}$ are the coefficients for the Cober & List (1993) parameterization [CoberList1993](@cite).
     Their values are $a_\text{CL} = 51$, $b_\text{CL} = 114$, and $c_\text{CL} = -5.5$.
+    The $R_i$ quantity has $D_l$ in μm, $Δv$ in m/s and the temperature difference in K, and is limited to the range $1 ≤ R_i ≤ 12$.
+
+    The ratio $R_i$ depends on the temperature of the particle surface, for which the scheme takes the temperature $T$ of the air.
+    In nature the surface is warmer, because the freezing liquid releases latent heat,
+    and in wet growth it is at the freezing temperature.
+    In the simulations of [MilbrandtMorrison2013](@cite), a surface 2 °C warmer than the air had very little effect.
+
+    The parameterization applies here to all drops.
+    The range extends to $R_i = 12$,
+    as in the [P3 Fortran code](https://github.com/P3-microphysics/P3-microphysics/blob/v5.3.15/src/microphy_p3.f90#L3197-L3206),
+    which has 900 kg/m³ there instead of $ρ_i$.
 
 The change in rime volume at some diameter $D_i$ is then given by
 ```math
@@ -884,38 +942,42 @@ The change in rime volume at some diameter $D_i$ is then given by
   = ∫_0^∞ \frac{∂_t\mathcal{V}_l(D_i, D_l) m_l(D_l)}{ρ'_{rim}(R_i(D_i, D_l))} N'_l(D_l) \mathrm{d}D_l
 ```
 
-!!! note "Bulk rime volume change from collisions"
-    The bulk rate of rime volume change is limited by the fraction of mass that freezes, and is then given by
-    ```math
-    \textcolor{brown}{\text{BCCOL} + \text{BRCOL}}
-      = \sum_{l ∈ \{c, r\}} ∫_0^∞ ∂_t\mathcal{B}_{\text{rim},l}(D_i) f_\text{frz}(D_i) N'_i(D_i) \mathrm{d}D_i
-    ```
+The frozen part of the cloud water and of the rain has the mean local rime density of its collected mass,
+so riming adds the rime volume
+```math
+∂_t B_{rim}^\text{riming} = \sum_{l ∈ \{c, r\}} f_l ∫_0^∞ ∂_t\mathcal{B}_{\text{rim},l}(D_i) N'_i(D_i) \mathrm{d}D_i.
+```
 
 In the wet growth regime, the rime compacts, rapidly relaxing towards the solid bulk ice density of $916.7$ kg/m³.
 Because the P3 scheme only tracks the bulk rime volume $B_\text{rim}$, the densification rate is applied to the bulk rime volume.
-The intensity of wet growth is measured by the fraction of the collected liquid mass that is shed,
+The intensity of wet growth is measured by
 ```math
-f_\text{shd}
-= \frac{\textcolor{brown}{\text{QCSHD} + \text{QRSHD}}}
-{\textcolor{brown}{\text{QCFRZ} + \text{QCSHD} + \text{QRFRZ} + \text{QRSHD}}},
+f_\text{wet} = 1 - f_c,
 ```
-which is zero when all collected liquid freezes, and approaches one when little of it freezes.
-Densification requires freezing, so $f_\text{shd}$ is zero at and above the freezing temperature.
+the fraction of the collected cloud water that does not freeze.
+It is about ``W_c^4 / 4`` if the wetness ``W_c`` is small, and approaches one if ``W_c`` is large.
+Rain adds at most ``C_r / C_i`` to ``W_c``, by the heat that it releases.
+Densification requires freezing, so $f_\text{wet}$ is zero at and above the freezing temperature.
 
-!!! note "Bulk rime volume change from wet growth"
-    The bulk rate of rime volume change is then given by
-    ```math
-    \begin{align*}
-    \textcolor{brown}{\text{QIWET}}
-      &= f_\text{shd} ⋅ \frac{1}{τ_\text{wet}} (L_\text{ice} - L_\text{rim})
-      = f_\text{shd} ⋅ \frac{1}{τ_\text{wet}}  L_\text{ice} (1 - F_{rim})
-    \\
-    \textcolor{brown}{\text{BIWET}}
-      &= f_\text{shd} ⋅ \frac{1}{τ_\text{wet}} \left(\frac{L_\text{ice}}{ρ^*} - B_\text{rim}\right) \\
-    \end{align*}
-    ```
+The rime mass and volume relax toward those of solid ice of the density ``ρ_i`` with the time scale ``τ_\text{wet}``:
+```math
+∂_t L_{rim}^\text{densification} = f_\text{wet} \, \frac{L_{ice} - L_{rim}}{τ_\text{wet}},
+\qquad
+∂_t B_{rim}^\text{densification} = \frac{f_\text{wet}}{τ_\text{wet}} \left(\frac{L_{ice}}{ρ_i} - B_{rim}\right).
+```
 
-### Heterogeneous Freezing
+!!! note "Differences with Morrison & Milbrandt (2015)"
+    The collisions of this package differ from those of [MorrisonMilbrandt2015](@cite):
+    - The collected liquid that freezes is a smooth minimum of the collected mass and of the maximum freezing rate of all ice,
+      instead of the minimum of the two.
+      The rate for rain also includes the time that a raindrop needs to freeze.
+    - The collected rain that does not freeze keeps its number and size, instead of becoming drops of 1 mm.
+    - The rime volume follows from a local rime density for each pair of an ice particle and a drop, also for raindrops.
+      [MorrisonMilbrandt2015](@cite) use this density only for cloud droplets, and 900 kg/m³ for raindrops.
+    - In wet growth, the densification is a fast relaxation of the bulk rime, instead of an instantaneous change of each particle.
+      It is proportional to the fraction of the collected cloud water that does not freeze.
+
+### [Immersion freezing](@id P3-immersion-freezing)
 
 Immersion freezing is parameterized based on water activity and follows the ABIFM
   parameterization from [KnopfAlpert2013](@cite).
@@ -925,18 +987,17 @@ The immersion freezing nucleation rates for ice number and ice content are
   computed from the available cloud droplet number concentration and
   cloud water content:
 ```math
-\frac{dN}{dt} = J_\textrm{ABIFM} \, A_a \, N_{lcl}
+∂_t N_{ice}^\text{immersion freezing} = J_\textrm{ABIFM} \, A_a \, N_c,
+\qquad
+∂_t L_{ice}^\text{immersion freezing} = J_\textrm{ABIFM} \, A_a \, L_c
 ```
-```math
-\frac{dL}{dt} = J_\textrm{ABIFM} \, A_a \, q_{lcl} \, \rho_a
-```
-where
-- ``J_\textrm{ABIFM}`` - is the immersion freezing nucleation rate coefficient,
-- ``A_a`` - is the assumed surface area of insoluble ice nucleating particles
-  per droplet (currently a constant ``10^{-10}`` m``^2``),
-- ``N_{lcl}`` and ``q_{lcl}`` - cloud droplet number concentration and
-  cloud water specific content,
-- ``\rho_a`` - air density.
+with
+- the nucleation rate coefficient ``J_\textrm{ABIFM}`` of immersion freezing [1/m²/s],
+- the assumed surface area ``A_a`` of the insoluble ice nucleating particles in each droplet,
+  currently a constant ``10^{-10}`` m``^2``,
+- the number ``N_c`` and the mass ``L_c`` of the cloud droplets per volume of air.
+
+The rates are not zero above the freezing temperature, so a host model must apply them only below it.
 
 ```@example
 include("plots/P3ImmersionFreezing.jl")
@@ -945,28 +1006,42 @@ include("plots/P3ImmersionFreezing.jl")
 
 ### [Melting](@id P3-melting)
 
-Melting follows from heat conduction to the particles, as in the
-  [1-moment scheme](https://clima.github.io/CloudMicrophysics.jl/dev/Microphysics1M/#Snow-melt).
-A particle of diameter ``D`` and capacitance ``C = D/2`` melts at
+Melting follows from heat conduction to the particles,
+  as in the [1-moment scheme](https://clima.github.io/CloudMicrophysics.jl/dev/Microphysics1M/#Snow-melt).
+A particle of diameter ``D`` melts at
 ```math
-\frac{dm}{dt} = \frac{2 \pi D \, K_\mathrm{thermo}}{L_f} \left(T - T_\mathrm{freeze}\right) F_v(D),
+\frac{dm}{dt} = \frac{2 \pi D \, K_t}{L_f} \left(T - T_\mathrm{freeze}\right) F_v(D),
 ```
-with ``L_f`` evaluated at ``T_\mathrm{freeze}``, the temperature of the particle surface,
-  and the ventilation factor of [SeifertBeheng2006](@cite) with the selected [terminal velocity](@ref P3-terminal-velocity) of the ice.
-Mass and number melt at the same fractional rate, that of the particle size distribution:
+with the thermal conductivity ``K_t`` of the air,
+the latent heat of fusion ``L_f`` at the temperature ``T_\mathrm{freeze}`` of the particle surface,
+and the ventilation factor ``F_v`` of [SeifertBeheng2006](@cite)
+with the selected [terminal velocity](@ref P3-terminal-velocity) of the ice.
+The mass rate is the integral over the size distribution,
+and melting removes the same fraction of the ice number as of the ice mass:
 ```math
-f = \frac{\int_{0}^{\infty} \frac{dm}{dt} N'(D) \, \mathrm{d}D}{\int_{0}^{\infty} m(D) N'(D) \, \mathrm{d}D}, \qquad
-\left. \frac{dL}{dt} \right|_\mathrm{melt} = L f, \qquad
-\left. \frac{dN}{dt} \right|_\mathrm{melt} = N f.
+∂_t L_{ice}^\text{melting} = -∫_0^∞ \frac{dm}{dt} N'(D) \, \mathrm{d}D, \qquad
+∂_t N_{ice}^\text{melting} = \frac{N_{ice}}{L_{ice}} \, ∂_t L_{ice}^\text{melting}.
 ```
-The size distribution solves the shape problem, so its mass equals ``L``, and ``L f`` is the integral of ``dm/dt`` over the distribution.
-``N`` is the prognostic ice number, so that a step removes at most the number that exists, while the size distribution has the number bounded by the mean particle mass limits.
-The number tendency of ice self-collection scales with the prognostic number in the same way.
+``N_{ice}`` is the prognostic ice number.
+The number of the size distribution can differ from it, because the mean particle mass of the distribution is limited.
 
 ```@example
 include("plots/P3Melting.jl")
 ```
 ![](P3_ice_melt.svg)
+
+### [Self-collection](@id P3-self-collection)
+
+Two ice particles that collide stick together.
+This decreases the ice number, and leaves the ice mass, the rime mass and the rime volume unchanged:
+```math
+∂_t N_{ice}^\text{self-collection} = -\frac{N_{ice}}{\tilde{N}}
+  ∫_0^∞ ∫_{D_1}^∞ π (r_1 + r_2)^2 \, |v_i(D_1) - v_i(D_2)| \, N'(D_2) \, N'(D_1) \, \mathrm{d}D_2 \, \mathrm{d}D_1,
+```
+with the radii ``r_1`` and ``r_2`` of circles with the projected areas of the two particles, and a collision efficiency of 1.
+The inner integral starts at ``D_1``, so that each pair of particles counts once.
+The factor ``N_{ice} / \tilde{N}`` converts the loss of the size distribution to that of the state,
+see [Bounding the mean particle mass](@ref).
 
 ## [Lookup tables](@id P3-lookup-tables)
 
@@ -1005,11 +1080,10 @@ Each tabulated process is faster by the following factor:
 | melting | 10 |
 | mean fall speeds | 50 |
 | self-collection | 2000 |
-| liquid-ice collisions, below freezing | 60 |
-| liquid-ice collisions, above freezing | 500 |
+| liquid-ice collisions | 570 |
 
-On the default grid, the tables take 104 MB in `Float32` and 208 MB in `Float64`.
-They build in about 70 s on 16 CPU threads, and in a few seconds on a GPU after the first call, which compiles the build.
+On the default grid, the tables take 90 MB in `Float32` and 180 MB in `Float64`.
+They build in about 65 s on 16 CPU threads, and in a few seconds on a GPU after the first call, which compiles the build.
 The times behind these factors are in [Cost of the tables](@ref P3-cost-of-the-tables).
 
 ### What is tabulated
@@ -1032,24 +1106,24 @@ The [fall speeds](@ref P3-terminal-velocity) ``v_n`` and ``v_m`` are tabulated a
 \begin{aligned}
 M_v &= \frac{1}{\tilde{N}} ∫_0^∞ D^{3/2} v(D)^{1/2} N'(D) \mathrm{d}D,
 \\
-K_{SLF} &= \frac{1}{\tilde{N}^2} ∫_0^∞ ∫_{D_1}^∞ π (r_1 + r_2)^2 |v(D_1) - v(D_2)| N'(D_2) N'(D_1) \mathrm{d}D_2 \mathrm{d}D_1.
+K_{ii} &= \frac{1}{\tilde{N}^2} ∫_0^∞ ∫_{D_1}^∞ π (r_1 + r_2)^2 |v(D_1) - v(D_2)| N'(D_2) N'(D_1) \mathrm{d}D_2 \mathrm{d}D_1.
 \end{aligned}
 ```
 With the ventilation factor ``F_v(D) = a + b \sqrt{D v(D)}``, the melting integral is ``∫ D F_v(D) N'(D) \mathrm{d}D = a M_1 + b \tilde{N} M_v``, and the first moment ``M_1`` has a closed form.
 The coefficients ``a`` and ``b`` depend on the air, and enter at run time.
 
-The [collisions with liquid droplets](@ref P3-collisions) have tables of the collected number and mass of cloud and rain, which give ``\textcolor{brown}{\text{NCCOL}}``, ``\textcolor{brown}{\text{NRCOL}}`` and the collected mass:
+The [collisions with liquid droplets](@ref P3-collisions) have tables of the collected number and mass of cloud and rain, which give ``∂_t N_{\text{col},l}`` and ``∂_t L_{\text{col},l}``:
 ```math
 \frac{1}{\tilde{N} \tilde{N}_l} ∫_0^∞ ∂_t\mathcal{N}_{\text{col},l}(D) N'(D) \mathrm{d}D,
 \qquad
 \frac{1}{\tilde{N} L_l} ∫_0^∞ ∂_t\mathcal{M}_{\text{col},l}(D) N'(D) \mathrm{d}D,
 ```
 as functions of ``\big(\textcolor{blue}{λ}, \textcolor{red}{F_{rim}}, \textcolor{red}{ρ_{rim}}, \textcolor{orange}{ρ_a}, \textcolor{green}{\bar{m}_l}\big)``.
-The local rime density depends on the temperature only through ``R_i ∝ 1 / |T - T_\text{freeze}|``, so a table of the mean local rime density of the collected mass on one more coordinate, the ratio ``\textcolor{purple}{R}`` of the mean impact scale to ``|T - T_\text{freeze}|``, covers every temperature below freezing.
+The local rime density depends on the temperature only through ``R_i ∝ 1 / |T - T_\text{freeze}|``, so a table of the mean local rime density of the collected mass on the ratio ``\textcolor{purple}{R}`` of the mean impact scale to ``|T - T_\text{freeze}|`` covers every temperature below freezing.
+Its other coordinates are ``\textcolor{blue}{λ}``, ``\textcolor{red}{F_{rim}}`` and ``\textcolor{green}{\bar{m}_l}``.
 
-The fraction ``f_\text{frz}`` of the collected mass that freezes depends on the temperature and the air through the maximum freezing rate ``∂_t\mathcal{M}_\text{max}``, so the bulk freezing and shedding rates are not tabulated directly.
-Instead, the tables hold the mass ``∂_t\mathcal{M}_{\text{col},l}(D)`` that one particle collects and the diameter dependence ``D^{3/2} v(D)^{1/2}`` of ``∂_t\mathcal{M}_\text{max}``, and the fractions of the integrals that come from the particles below a diameter.
-At run time, these tables locate the wet set ``W = \{D : ∂_t\mathcal{M}_\text{col}(D) > ∂_t\mathcal{M}_\text{max}(D)\}``, and give the frozen and the shed mass as the integrals over the particles outside and inside ``W``.
+The fractions of the collected cloud and rain that freeze need no further table,
+because they follow from the collected masses and from the ventilation integrals of the ice and the raindrops.
 
 The temperature, the air properties other than the air density, and the ice and liquid number and mass enter at run time and are not tabulated.
 The tables are uniform in ``\log λ``, in ``1 - \sqrt{1 - F_{rim}}``, which spreads the rime mass fractions near one, in ``ρ_{rim}``, and in ``\log ρ_a``, ``\log \bar{m}_l`` and ``\log R``, and they are read by multilinear interpolation.
@@ -1072,7 +1146,8 @@ The other coordinates keep their derivatives through the interpolation, so the d
 
 ### Accuracy
 
-On the default grid, the 99th percentile of the relative error against Gauss-Legendre quadrature of order 16 is at most 3% for most rates, and 6% for the rime volume collected from cloud.
+On the default grid, the 99th percentile of the relative error against Gauss-Legendre quadrature of order 16 is at most 4% for most rates, and 6% for the number, mass and rime volume collected from rain.
+For the fractions of the collected cloud and rain that freeze, the 99th percentile of the absolute error is 0.002, and the largest error on 2000 random states is 0.013.
 The script `test/microphysics/p3_tables_accuracy.jl` measures and prints the errors of every rate, for the default grid or for any other grid.
 
 ## Acknowledgments

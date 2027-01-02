@@ -1,10 +1,10 @@
 using Test: @testset, @test, @test_throws, @inferred
 import CloudMicrophysics.P3Scheme as P3
-import CloudMicrophysics.Utilities as UT
 import CloudMicrophysics.Parameters as CMP
 import CloudMicrophysics.ThermodynamicsInterface as TDI
 import CloudMicrophysics.Common as CO
 import CloudMicrophysics.SizeDistributions as SD
+import CloudMicrophysics.Utilities as UT
 import ClimaParams as CP
 import ForwardDiff as FD
 import BenchmarkTools as BT
@@ -21,11 +21,7 @@ const TEST_GRID = (;
     ice = TEST_ICE_AXES,
     cloud_collision = (; logλ = 48, w = 9, ρ_rim = 4, logρₐ = 5, cloud_logm̄ = 10),
     rain_collision = (; logλ = 48, w = 9, ρ_rim = 4, logρₐ = 5, rain_logm̄ = 9),
-    rime_density = (; logλ = 12, w = 4, ρ_rim = 3, logρₐ = 3, cloud_logm̄ = 5, rain_logm̄ = 6, logR = 24),
-    wet_set = (;
-        logλ = 16, w = 5, ρ_rim = 3, logρₐ = 3, cloud_logm̄ = 5, rain_logm̄ = 6,
-        logD = 48, number_logit = 17, μ = 32,
-    ),
+    rime_density = (; logλ = 12, w = 4, cloud_logm̄ = 5, rain_logm̄ = 6, logR = 24),
 )
 
 # The coarsest grid, for tests of the construction
@@ -34,18 +30,7 @@ const TINY_GRID = (;
     ice = (; logλ = 16, w = 5, ρ_rim = 3, logρₐ = 3),
     cloud_collision = (; logλ = 8, w = 3, ρ_rim = 2, logρₐ = 2, cloud_logm̄ = 4),
     rain_collision = (; logλ = 8, w = 3, ρ_rim = 2, logρₐ = 2, rain_logm̄ = 3),
-    rime_density = (; logλ = 4, w = 2, ρ_rim = 2, logρₐ = 2, cloud_logm̄ = 3, rain_logm̄ = 2, logR = 8),
-    wet_set = (;
-        logλ = 4,
-        w = 3,
-        ρ_rim = 2,
-        logρₐ = 2,
-        cloud_logm̄ = 3,
-        rain_logm̄ = 2,
-        logD = 8,
-        number_logit = 9,
-        μ = 8,
-    ),
+    rime_density = (; logλ = 4, w = 2, cloud_logm̄ = 3, rain_logm̄ = 2, logR = 8),
 )
 
 # A terminal velocity that throws when evaluated, so a test detects any quadrature node
@@ -171,7 +156,7 @@ function sample_collision_states(params, n)
     end
 end
 
-# The liquid-ice collision rates and the bulk tendencies of a state of `sample_collision_states`
+# The collected cloud and rain and the bulk tendencies of a state of `sample_collision_states`
 # under the integration `rule`
 function collision_rates(mp, rule, s)
     ice = mp.ice
@@ -180,45 +165,40 @@ function collision_rates(mp, rule, s)
     st = P3.P3State(ice.scheme, rule, ρq_ice, ρn_ice, F_rim * ρq_ice, F_rim * ρq_ice / ρ_rim)
     aps = CMP.AirProperties(FT)
     tps = TDI.TD.Parameters.ThermodynamicsParameters(FT)
-    args = (mp.cloud, mp.rain, aps, tps, ice.terminal_velocity, st, L_c, N_c, L_r, N_r, ρₐ, T)
     (d_c, d_r) =
         (SD.SizeDistribution(mp.cloud, (; L = L_c, N = N_c)), SD.SizeDistribution(mp.rain, (; L = L_r, N = N_r)))
-    r = P3.∫liquid_ice_collisions(d_c, d_r, aps, tps, ice.terminal_velocity, st, ρₐ, T)
-    return (; r, b = P3.bulk_liquid_ice_collision_sources(args...))
+    collected = P3.collected_liquid(d_c, d_r, ice.terminal_velocity, st, ρₐ, T)
+    sources = P3.bulk_liquid_ice_collision_sources(
+        mp.cloud, mp.rain, mp.processes.evaporation, aps, tps, ice.terminal_velocity, st, L_c, N_c, L_r, N_r, ρₐ, T,
+    )
+    return (; collected, sources)
 end
 
-# The quantiles of the collision rates of the tables against the quadrature: relative errors of the
-# collected masses and numbers, of the frozen mass, of the rime volumes and of the ice tendencies;
-# errors of the frozen and shed mass of each species relative to the mass the species gives to the
-# ice, on the states that partly freeze; and absolute errors of the shed fraction
+# The fractions of the collected cloud and rain that freeze, from the rates of `collision_rates`
+frozen_fractions((; collected, sources)) = (;
+    cloud = UT.guarded_quotient(sources.∂ₜB_rim_riming_c, collected.cloud.∂ₜB_col),
+    rain = UT.guarded_quotient(sources.∂ₜB_rim_riming_r, collected.rain.∂ₜB_col),
+)
+
+# The quantiles of the collision rates of the tables against the quadrature: relative errors of the collected masses,
+# numbers and rime volumes and of the ice tendencies, and absolute errors of the frozen fractions
 function collision_error_quantiles(mp, tables, n_states)
     states = sample_collision_states(CMP.ParametersP3(CP.create_toml_dict(Float64)), n_states)
     reference = [collision_rates(mp, mp.ice.integration, s) for s in states]
     tabulated = [collision_rates(mp, tables, s) for s in states]
-    R, Tt = map(x -> x.r, reference), map(x -> x.r, tabulated)
-    relative(f) = error_quantiles(map(f, R), map(f, Tt))
-    partial = [i for i in eachindex(R) if R[i][2] + R[i][5] > 1e-3 * R[i][7] && R[i][1] + R[i][4] > 1e-3 * R[i][7]]
-    partition(k, total) = quantiles(abs(Tt[i][k] - R[i][k]) / total(R[i]) for i in partial)
-    shed(r) = (r[2] + r[5]) / r[7]
-    tendency(name) =
-        error_quantiles(getproperty.(map(x -> x.b, reference), name), getproperty.(map(x -> x.b, tabulated), name))
+    relative(f) = error_quantiles(map(f, reference), map(f, tabulated))
+    absolute(f) = quantiles(abs(f(t) - f(r)) for (r, t) in zip(reference, tabulated))
     return (;
-        cloud_mass = relative(r -> r[1] + r[2]),
-        rain_mass = relative(r -> r[4] + r[5]),
-        cloud_number = relative(r -> r[3]),
-        rain_number = relative(r -> r[6]),
-        frozen_mass = relative(r -> r[1] + r[4]),
-        rime_volume = relative(r -> r[8] + r[9]),
-        cloud_rime_volume = relative(r -> r[8]),
-        rain_rime_volume = relative(r -> r[9]),
-        cloud_frozen = partition(1, r -> r[1] + r[2]),
-        cloud_shed = partition(2, r -> r[1] + r[2]),
-        rain_frozen = partition(4, r -> r[4] + r[5]),
-        rain_shed = partition(5, r -> r[4] + r[5]),
-        shed_fraction = quantiles(abs(shed(t) - shed(r)) for (r, t) in zip(R, Tt) if r[7] > 0),
-        ice_mass_tendency = tendency(:∂ₜL_ice),
-        rime_mass_tendency = tendency(:∂ₜL_rim),
-        rime_volume_tendency = tendency(:∂ₜB_rim),
-        n_partial = length(partial),
+        cloud_mass = relative(x -> x.collected.cloud.∂ₜL_col),
+        rain_mass = relative(x -> x.collected.rain.∂ₜL_col),
+        cloud_number = relative(x -> x.collected.cloud.∂ₜN_col),
+        rain_number = relative(x -> x.collected.rain.∂ₜN_col),
+        cloud_rime_volume = relative(x -> x.collected.cloud.∂ₜB_col),
+        rain_rime_volume = relative(x -> x.collected.rain.∂ₜB_col),
+        cloud_frozen_fraction = absolute(x -> frozen_fractions(x).cloud),
+        rain_frozen_fraction = absolute(x -> frozen_fractions(x).rain),
+        ice_mass_tendency = relative(x -> x.sources.∂ₜL_ice),
+        rime_mass_tendency = relative(x -> x.sources.∂ₜL_rim),
+        rime_volume_tendency = relative(x -> x.sources.∂ₜB_rim),
     )
 end
