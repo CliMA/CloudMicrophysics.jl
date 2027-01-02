@@ -47,16 +47,6 @@ end
 end
 
 """
-    _relaxation_average_factor(x)
-
-`φ₁(-x) = (1 - e^{-x}) / x` for `x = Δt/τ` (`ExponentialIntegrators.phi1_neg`): the time
-average over a step of the exponential relaxation `e^{-t/τ}` relative to its initial value
-(Morrison & Milbrandt 2015, Appendix C). Tends to `1` for `x → 0` (the instantaneous rate is
-realized) and to `1/x` for `x ≫ 1` (the step ends at the equilibrium).
-"""
-@inline _relaxation_average_factor(x) = EI.phi1_neg(x)
-
-"""
     _is_ice(species)
 
 Whether the 1-moment species `species` is an ice species (`:q_icl`, `:q_sno`); the other
@@ -80,8 +70,10 @@ riming); a transfer within one phase (autoconversion, accretion, shedding) does 
 The species of a cell step at which the decays of its terms are formed
 ([`donor_coefficients`](@ref)):
 
-- `rate`: the species at which the rates of the processes are evaluated. A
-  [`Transfer`](@ref) has the decay `S / q_rate` of its rate `S`.
+- `rate`: the species at which the rates of the processes are evaluated.
+  A [`Transfer`](@ref) has the decay `S / q_rate` of its rate `S`.
+  In a further pass of the 2-moment step, cloud condensation and evaporation are an exception:
+  their rate is that of the mean under sedimentation alone.
 - `start`: the species at the start of the step.
 - `inflow`: the mass of each species that enters the cell by sedimentation over the step
   [kg/kg].
@@ -155,8 +147,19 @@ below which the process rates treat a species as absent, so that such a small co
     return min(UT.guarded_quotient(a, q_present, T(empty)), floatmax(FT))
 end
 
-# source and matched decay of a transfer `Δq` over the step out of `pool`
-@inline _transfer_coefficients(Δq, pool::SedimentingPool, Δt) = (max(0, Δq) / Δt, _matched_decay(Δq, pool, Δt))
+# Decay for the loss `-t.Δq` out of `pool`: the matched decay, at most `t.D_max` if `t.D_max > 0`.
+# Two losses take `t.D_max` itself, because their matched decay depends on rounding:
+# - The whole pool. Without sedimentation, its matched decay is `-log(ε) / Δt`,
+#   which is less than `t.D_max` in a long step.
+# - A loss within a few rounding units of the one that `t.D_max` causes.
+@inline function _bounded_decay(t, pool::SedimentingPool, Δt)
+    tol = 4 * eps(UT.real_float_type(typeof(t.Δq)))
+    D = _matched_decay((1 + tol) * t.Δq, pool, Δt)
+    # `>` orders equal `ForwardDiff.Dual`s by their partials, so an empty pool is excluded by its matched decay of zero.
+    is_whole_pool = (D > 0) & (-t.Δq > (1 - tol) * pool.total)
+    is_bounded = (t.D_max > 0) & (is_whole_pool | (D > t.D_max))
+    return ifelse(is_bounded, t.D_max, D)
+end
 
 """
     donor_coefficients(term, pools::LinearizationPools, Δt)
@@ -167,17 +170,15 @@ at the [`LinearizationPools`](@ref) `pools` of a cell step of width `Δt`.
 - `Transfer(:Donor => :Receiver, S)`: `s = 0` and `D = S / pools.rate[Donor]`, zero for an empty donor.
 - `JointVaporTransfer(:Condensate, Δq, D_max)` with `Δq ≥ 0`: `s = Δq / Δt` and `D = 0`.
 - `JointVaporTransfer(:Condensate, Δq, D_max)` with `Δq < 0`: `s = 0` and `D` the [`_matched_decay`](@ref)
-  of the transfer on the [`SedimentingPool`](@ref) of `Condensate`, at most `D_max` when `D_max > 0`.
+  of the transfer on the [`SedimentingPool`](@ref) of `Condensate`.
+  If `D_max > 0`, the decay is at most `D_max`, and `D_max` for a transfer of the whole pool.
 """
 @inline donor_coefficients(t::Transfer{Donor}, pools::LinearizationPools, Δt) where {Donor} =
     (zero(t.S), _ratio_to_content(t.S, pools.rate[Donor]))
 @inline function donor_coefficients(
     t::JointVaporTransfer{Condensate}, pools::LinearizationPools, Δt,
 ) where {Condensate}
-    # The decay matched to a transfer of the whole pool removes it to rounding;
-    # bound it by the largest decay `t.D` of the sink.
-    (s, D) = _transfer_coefficients(t.Δq, _sedimenting_pool(pools, Val(Condensate)), Δt)
-    return (s, ifelse(t.D > zero(t.D), min(D, t.D), D))
+    return (max(0, t.Δq) / Δt, _bounded_decay(t, _sedimenting_pool(pools, Val(Condensate)), Δt))
 end
 
 @inline function _add_donor_term!(
@@ -232,7 +233,7 @@ vapor. The rates are positive in the direction of the term [kg/kg/s]. With the c
 [`donor_coefficients`](@ref) and the factor `α` that scales the source `e` [-], the rate is:
 - `Transfer(:Donor => :Receiver, S)`: `D q_phase[Donor]` if it changes phase, and
   `D q_within[Donor]` otherwise.
-- `JointVaporTransfer(:Condensate, Δq)`: `α s - D q_vapor[Condensate]`.
+- `JointVaporTransfer(:Condensate, Δq, D_max)`: `α s - D q_vapor[Condensate]`.
 
 Summing these rates by species (`-rate` for a transfer's donor, `+rate` for its receiver or
 vapor-exchange condensate) equals the microphysical change of the species over the step

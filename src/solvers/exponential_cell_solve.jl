@@ -131,11 +131,9 @@ end
     acc, t::JointVaporTransfer{Condensate}, pools::LinearizationPools, Δt,
 ) where {Condensate}
     q_total = pools.start[Condensate] + pools.inflow[Condensate]
-    D = _box_matched_decay(t.Δq, q_total, Δt)
-    D = ifelse(t.D > zero(t.D), min(D, t.D), D)
+    D = _bounded_decay(t, SedimentingPool(q_total, q_total), Δt)
     return Base.setindex(acc, acc[Condensate] + D, Condensate)
 end
-@inline _box_matched_decay(Δq, q_total, Δt) = _matched_decay(Δq, SedimentingPool(q_total, q_total), Δt)
 
 # step width in the float type of the number type `FT` of a state; a step width of another number type, such as a
 # `ForwardDiff.Dual`, stays as it is

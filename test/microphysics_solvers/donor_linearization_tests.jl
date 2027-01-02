@@ -71,7 +71,7 @@ function test_donor_linearization_blocks(::Type{FT}) where {FT}
         (_, D_empty) = @inferred MS.donor_coefficients(t_empty_donor, pools, Δt)
         @test D_empty === zero(FT)
 
-        # JointVaporTransfer: positive is pure source `Δq / Δt`; negative is matched decay bounded by `D`
+        # JointVaporTransfer: positive is pure source `Δq / Δt`; negative is matched decay, at most `D_max`
         t_cond = MS.JointVaporTransfer(:q_lcl, FT(1.2e-4))
         t_evap_unbounded = MS.JointVaporTransfer(:q_rai, FT(-6e-5))
         t_evap_capped = MS.JointVaporTransfer(:q_sno, FT(-3e-4), FT(1e-3))

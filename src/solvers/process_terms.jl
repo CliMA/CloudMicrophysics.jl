@@ -84,27 +84,25 @@ end
 
 """
     JointVaporTransfer{Condensate, FT}
-    JointVaporTransfer(:Condensate, Δq, D = 0)
+    JointVaporTransfer(:Condensate, Δq, D_max = zero(Δq))
 
-Exchange of mass between the vapor and the condensate species `Condensate` given by its
-transfer over the step, `Δq` [kg/kg], positive from the vapor to `Condensate`, as solved by
-the joint relaxation of the vapor-driven phase changes (`_joint_vapor_transfers`), which
-relaxes the shared vapor excess with all four processes together.
+Exchange of mass between the vapor and the species `Condensate`, given by its transfer over the step.
 
-In the linearization, a positive transfer is a source `Δq/Δt`, and a negative transfer has the
-matched decay of [`donor_coefficients`](@ref). The decay of a sink with `D > 0` is at most `D`.
+`_joint_vapor_transfers` computes the transfer together with those of the other vapor-driven phase changes.
+In the linearization, a positive transfer is a source `Δq/Δt`,
+and a negative transfer has the matched decay of [`donor_coefficients`](@ref), which is at most `D_max` if `D_max > 0`.
 
 # Fields
 - `Δq`: transfer over the step, positive from the vapor to `Condensate` [kg/kg].
-- `D`: largest decay of the sink in the exponential step [1/s], zero for no bound: the decay
-  `(δ̄/δ)/τ` of an evaporation that the scheme bounds by the pool, `S = -q/τ`, and a
-  multiple of the rate per unit mass of rain evaporation and snow sublimation (`_joint_vapor_transfers`).
+- `D_max`: largest decay rate of `Condensate` by its loss to the vapor [1/s], zero for no bound:
+  - cloud liquid and cloud ice: `1/τ`, because their rate is at most `q/τ`;
+  - rain and snow: a multiple of the rate per unit mass.
 """
 struct JointVaporTransfer{Condensate, FT}
     Δq::FT
-    D::FT
+    D_max::FT
 end
-@inline function JointVaporTransfer(species::Symbol, Δq, D = zero(Δq))
-    (Δq, D) = promote(Δq, D)
-    return JointVaporTransfer{species, typeof(Δq)}(Δq, D)
+@inline function JointVaporTransfer(species::Symbol, Δq, D_max = zero(Δq))
+    (Δq, D_max) = promote(Δq, D_max)
+    return JointVaporTransfer{species, typeof(Δq)}(Δq, D_max)
 end
