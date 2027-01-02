@@ -60,6 +60,14 @@ function test_p3_fall_speeds(FT)
         st = P3.P3State(params, mp.ice.integration, FT(1e-4), FT(1e4), FT(2e-5), FT(2e-5 / 500))
         (; v_n, v_m) = @inferred P3.ice_terminal_velocities(mh, st, FT(1))
         @test 0 < v_n < v_m < 3
+        # the raindrops fall with the same law in the sedimentation and in the collisions with ice
+        slow_rain = Dict("Chen2022_table_B1_ai" => Dict("value" => toml["Chen2022_table_B1_ai"] ./ 2))
+        law = CMP.Chen2022VelType(CP.create_toml_dict(FT; override_file = slow_rain))
+        for with_ice in (false, true)
+            (; rain, ice) = CMP.Microphysics2MParams(toml; with_ice, terminal_velocity = law)
+            @test rain.particle.terminal_velocity === law.rain !== chen.rain
+            with_ice && @test ice.terminal_velocity.rain === rain.particle.terminal_velocity
+        end
     end
 end
 

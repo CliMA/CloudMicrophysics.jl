@@ -11,11 +11,11 @@ import CloudMicrophysics.P3Scheme as P3
 import CloudMicrophysics.DistributionTools as DT
 import CloudMicrophysics.SizeDistributions as SD
 import CloudMicrophysics.TerminalVelocities as TV
+import CloudMicrophysics.Utilities as UT
 
 import QuadGK as QGK
-import SpecialFunctions as SF
 import ForwardDiff as FD
-import CloudMicrophysics.Utilities as UT
+import SpecialFunctions as SF
 
 # The `n`-th moment in the drop mass `m` of the number `N` of drops,
 # with a distribution `∝ m^ν exp(-B m^μ)` in `m`, Eq. (82) of SB2006
@@ -35,7 +35,8 @@ function test_microphysics2M(FT)
         pkgdir(CM), "src", "parameters", "toml", "SB2006_paper.toml",
     )
     toml_dict = CP.create_toml_dict(FT; override_file)
-    SB2006 = CMP.SB2006(toml_dict)
+    SB2006 = (; pdf_c = CMP.CloudParticlePDF_SB2006(toml_dict), pdf_r = CMP.RainParticlePDF_SB2006(toml_dict))
+    processes = CMP.Microphysics2MProcesses(toml_dict)
     cloud = CMP.ParticleCategory(CMP.CloudLiquid, toml_dict)
     rain = CMP.ParticleCategory(CMP.Rain, toml_dict)
     # raindrops that fall with the terminal velocity law `vel`
@@ -208,81 +209,89 @@ function test_microphysics2M(FT)
         end
     end
 
-    # Outside the bounds of the mean mass, the rates of a state are those of the bounded distribution, with its number
-    # N̄, except that the number sinks act on the particles of the state: ∂ₜN = (N / N̄) ∂ₜN̄.
-    TT.@testset "number rule outside the bounds of the mean mass" begin
-        ρ = FT(1)
-        (q_lcl, q_rai) = (FT(1e-3), FT(1e-4))
-        # cloud droplets above xc_max and below xc_min
-        for N_lcl in (FT(1e5), FT(1e12))
-            N̄_lcl = CM2.bounded_number(SB2006.pdf_c, q_lcl, ρ, N_lcl)
-            f_N = N_lcl / N̄_lcl
-            TT.@test !isapprox(f_N, 1; rtol = 0.1)
-            au = CM2.autoconversion(SB2006.acnv, SB2006.pdf_c, q_lcl, q_rai, ρ, N_lcl)
-            au_b = CM2.autoconversion(SB2006.acnv, SB2006.pdf_c, q_lcl, q_rai, ρ, N̄_lcl)
-            TT.@test au.dq_rai_dt ≈ au_b.dq_rai_dt rtol = 1e-5
-            TT.@test au.dN_rai_dt ≈ au_b.dN_rai_dt rtol = 1e-5
-            TT.@test au.dN_lcl_dt ≈ f_N * au_b.dN_lcl_dt rtol = 1e-5
-            sc = CM2.cloud_liquid_self_collection(SB2006.acnv, SB2006.pdf_c, q_lcl, ρ, N_lcl, au.dN_lcl_dt)
-            sc_b = CM2.cloud_liquid_self_collection(SB2006.acnv, SB2006.pdf_c, q_lcl, ρ, N̄_lcl, au_b.dN_lcl_dt)
-            TT.@test sc + au.dN_lcl_dt ≈ f_N * (sc_b + au_b.dN_lcl_dt) rtol = 1e-5
-            ac = CM2.accretion(SB2006, q_lcl, q_rai, ρ, N_lcl)
-            ac_b = CM2.accretion(SB2006, q_lcl, q_rai, ρ, N̄_lcl)
-            TT.@test ac.dq_rai_dt ≈ ac_b.dq_rai_dt rtol = 1e-5
-            TT.@test ac.dN_lcl_dt ≈ f_N * ac_b.dN_lcl_dt rtol = 1e-5
-        end
-        # raindrops below xr_min and above xr_max
-        (T, q_tot) = (FT(288), FT(5e-3))
-        for N_rai in (FT(1e8), FT(1e-1))
-            N̄_rai = CM2.bounded_number(SB2006.pdf_r, q_rai, ρ, N_rai)
-            f_N = N_rai / N̄_rai
-            TT.@test !isapprox(f_N, 1; rtol = 0.1)
-            sc = CM2.rain_self_collection(SB2006.pdf_r, SB2006.self, q_rai, ρ, N_rai)
-            sc_b = CM2.rain_self_collection(SB2006.pdf_r, SB2006.self, q_rai, ρ, N̄_rai)
-            TT.@test sc ≈ f_N * sc_b rtol = 1e-5
-            ev = CM2.rain_evaporation(SB2006, aps, tps, q_tot, FT(0), FT(0), q_rai, FT(0), ρ, N_rai, T)
-            ev_b = CM2.rain_evaporation(SB2006, aps, tps, q_tot, FT(0), FT(0), q_rai, FT(0), ρ, N̄_rai, T)
-            TT.@test ev.∂ₜq_rai < 0
-            TT.@test ev.∂ₜq_rai ≈ ev_b.∂ₜq_rai rtol = 1e-5
-            TT.@test ev.∂ₜρn_rai ≈ f_N * ev_b.∂ₜρn_rai rtol = 1e-5
-        end
+    TT.@testset "float type of the parameters" begin
+        TT.@test eltype(cloud) == eltype(rain) == FT
+        TT.@test eltype(CMP.Microphysics2MParams(toml_dict)) == FT
     end
 
-    # Mass without number: the rates are those of the bounded distribution with the largest mean mass,
-    # continuous as the number goes to zero, and the number sinks vanish with the number.
-    TT.@testset "rates without number" begin
-        ρ = FT(1)
-        (q_lcl, q_rai, q_tot, T) = (FT(1e-3), FT(1e-4), FT(5e-3), FT(288))
-        for N in (FT(0), floatmin(FT), FT(1e-20))
-            au = CM2.autoconversion(SB2006.acnv, SB2006.pdf_c, q_lcl, q_rai, ρ, N)
-            au_0 = CM2.autoconversion(SB2006.acnv, SB2006.pdf_c, q_lcl, q_rai, ρ, FT(1e-20))
-            TT.@test au.dq_rai_dt > 0
-            TT.@test au.dq_rai_dt ≈ au_0.dq_rai_dt rtol = 1e-5
-            TT.@test au.dN_rai_dt > 0
-            TT.@test au.dN_rai_dt ≈ au_0.dN_rai_dt rtol = 1e-5
-            TT.@test -1e-10 * au.dN_rai_dt <= au.dN_lcl_dt <= 0
-            sc = CM2.cloud_liquid_self_collection(SB2006.acnv, SB2006.pdf_c, q_lcl, ρ, N, au.dN_lcl_dt)
-            TT.@test -1e-10 * au.dN_rai_dt <= sc + au.dN_lcl_dt <= 0
-            ac = CM2.accretion(SB2006, q_lcl, q_rai, ρ, N)
-            TT.@test ac.dq_rai_dt > 0 && -1e-10 * ac.dq_rai_dt / SB2006.pdf_c.xc_min <= ac.dN_lcl_dt <= 0
-            TT.@test CM2.rain_self_collection(SB2006.pdf_r, SB2006.self, q_rai, ρ, N) <= 0
-            ev = CM2.rain_evaporation(SB2006, aps, tps, q_tot, FT(0), FT(0), q_rai, FT(0), ρ, N, T)
-            ev_0 = CM2.rain_evaporation(SB2006, aps, tps, q_tot, FT(0), FT(0), q_rai, FT(0), ρ, FT(1e-20), T)
-            TT.@test ev.∂ₜq_rai < 0
-            TT.@test ev.∂ₜq_rai ≈ ev_0.∂ₜq_rai rtol = 1e-5
-            TT.@test ev.∂ₜρn_rai <= 0 && ev.∂ₜρn_rai ≥ 1e-10 * ev.∂ₜq_rai / SB2006.pdf_r.xr_min
-            fall_speeds(category, q, N) = TV.terminal_velocity(SD.SizeDistribution(category, (; L = ρ * q, N)), ρ)
-            for (category, q) in ((rain_with(SB2006Vel), q_rai), (cloud, q_lcl))
-                (v, v_small) = (fall_speeds(category, q, N), fall_speeds(category, q, FT(1e-20)))
-                TT.@test all(>(0), v) && all(isapprox.(values(v), values(v_small); rtol = 1e-5))
+    TT.@testset "numbers outside the limits of the mean mass" begin
+        (ρ, T, q_tot, z) = (FT(1), FT(288), FT(5e-3), FT(0))
+        (q_lcl, q_rai) = (FT(1e-3), FT(1e-4))
+        d_lcl(N) = SD.SizeDistribution(cloud, (; L = ρ * q_lcl, N))
+        d_rai(N) = SD.SizeDistribution(rain, (; L = ρ * q_rai, N))
+        # the rates as functions of the number of the cloud droplets or of the raindrops
+        autoconversion(N) = CM2.autoconversion(processes.autoconversion, d_lcl(N), d_rai(FT(1e4)), ρ)
+        cloud_self_collection(N) =
+            CM2.cloud_liquid_self_collection(processes.autoconversion, d_lcl(N), ρ, autoconversion(N).dN_lcl_dt)
+        accretion(N) = CM2.accretion(processes.accretion, d_lcl(N), d_rai(FT(1e4)), ρ)
+        rain_self_collection(N) = CM2.rain_self_collection(processes.rain_self_collection, d_rai(N), ρ)
+        evaporation(N) = CM2.rain_evaporation(processes.evaporation, d_rai(N), aps, tps, q_tot, z, z, q_rai, z, ρ, T)
+
+        # The rates of a state are those of the bounded distribution of number Ñ.
+        # Only the number sinks differ, because they act on the particles of the state: ∂ₜN = (N / Ñ) ∂ₜÑ.
+        TT.@testset "number sinks outside the limits" begin
+            # cloud droplets above m_max and below m_min
+            for N in (FT(1e5), FT(1e12))
+                (; Ñ) = d_lcl(N)
+                f_N = N / Ñ
+                TT.@test !isapprox(f_N, 1; rtol = 0.1)
+                (au, au_b) = (autoconversion(N), autoconversion(Ñ))
+                TT.@test au.dL_rai_dt ≈ au_b.dL_rai_dt rtol = 1e-5
+                TT.@test au.dN_rai_dt ≈ au_b.dN_rai_dt rtol = 1e-5
+                TT.@test au.dN_lcl_dt ≈ f_N * au_b.dN_lcl_dt rtol = 1e-5
+                (sc, sc_b) = (cloud_self_collection(N), cloud_self_collection(Ñ))
+                TT.@test sc + au.dN_lcl_dt ≈ f_N * (sc_b + au_b.dN_lcl_dt) rtol = 1e-5
+                (ac, ac_b) = (accretion(N), accretion(Ñ))
+                TT.@test ac.dL_rai_dt ≈ ac_b.dL_rai_dt rtol = 1e-5
+                TT.@test ac.dN_lcl_dt ≈ f_N * ac_b.dN_lcl_dt rtol = 1e-5
+            end
+            # raindrops below m_min and above m_max
+            for N in (FT(1e8), FT(1e-1))
+                (; Ñ) = d_rai(N)
+                f_N = N / Ñ
+                TT.@test !isapprox(f_N, 1; rtol = 0.1)
+                TT.@test rain_self_collection(N) ≈ f_N * rain_self_collection(Ñ) rtol = 1e-5
+                (ev, ev_b) = (evaporation(N), evaporation(Ñ))
+                TT.@test ev.dL_rai_dt < 0
+                TT.@test ev.dL_rai_dt ≈ ev_b.dL_rai_dt rtol = 1e-5
+                TT.@test ev.dN_rai_dt ≈ f_N * ev_b.dN_rai_dt rtol = 1e-5
             end
         end
-        # at a number of zero, the number sinks are zero
-        TT.@test CM2.autoconversion(SB2006.acnv, SB2006.pdf_c, q_lcl, q_rai, ρ, FT(0)).dN_lcl_dt == 0
-        TT.@test CM2.accretion(SB2006, q_lcl, q_rai, ρ, FT(0)).dN_lcl_dt == 0
-        TT.@test CM2.cloud_liquid_self_collection(SB2006.acnv, SB2006.pdf_c, q_lcl, ρ, FT(0), FT(0)) == 0
-        TT.@test CM2.rain_self_collection(SB2006.pdf_r, SB2006.self, q_rai, ρ, FT(0)) == 0
-        TT.@test CM2.rain_evaporation(SB2006, aps, tps, q_tot, FT(0), FT(0), q_rai, FT(0), ρ, FT(0), T).∂ₜρn_rai == 0
+
+        # Mass without number: the rates are those of the bounded distribution with the largest mean mass,
+        # continuous as the number goes to zero, and the number sinks vanish with the number.
+        TT.@testset "rates without number" begin
+            fall_speeds_rain(N) =
+                TV.terminal_velocity(SD.SizeDistribution(rain_with(SB2006Vel), (; L = ρ * q_rai, N)), ρ)
+            fall_speeds_cloud(N) = TV.terminal_velocity(d_lcl(N), ρ)
+            N_small = FT(1e-20)
+            for N in (FT(0), floatmin(FT), N_small)
+                (au, au_small) = (autoconversion(N), autoconversion(N_small))
+                TT.@test au.dL_rai_dt > 0
+                TT.@test au.dL_rai_dt ≈ au_small.dL_rai_dt rtol = 1e-5
+                TT.@test au.dN_rai_dt > 0
+                TT.@test au.dN_rai_dt ≈ au_small.dN_rai_dt rtol = 1e-5
+                TT.@test -1e-10 * au.dN_rai_dt <= au.dN_lcl_dt <= 0
+                TT.@test -1e-10 * au.dN_rai_dt <= cloud_self_collection(N) + au.dN_lcl_dt <= 0
+                ac = accretion(N)
+                TT.@test ac.dL_rai_dt > 0 && -1e-10 * ac.dL_rai_dt / cloud.limits.m_min <= ac.dN_lcl_dt <= 0
+                TT.@test rain_self_collection(N) <= 0
+                (ev, ev_small) = (evaporation(N), evaporation(N_small))
+                TT.@test ev.dL_rai_dt < 0
+                TT.@test ev.dL_rai_dt ≈ ev_small.dL_rai_dt rtol = 1e-5
+                TT.@test ev.dN_rai_dt <= 0 && ev.dN_rai_dt ≥ 1e-10 * ev.dL_rai_dt / rain.limits.m_min
+                for fall_speeds in (fall_speeds_rain, fall_speeds_cloud)
+                    (v, v_small) = (fall_speeds(N), fall_speeds(N_small))
+                    TT.@test all(>(0), v) && all(isapprox.(values(v), values(v_small); rtol = 1e-5))
+                end
+            end
+            # at a number of zero, the number sinks are zero
+            TT.@test autoconversion(FT(0)).dN_lcl_dt == 0
+            TT.@test cloud_self_collection(FT(0)) == 0
+            TT.@test accretion(FT(0)).dN_lcl_dt == 0
+            TT.@test rain_self_collection(FT(0)) == 0
+            TT.@test evaporation(FT(0)).dN_rai_dt == 0
+        end
     end
 
     TT.@testset "2M_microphysics - Seifert and Beheng 2006 autoconversion and cloud liquid self-collection" begin
@@ -292,78 +301,59 @@ function test_microphysics2M(FT)
         N_lcl = FT(1e8)
         q_rai = FT(1e-6)
 
-        (; kcc, x_star, ρ0) = SB2006.acnv
-        (; νc) = SB2006.pdf_c
+        (; kcc, m_star, ρ0) = processes.autoconversion
+        νc = (cloud.shape.μ - 2) / 3
 
         #action
-        au = CM2.autoconversion(SB2006.acnv, SB2006.pdf_c, q_lcl, q_rai, ρ, N_lcl)
-        sc = CM2.cloud_liquid_self_collection(SB2006.acnv, SB2006.pdf_c, q_lcl, ρ, N_lcl, au.dN_lcl_dt)
-        au_sc = CM2.autoconversion_and_cloud_liquid_self_collection(SB2006, q_lcl, q_rai, ρ, N_lcl)
+        d_lcl = SD.SizeDistribution(cloud, (; L = ρ * q_lcl, N = N_lcl))
+        d_rai = SD.SizeDistribution(rain, (; L = ρ * q_rai, N = FT(1e4)))
+        au = CM2.autoconversion(processes.autoconversion, d_lcl, d_rai, ρ)
+        sc = CM2.cloud_liquid_self_collection(processes.autoconversion, d_lcl, ρ, au.dN_lcl_dt)
+        au_sc = CM2.autoconversion_and_cloud_liquid_self_collection(processes.autoconversion, d_lcl, d_rai, ρ)
 
         Lc = ρ * q_lcl
         Lr = ρ * q_rai
-        xc = min(x_star, Lc / N_lcl)
+        m̄_c = min(m_star, Lc / N_lcl)
         τ = Lr / (Lc + Lr)
         ϕ_au = 400 * τ^0.7 * (1 - τ^0.7)^3
-        dqrdt_au =
-            kcc / 20 / x_star * (νc + 2) * (νc + 4) / (νc + 1)^2 *
+        dLrdt_au =
+            kcc / 20 / m_star * (νc + 2) * (νc + 4) / (νc + 1)^2 *
             Lc^2 *
-            xc^2 *
+            m̄_c^2 *
             (1 + ϕ_au / (1 - τ)^2) *
-            (ρ0 / ρ) / ρ
-        dqcdt_au = -dqrdt_au
-        dNcdt_au = 2 / x_star * ρ * dqcdt_au
+            (ρ0 / ρ)
+        dLcdt_au = -dLrdt_au
+        dNcdt_au = 2 / m_star * dLcdt_au
         dNrdt_au = -0.5 * dNcdt_au
         dNcdt_sc =
             -kcc * (νc + 2) / (νc + 1) * (ρ0 / ρ) * Lc^2 - au.dN_lcl_dt
 
         #test
-        TT.@test au isa CM2.LclRaiRates
-        TT.@test au.dq_lcl_dt ≈ dqcdt_au rtol = 1e-6
-        TT.@test au.dq_rai_dt ≈ dqrdt_au rtol = 1e-6
+        TT.@test au isa @NamedTuple{dL_lcl_dt::FT, dN_lcl_dt::FT, dL_rai_dt::FT, dN_rai_dt::FT}
+        TT.@test au.dL_lcl_dt ≈ dLcdt_au rtol = 1e-6
+        TT.@test au.dL_rai_dt ≈ dLrdt_au rtol = 1e-6
         TT.@test au.dN_lcl_dt ≈ dNcdt_au rtol = 1e-6
         TT.@test au.dN_rai_dt ≈ dNrdt_au rtol = 1e-6
         TT.@test sc ≈ dNcdt_sc rtol = 1e-6
         TT.@test au_sc isa NamedTuple
-        TT.@test au_sc.au.dq_lcl_dt ≈ dqcdt_au rtol = 1e-6
-        TT.@test au_sc.au.dq_rai_dt ≈ dqrdt_au rtol = 1e-6
+        TT.@test au_sc.au.dL_lcl_dt ≈ dLcdt_au rtol = 1e-6
+        TT.@test au_sc.au.dL_rai_dt ≈ dLrdt_au rtol = 1e-6
         TT.@test au_sc.au.dN_lcl_dt ≈ dNcdt_au rtol = 1e-6
         TT.@test au_sc.au.dN_rai_dt ≈ dNrdt_au rtol = 1e-6
         TT.@test au_sc.sc ≈ dNcdt_sc rtol = 1e-6
 
         #action
-        au = CM2.autoconversion(SB2006.acnv, SB2006.pdf_c, FT(0), FT(0), ρ, N_lcl)
-        sc = CM2.cloud_liquid_self_collection(SB2006.acnv, SB2006.pdf_c, FT(0), ρ, N_lcl, au.dN_lcl_dt)
-        au_sc = CM2.autoconversion_and_cloud_liquid_self_collection(SB2006, FT(0), FT(0), ρ, N_lcl)
+        no_lcl = SD.SizeDistribution(cloud, (; L = FT(0), N = N_lcl))
+        no_rai = SD.SizeDistribution(rain, (; L = FT(0), N = FT(1e4)))
+        au = CM2.autoconversion(processes.autoconversion, no_lcl, no_rai, ρ)
+        sc = CM2.cloud_liquid_self_collection(processes.autoconversion, no_lcl, ρ, au.dN_lcl_dt)
+        au_sc = CM2.autoconversion_and_cloud_liquid_self_collection(processes.autoconversion, no_lcl, no_rai, ρ)
 
         #test
-        TT.@test au.dq_lcl_dt ≈ FT(0) atol = eps(FT)
-        TT.@test au.dq_rai_dt ≈ FT(0) atol = eps(FT)
-        TT.@test au.dN_lcl_dt ≈ FT(0) atol = eps(FT)
-        TT.@test au.dN_rai_dt ≈ FT(0) atol = eps(FT)
-        TT.@test sc ≈ FT(0) atol = eps(FT)
-        TT.@test au_sc.au.dq_lcl_dt ≈ FT(0) atol = eps(FT)
-        TT.@test au_sc.au.dq_rai_dt ≈ FT(0) atol = eps(FT)
-        TT.@test au_sc.au.dN_lcl_dt ≈ FT(0) atol = eps(FT)
-        TT.@test au_sc.au.dN_rai_dt ≈ FT(0) atol = eps(FT)
-        TT.@test au_sc.sc ≈ FT(0) atol = eps(FT)
-    end
-
-    # little cloud in much rain, where τ^a is close to one
-    TT.@testset "2M_microphysics - autoconversion where most of the liquid is rain" begin
-        (; acnv, pdf_c) = SB2006
-        ρ = FT(1.2)
-        for q_lcl in FT[1e-9, 1e-7, 1e-5]
-            (q_c, q_r, N_lcl) = (q_lcl, FT(1e-2), FT(1e6))
-            (L_c, L_r) = ρ .* big.((q_c, q_r))
-            τᵃ = (L_r / (L_c + L_r))^big(acnv.a)
-            ϕ_au = acnv.A * τᵃ * (1 - τᵃ)^big(acnv.b)
-            x̄ = L_c / CM2.bounded_number(pdf_c, q_c, ρ, N_lcl)
-            factor = big(acnv.kcc) / 20 * (pdf_c.νc + 2) * (pdf_c.νc + 4) / (pdf_c.νc + 1)^2 * acnv.ρ0 / ρ
-            s = min(acnv.x_star, x̄) / big(acnv.x_star)
-            au = CM2.autoconversion(acnv, pdf_c, q_c, q_r, ρ, N_lcl)
-            TT.@test au.dN_rai_dt ≈ factor * s^2 * (L_c^2 + ϕ_au * (L_c + L_r)^2) rtol = 32eps(FT)
-        end
+        TT.@test all(iszero, au)
+        TT.@test iszero(sc)
+        TT.@test all(iszero, au_sc.au)
+        TT.@test iszero(au_sc.sc)
     end
 
     TT.@testset "2M_microphysics - Seifert and Beheng 2006 accretion" begin
@@ -374,37 +364,37 @@ function test_microphysics2M(FT)
         q_rai = FT(1e-6)
         N_rai = FT(1e4)
 
-        (; kcr, ρ0) = SB2006.accr
+        (; kcr, ρ0) = processes.accretion
 
         #action
-        ac = CM2.accretion(SB2006, q_lcl, q_rai, ρ, N_lcl)
+        d_lcl = SD.SizeDistribution(cloud, (; L = ρ * q_lcl, N = N_lcl))
+        d_rai = SD.SizeDistribution(rain, (; L = ρ * q_rai, N = N_rai))
+        ac = CM2.accretion(processes.accretion, d_lcl, d_rai, ρ)
 
         Lc = ρ * q_lcl
         Lr = ρ * q_rai
-        xc = Lc / N_lcl
+        m̄_c = Lc / N_lcl
         τ = Lr / (Lc + Lr)
         ϕ_ac = (τ / (τ + 5e-5))^4
 
-        dqrdt_ac = kcr * Lc * Lr * ϕ_ac * sqrt(ρ0 / ρ) / ρ
-        dqcdt_ac = -dqrdt_ac
-        dNcdt_ac = 1 / xc * ρ * dqcdt_ac
+        dLrdt_ac = kcr * Lc * Lr * ϕ_ac * sqrt(ρ0 / ρ)
+        dLcdt_ac = -dLrdt_ac
+        dNcdt_ac = 1 / m̄_c * dLcdt_ac
         dNrdt_ac = FT(0)
 
         #test
-        TT.@test ac isa CM2.LclRaiRates
-        TT.@test ac.dq_lcl_dt ≈ dqcdt_ac rtol = FT(1e-6)
-        TT.@test ac.dq_rai_dt ≈ dqrdt_ac rtol = FT(1e-6)
+        TT.@test ac isa @NamedTuple{dL_lcl_dt::FT, dN_lcl_dt::FT, dL_rai_dt::FT, dN_rai_dt::FT}
+        TT.@test ac.dL_lcl_dt ≈ dLcdt_ac rtol = FT(1e-6)
+        TT.@test ac.dL_rai_dt ≈ dLrdt_ac rtol = FT(1e-6)
         TT.@test ac.dN_lcl_dt ≈ dNcdt_ac rtol = FT(1e-6)
         TT.@test ac.dN_rai_dt ≈ dNrdt_ac rtol = FT(1e-6)
 
         #action
-        ac = CM2.accretion(SB2006, FT(0), FT(0), ρ, N_lcl)
+        no_lcl = SD.SizeDistribution(cloud, (; L = FT(0), N = N_lcl))
+        no_rai = SD.SizeDistribution(rain, (; L = FT(0), N = N_rai))
 
         #test
-        TT.@test ac.dq_lcl_dt ≈ FT(0) atol = eps(FT)
-        TT.@test ac.dq_rai_dt ≈ FT(0) atol = eps(FT)
-        TT.@test ac.dN_lcl_dt ≈ FT(0) atol = eps(FT)
-        TT.@test ac.dN_rai_dt ≈ FT(0) atol = eps(FT)
+        TT.@test all(iszero, CM2.accretion(processes.accretion, no_lcl, no_rai, ρ))
     end
 
     TT.@testset "2M_microphysics - Seifert and Beheng 2006 rain self-collection and breakup" begin
@@ -413,21 +403,22 @@ function test_microphysics2M(FT)
         q_rai = FT(1e-6)
         N_rai = FT(1e4)
 
-        (; krr, κrr) = SB2006.self
-        (; Deq, kbr, κbr) = SB2006.brek
-        ρ0 = SB2006.pdf_r.ρ0
+        (; krr, κrr) = processes.rain_self_collection
+        (; D_br, kbr, κbr) = processes.breakup
+        ρ0 = processes.rain_self_collection.ρ0
 
         # Action
-        sc_rai = CM2.rain_self_collection(SB2006.pdf_r, SB2006.self, q_rai, ρ, N_rai)
-        br_rai = CM2.rain_breakup(SB2006.pdf_r, SB2006.brek, q_rai, ρ, N_rai, sc_rai)
-        sc_br_rai = CM2.rain_self_collection_and_breakup(SB2006, q_rai, ρ, N_rai)
+        d_rai = SD.SizeDistribution(rain, (; L = ρ * q_rai, N = N_rai))
+        sc_rai = CM2.rain_self_collection(processes.rain_self_collection, d_rai, ρ)
+        br_rai = CM2.rain_breakup(processes.breakup, d_rai, sc_rai)
+        sc_br_rai = CM2.rain_self_collection_and_breakup(processes.rain_self_collection, processes.breakup, d_rai, ρ)
 
-        (; xr_mean) = CM2.pdf_rain_parameters(SB2006.pdf_r, q_rai, ρ, N_rai)
-        (; Br) = CM2.pdf_rain_parameters_mass(SB2006.pdf_r, q_rai, ρ, N_rai)
+        (; m̄) = d_rai
+        Br = cbrt(6 / m̄)
 
         dNrdt_sc = -krr * N_rai * ρ * q_rai * (1 + κrr / Br)^-5 * √(ρ0 / ρ)
-        Dr = cbrt(xr_mean / 1000 / FT(π) * 6)
-        ΔDr = Dr - Deq
+        Dr = cbrt(m̄ / 1000 / FT(π) * 6)
+        ΔDr = Dr - D_br
         ϕ_br =
             Dr < 0.35e-3 ? FT(-1) :
             ((Dr < 0.9e-3) ? kbr * ΔDr : 2 * (exp(κbr * ΔDr) - 1))
@@ -436,32 +427,33 @@ function test_microphysics2M(FT)
 
         # Test
         TT.@test sc_rai ≈ dNrdt_sc rtol = 1e-6
-        TT.@test CM2.rain_self_collection(SB2006.pdf_r, SB2006.self, FT(0), ρ, N_rai) ≈ FT(0) atol = eps(FT)
         TT.@test br_rai ≈ dNrdt_br rtol = 1e-6
         TT.@test sc_br_rai isa NamedTuple
         TT.@test sc_br_rai.sc ≈ dNrdt_sc rtol = 1e-6
         TT.@test sc_br_rai.br ≈ dNrdt_br rtol = 1e-6
 
-        #setup
-        q_rai = FT(0)
-
         #action
-        sc_rai = CM2.rain_self_collection(SB2006.pdf_r, SB2006.self, q_rai, ρ, N_rai)
-        br_rai = CM2.rain_breakup(SB2006.pdf_r, SB2006.brek, q_rai, ρ, N_rai, sc_rai)
-        sc_br_rai = CM2.rain_self_collection_and_breakup(SB2006, q_rai, ρ, N_rai)
+        no_rai = SD.SizeDistribution(rain, (; L = FT(0), N = N_rai))
+        sc_rai = CM2.rain_self_collection(processes.rain_self_collection, no_rai, ρ)
+        br_rai = CM2.rain_breakup(processes.breakup, no_rai, sc_rai)
+        sc_br_rai = CM2.rain_self_collection_and_breakup(processes.rain_self_collection, processes.breakup, no_rai, ρ)
 
         #test
-        TT.@test sc_rai ≈ FT(0) atol = eps(FT)
-        TT.@test br_rai ≈ FT(0) atol = eps(FT)
-        TT.@test sc_br_rai.sc ≈ FT(0) atol = eps(FT)
-        TT.@test sc_br_rai.br ≈ FT(0) atol = eps(FT)
+        TT.@test iszero(sc_rai)
+        TT.@test iszero(br_rai)
+        TT.@test all(iszero, sc_br_rai)
 
-        # mean raindrop mass above xr_max
+        # mean raindrop mass above m_max
         q_rai = FT(1e-4)
         for N_rai in (FT(1e-6), FT(1e-2), FT(1))
-            (; sc, br) = CM2.rain_self_collection_and_breakup(SB2006, q_rai, ρ, N_rai)
-            D_max = cbrt(SB2006.pdf_r.xr_max * 6 / (FT(π) * SB2006.pdf_r.ρw))
-            TT.@test br ≈ -exp(κbr * (D_max - Deq)) * sc rtol = 1e-5
+            (; sc, br) = CM2.rain_self_collection_and_breakup(
+                processes.rain_self_collection,
+                processes.breakup,
+                SD.SizeDistribution(rain, (; L = ρ * q_rai, N = N_rai)),
+                ρ,
+            )
+            D_max = cbrt(rain.limits.m_max * 6 / (FT(π) * rain.particle.ρ))
+            TT.@test br ≈ -exp(κbr * (D_max - D_br)) * sc rtol = 1e-5
         end
     end
 
@@ -571,41 +563,37 @@ function test_microphysics2M(FT)
         q_sno = FT(0)
 
 
-        (; av, bv, α, β, ρ0) = SB2006.evap
+        (; av, bv, α, β, ρ0) = processes.evaporation
         (; ν_air, D_vapor) = aps
 
         #action
-        evap = CM2.rain_evaporation(SB2006, aps, tps, q_tot, q_lcl, q_icl, q_rai, q_sno, ρ, N_rai, T)
+        d_rai = SD.SizeDistribution(rain, (; L = ρ * q_rai, N = N_rai))
+        evaporation(d, q_rai) =
+            CM2.rain_evaporation(processes.evaporation, d, aps, tps, q_tot, q_lcl, q_icl, q_rai, q_sno, ρ, T)
+        evap = evaporation(d_rai, q_rai)
 
         G = CMC.G_func_liquid(aps, tps, T)
         S = TDI.supersaturation_over_liquid(tps, q_tot, q_lcl + q_rai, q_icl + q_sno, ρ, T)
 
-        (; xr_mean) = CM2.pdf_rain_parameters(SB2006.pdf_r, q_rai, ρ, N_rai)
-        Dr = FT(6 / π / 1000.0)^FT(1 / 3) * xr_mean^FT(1 / 3)
-        N_Re = α * xr_mean^β * sqrt(ρ0 / ρ) * Dr / ν_air
+        (; m̄) = d_rai
+        Dr = FT(6 / π / 1000.0)^FT(1 / 3) * m̄^FT(1 / 3)
+        N_Re = α * m̄^β * sqrt(ρ0 / ρ) * Dr / ν_air
 
         a_vent_1 = av * FT(0.5503212081491045)
         b_vent_1 = bv * FT(0.5873135598802672)
         Fv1 = a_vent_1 + b_vent_1 * (ν_air / D_vapor)^FT(1 / 3) * sqrt(N_Re)
 
-        ∂ₜq_rai = 2 * FT(π) * G * S * N_rai * Dr * Fv1 / ρ
-        ∂ₜρn_rai = N_rai / q_rai * ∂ₜq_rai  # the mean drop mass stays the same
+        dL_rai_dt = 2 * FT(π) * G * S * N_rai * Dr * Fv1
+        dN_rai_dt = N_rai / (ρ * q_rai) * dL_rai_dt  # the mean drop mass stays the same
 
         #test
-        TT.@test evap isa @NamedTuple{∂ₜρn_rai::FT, ∂ₜq_rai::FT}
-        TT.@test evap.∂ₜρn_rai ≈ ∂ₜρn_rai rtol = 1e-5
-        TT.@test evap.∂ₜq_rai ≈ ∂ₜq_rai rtol = 1e-5
-        TT.@test CM2.rain_evaporation(
-            SB2006, aps, tps, q_tot, q_lcl, q_icl, q_rai, q_sno, ρ, FT(0), T,
-        ).∂ₜρn_rai ≈ 0 atol = eps(FT)
-        TT.@test CM2.rain_evaporation(
-            SB2006, aps, tps, q_tot, q_lcl, q_icl, FT(0), q_sno, ρ, N_rai, T,
-        ).∂ₜq_rai ≈ 0 atol = eps(FT)
-
-        # test limit case: no rain
-        TT.@test CM2.rain_evaporation(
-            SB2006, aps, tps, q_tot, q_lcl, q_icl, FT(0), q_sno, ρ, N_rai, T,
-        ).∂ₜρn_rai ≈ 0 atol = eps(FT)
+        TT.@test evap isa @NamedTuple{dL_rai_dt::FT, dN_rai_dt::FT}
+        TT.@test evap.dN_rai_dt ≈ dN_rai_dt rtol = 1e-5
+        TT.@test evap.dL_rai_dt ≈ dL_rai_dt rtol = 1e-5
+        # without number, no drops are lost
+        TT.@test evaporation(SD.SizeDistribution(rain, (; L = ρ * q_rai, N = FT(0))), q_rai).dN_rai_dt == 0
+        # without rain, both rates are zero
+        TT.@test all(iszero, evaporation(SD.SizeDistribution(rain, (; L = FT(0), N = N_rai)), FT(0)))
 
     end
 
@@ -760,34 +748,158 @@ function test_microphysics2M(FT)
         TT.@test qD_psd ≈ qₗ rtol = 2e-5
     end
 
+    TT.@testset "2M_microphysics - Seifert and Beheng 2006 size distribution sanity checks" begin
+        ρₐ = FT(1.2)
+        k_m = FT(π) * rain.particle.ρ / 6
+        p = FT(1e-6)
+        # rain: 0.5 g/kg of 0.5 drops per cm³; cloud: 1 g/kg of 1000 droplets per cm³
+        for (category, q, N) in ((rain, FT(0.5e-3), FT(0.5e6)), (cloud, FT(1e-3), FT(1e9)))
+            d = SD.SizeDistribution(category, (; L = ρₐ * q, N))
+            (; μ, γ) = SD.normalized_distribution(d)
+            λ = SD.slope(d)
+            TT.@test all(x -> x isa FT, (d.Ñ, d.m̄, λ))
+            N′ = SD.size_distribution(d)
+            # the bounds are the quantiles of the distribution
+            (D_min, D_max) = SD.diameter_bounds(d, p)
+            cdf(D) = UT.gamma_inc(FT(μ + 1) / γ, (λ * D)^γ)[1]
+            TT.@test cdf(D_min) ≈ p rtol = 1e-3
+            TT.@test cdf(D_max) ≈ 1 - p
+            # the distribution is N′(D) = Ñ λ γ / Γ((μ + 1) / γ) (λ D)^μ exp(-(λ D)^γ)
+            D = (D_min + D_max) / 2
+            log_prefactor = log(d.Ñ * λ * γ) - SF.loggamma(FT(μ + 1) / γ)
+            TT.@test N′(D) ≈ exp(log_prefactor + μ * log(λ * D) - (λ * D)^γ) rtol = 256eps(FT)
+            # number, mass and moments
+            M(k) = QGK.quadgk(D -> D^k * N′(D), FT(0), D_min, D_max, 4D_max; rtol = sqrt(eps(FT)))[1]
+            TT.@test M(0) ≈ N rtol = 1e-5
+            TT.@test k_m * M(3) / ρₐ ≈ q rtol = 1e-5
+            for k in 0:6
+                TT.@test SD.diameter_moment(d, k) ≈ M(k) rtol = 1e-5
+                TT.@test SD.mean_diameter_power(d, k) ≈ M(k) / M(0) rtol = 1e-5
+            end
+            M_mass(j) = QGK.quadgk(D -> (k_m * D^3)^j * N′(D), FT(0), D_min, D_max, 4D_max; rtol = sqrt(eps(FT)))[1]
+            for j in 0:3
+                TT.@test SD.mass_moment(d, j) ≈ M_mass(j) rtol = 1e-5
+            end
+            TT.@test SD.mass_moment(SD.SizeDistribution(category, (; L = FT(0), N)), 2) == 0
+        end
+        # the moments of small, numerous droplets vary with the number as `N^(1 - k / 3)`
+        (q, N) = (FT(2.4e-3), FT(1.8e11))
+        for k in 0:6
+            M(N) = SD.diameter_moment(SD.SizeDistribution(cloud, (; L = ρₐ * q, N)), k)
+            TT.@test FD.derivative(M, N) * N / M(N) ≈ 1 - FT(k) / 3 atol = 16eps(FT)
+        end
+        # As a function of the drop mass m, the exponential distribution is A m^(-2/3) exp(-B m^(1/3)).
+        # Its n-th moment in m is k_m^n times the moment of order 3n in the diameter.
+        d = SD.SizeDistribution(rain, (; L = ρₐ * FT(0.5e-3), N = FT(0.5e6)))
+        Br = cbrt(6 / d.m̄)
+        (νr, μr) = (-FT(2) / 3, FT(1) / 3)
+        TT.@test mass_moment(νr, μr, Br, d.Ñ, 1) ≈ k_m * SD.diameter_moment(d, 3)
+        TT.@test mass_moment(νr, μr, Br, d.Ñ, 2) ≈ k_m^2 * SD.diameter_moment(d, 6) rtol = 1e-6
+    end
+
+    TT.@testset "2M_microphysics - cloud collision rates are integrals of the kernel" begin
+        acnv = processes.autoconversion
+        (ρₐ, k_m) = (FT(1.2), FT(π) * cloud.particle.ρ / 6)
+        no_rain = SD.SizeDistribution(rain, (; L = FT(0), N = FT(0)))
+        # the default shape, and one that is ∝ exp(-B m^(2/3)) in the drop mass m
+        for shape in (cloud.shape, CMP.GeneralizedGammaShape(; μ = FT(2), γ = FT(2)))
+            category = CMP.ParticleCategory(cloud.particle, shape, cloud.limits)
+            d = SD.SizeDistribution(category, (; L = ρₐ * FT(1e-3), N = FT(1e9)))
+            N′ = SD.size_distribution(d)
+            (_, D_max) = SD.diameter_bounds(d, FT(1e-6))
+            M(j) = QGK.quadgk(D -> (k_m * D^3)^j * N′(D), FT(0), D_max, 4D_max; rtol = sqrt(eps(FT)))[1]
+            # 1/2 ∬ N′(D₁) N′(D₂) (m₁² + m₂²) dD₁ dD₂ = M⁽⁰⁾ M⁽²⁾
+            sc = CM2.cloud_liquid_self_collection(acnv, d, ρₐ, FT(0))
+            TT.@test sc ≈ -acnv.kcc * M(0) * M(2) * acnv.ρ0 / ρₐ rtol = 1e-4
+            au = CM2.autoconversion(acnv, d, no_rain, ρₐ)
+            dL_rai_dt = acnv.kcc / 20 / acnv.m_star * (2 * M(1) * M(3) - M(2)^2) * acnv.ρ0 / ρₐ
+            TT.@test au.dL_rai_dt ≈ dL_rai_dt rtol = 1e-4
+            TT.@test au.dN_rai_dt * acnv.m_star ≈ dL_rai_dt rtol = 1e-4
+        end
+        # no intermediate leaves the range of `FT` at the smallest content and the smallest mean mass
+        (; m_min) = cloud.limits
+        L = ρₐ * 2UT.ϵ_numerics(FT)
+        d = SD.SizeDistribution(cloud, (; L, N = 10L / m_min))
+        factor = big(acnv.kcc) / 20 * 15 / 4 * acnv.ρ0 / ρₐ  # 20 = r₂ of the rain, 15 / 4 = 2 r₃ - r₂² of the cloud
+        dN_rai_dt = factor * (big(L) * m_min / acnv.m_star)^2
+        au = CM2.autoconversion(acnv, d, no_rain, ρₐ)
+        TT.@test au.dN_rai_dt ≈ dN_rai_dt rtol = 32eps(FT)
+        TT.@test au.dL_rai_dt ≈ dN_rai_dt * acnv.m_star rtol = 32eps(FT)
+        # little cloud in much rain, where τ^a is close to one
+        for q_lcl in FT[1e-9, 1e-7, 1e-5]
+            d_lcl = SD.SizeDistribution(cloud, (; L = ρₐ * q_lcl, N = FT(1e6)))
+            d_rai = SD.SizeDistribution(rain, (; L = ρₐ * FT(1e-2), N = FT(1e4)))
+            (L_c, L_r) = big.((d_lcl.L, d_rai.L))
+            τᵃ = (L_r / (L_c + L_r))^big(acnv.a)
+            ϕ_au = acnv.A * τᵃ * (1 - τᵃ)^big(acnv.b)
+            s = min(acnv.m_star, d_lcl.m̄) / big(acnv.m_star)
+            au = CM2.autoconversion(acnv, d_lcl, d_rai, ρₐ)
+            TT.@test au.dN_rai_dt ≈ factor * s^2 * (L_c^2 + ϕ_au * (L_c + L_r)^2) rtol = 32eps(FT)
+        end
+    end
+
+    TT.@testset "2M_microphysics - rain rates are integrals over the distribution" begin
+        (; krr, κrr, ρ0) = processes.rain_self_collection
+        evap = processes.evaporation
+        (ρₐ, T) = (FT(1.2), FT(288))
+        k_m = FT(π) * rain.particle.ρ / 6
+        d = SD.SizeDistribution(rain, (; L = ρₐ * FT(1e-3), N = FT(1e4)))
+        N′ = SD.size_distribution(d)
+        (_, D_max) = SD.diameter_bounds(d, FT(1e-6))
+        integral(f) = QGK.quadgk(D -> f(D) * N′(D), FT(0), D_max, 4D_max; rtol = sqrt(eps(FT)))[1]
+        m(D) = k_m * D^3
+        # 1/2 ∬ N′(D₁) N′(D₂) (m₁ + m₂) exp(-κ (m₁^(1/3) + m₂^(1/3))) dD₁ dD₂
+        kernel = integral(D -> exp(-κrr * cbrt(m(D)))) * integral(D -> m(D) * exp(-κrr * cbrt(m(D))))
+        sc = CM2.rain_self_collection(processes.rain_self_collection, d, ρₐ)
+        TT.@test sc ≈ -krr * kernel * sqrt(ρ0 / ρₐ) rtol = 1e-4
+        # ∫ 2π G S D F_v(D) N′(D) dD, with the ventilation factor F_v of a drop
+        (q_tot, z) = (FT(5e-3), FT(0))
+        S = TDI.supersaturation_over_liquid(tps, q_tot, d.L / ρₐ, z, ρₐ, T)
+        G = CMC.G_func_liquid(aps, tps, T)
+        (; ν_air, D_vapor) = aps
+        N_Re(D) = evap.α * m(D)^evap.β * sqrt(evap.ρ0 / ρₐ) * D / ν_air
+        F_v(D) = evap.av + evap.bv * cbrt(ν_air / D_vapor) * sqrt(N_Re(D))
+        ev = CM2.rain_evaporation(evap, d, aps, tps, q_tot, z, z, d.L / ρₐ, z, ρₐ, T)
+        TT.@test S < 0
+        TT.@test ev.dL_rai_dt ≈ 2 * FT(π) * G * S * integral(D -> D * F_v(D)) rtol = 1e-3
+        # the number rate keeps the mean drop mass
+        TT.@test ev.dN_rai_dt / d.N ≈ ev.dL_rai_dt / d.L rtol = 16eps(FT)
+    end
+
     TT.@testset "2M_microphysics - number bounded by the limits of the mean mass" begin
-        bounds = (; x_min = FT(2.6e-10), x_max = FT(5e-6))
-        bound(q, n, sat_excess = FT(0)) = CM2.number_bounded_by_mass_limits(bounds, q, n, sat_excess)
-        q = FT(1e-3)
+        bounds = (; m_min = FT(2.6e-10), m_max = FT(5e-6))
+        bounded_number((; m_min, m_max), L, N, sat_excess = FT(0)) = CM2.number_bounded_by_mass_limits(
+            SD.SizeDistribution(
+                CMP.ParticleCategory(rain.particle, rain.shape, CMP.MeanMassLimits(promote(m_min, m_max)...)),
+                (; L, N),
+            ),
+            sat_excess,
+        )
+        bound(L, N, sat_excess = FT(0)) = bounded_number(bounds, L, N, sat_excess)
+        L = FT(1e-3)
         (dry, moist) = (FT(-1e-5), FT(1e-5))
         # too few, within the limits, too many
-        TT.@test bound(q, FT(10)) ≈ q / bounds.x_max
-        TT.@test bound(q, FT(1e4)) == FT(1e4)
-        TT.@test bound(q, FT(1e9)) ≈ q / bounds.x_min
-        TT.@test bound(q, FT(1e9), moist) ≈ q / bounds.x_min
-        TT.@test bound(q, FT(10), moist) ≈ q / bounds.x_max
+        TT.@test bound(L, FT(10)) ≈ L / bounds.m_max
+        TT.@test bound(L, FT(1e4)) == FT(1e4)
+        TT.@test bound(L, FT(1e9)) ≈ L / bounds.m_min
+        TT.@test bound(L, FT(1e9), moist) ≈ L / bounds.m_min
+        TT.@test bound(L, FT(10), moist) ≈ L / bounds.m_max
         # without the lower limit of the mean mass, the number is not bounded from above
-        unbounded(q, n, sat_excess = FT(0)) =
-            CM2.number_bounded_by_mass_limits((; x_min = FT(0), bounds.x_max), q, n, sat_excess)
-        TT.@test unbounded(q, FT(1e9)) == FT(1e9)
-        TT.@test unbounded(q, FT(1e9), dry) == FT(1e9)
-        TT.@test unbounded(q, FT(10)) ≈ q / bounds.x_max
+        unbounded(L, N, sat_excess = FT(0)) = bounded_number((; m_min = FT(0), bounds.m_max), L, N, sat_excess)
+        TT.@test unbounded(L, FT(1e9)) == FT(1e9)
+        TT.@test unbounded(L, FT(1e9), dry) == FT(1e9)
+        TT.@test unbounded(L, FT(10)) ≈ L / bounds.m_max
         TT.@test unbounded(FT(0), FT(1e4), moist) == FT(1e4)
         TT.@test unbounded(FT(0), FT(1e4), dry) == 0
-        # a content below `ϵ_numerics` counts as no mass
+        # a mass below `ϵ_numerics` counts as no mass
         ϵ = UT.ϵ_numerics(FT)
         TT.@test unbounded(ϵ, FT(1e4), dry) == FT(1e4)
         TT.@test unbounded(prevfloat(ϵ), FT(1e4), dry) == 0
-        TT.@test bound(ϵ, FT(1e4), dry) ≈ ϵ / bounds.x_min
+        TT.@test bound(ϵ, FT(1e4), dry) ≈ ϵ / bounds.m_min
         TT.@test bound(prevfloat(ϵ), FT(1e4), dry) == 0
         # mass without number takes the number of the largest mean mass, as a small number does
-        TT.@test bound(q, FT(0)) ≈ q / bounds.x_max
-        TT.@test bound(q, FT(0)) == bound(q, floatmin(FT))
+        TT.@test bound(L, FT(0)) ≈ L / bounds.m_max
+        TT.@test bound(L, FT(0)) == bound(L, floatmin(FT))
         # number without mass is kept in supersaturated air,
         # as a number with a small mass is without the lower limit of the mean mass
         TT.@test bound(FT(0), FT(1e4), moist) == FT(1e4)
@@ -796,20 +908,20 @@ function test_microphysics2M(FT)
         TT.@test bound(FT(0), FT(1e4), dry) == 0
         TT.@test bound(FT(0), FT(0), moist) == 0
         # a negative number counts as no number
-        TT.@test bound(q, FT(-1e4)) ≈ q / bounds.x_max
+        TT.@test bound(L, FT(-1e4)) ≈ L / bounds.m_max
         TT.@test bound(FT(0), FT(-1e4), moist) == 0
         TT.@test bound(FT(0), FT(-1e4), dry) == 0
         # derivatives with respect to the limits of the mean mass
         TT.@test FD.derivative(
-            x -> CM2.number_bounded_by_mass_limits((; x_min = x, bounds.x_max), q, FT(1e9)),
-            bounds.x_min,
+            x -> bounded_number((; m_min = x, bounds.m_max), L, FT(1e9)),
+            bounds.m_min,
         ) ≈
-                 -q / bounds.x_min^2
+                 -L / bounds.m_min^2
         TT.@test FD.derivative(
-            x -> CM2.number_bounded_by_mass_limits((; bounds.x_min, x_max = x), q, FT(10)),
-            bounds.x_max,
+            x -> bounded_number((; bounds.m_min, m_max = x), L, FT(10)),
+            bounds.m_max,
         ) ≈
-                 -q / bounds.x_max^2
+                 -L / bounds.m_max^2
     end
 end
 
@@ -820,20 +932,21 @@ end
 function sb2006_float32_float64_rates(FT, q_lcl, q_rai)
     override_file = joinpath(pkgdir(CM), "src", "parameters", "toml", "SB2006_paper.toml")
     toml_dict = CP.create_toml_dict(FT; override_file)
-    SB2006 = CMP.SB2006(toml_dict)
+    processes = CMP.Microphysics2MProcesses(toml_dict)
     cloud = CMP.ParticleCategory(CMP.CloudLiquid, toml_dict)
     rain = CMP.ParticleCategory(CMP.Rain, toml_dict; terminal_velocity = CMP.SB2006VelType(FT))
     ρ, N_lcl = FT(1), FT(1e8)
     q_lcl, q_rai = FT(q_lcl), FT(q_rai)
     N_rai = q_rai / FT(1e-9)
-    bounds = (; x_min = SB2006.pdf_r.xr_min, x_max = SB2006.pdf_r.xr_max)
+    d_lcl = SD.SizeDistribution(cloud, (; L = ρ * q_lcl, N = N_lcl))
+    d_rai = SD.SizeDistribution(rain, (; L = ρ * q_rai, N = N_rai))
     return (;
-        acnv = CM2.autoconversion(SB2006.acnv, SB2006.pdf_c, q_lcl, q_rai, ρ, N_lcl).dq_rai_dt,
-        accr = CM2.accretion(SB2006, q_lcl, q_rai, ρ, N_lcl).dq_rai_dt,
-        sc_rai = CM2.rain_self_collection(SB2006.pdf_r, SB2006.self, q_rai, ρ, N_rai),
-        bounded_n_rai = CM2.number_bounded_by_mass_limits(bounds, q_rai, N_rai / ρ),
-        vt_lcl = TV.terminal_velocity(SD.SizeDistribution(cloud, (; L = ρ * q_lcl, N = N_lcl)), ρ).v_m,
-        vt_rai = TV.terminal_velocity(SD.SizeDistribution(rain, (; L = ρ * q_rai, N = N_rai)), ρ).v_m,
+        acnv = CM2.autoconversion(processes.autoconversion, d_lcl, d_rai, ρ).dL_rai_dt,
+        accr = CM2.accretion(processes.accretion, d_lcl, d_rai, ρ).dL_rai_dt,
+        sc_rai = CM2.rain_self_collection(processes.rain_self_collection, d_rai, ρ),
+        bounded_N_rai = CM2.number_bounded_by_mass_limits(d_rai),
+        vt_lcl = TV.terminal_velocity(d_lcl, ρ).v_m,
+        vt_rai = TV.terminal_velocity(d_rai, ρ).v_m,
     )
 end
 
@@ -847,9 +960,17 @@ TT.@testset "Microphysics 2M - Float32 agrees with Float64 at small contents" be
     end
     # q_lcl ≪ q_rai
     override_file = joinpath(pkgdir(CM), "src", "parameters", "toml", "SB2006_paper.toml")
-    SB2006 = CMP.SB2006(CP.create_toml_dict(Float32; override_file))
-    au = CM2.autoconversion(SB2006.acnv, SB2006.pdf_c, 1.0f-12, 1.0f-2, 1.0f0, 1.0f8)
-    TT.@test all(isfinite, (au.dq_lcl_dt, au.dN_lcl_dt, au.dq_rai_dt, au.dN_rai_dt))
-    TT.@test au.dq_rai_dt >= 0
+    toml_dict = CP.create_toml_dict(Float32; override_file)
+    processes = CMP.Microphysics2MProcesses(toml_dict)
+    cloud = CMP.ParticleCategory(CMP.CloudLiquid, toml_dict)
+    rain = CMP.ParticleCategory(CMP.Rain, toml_dict)
+    au = CM2.autoconversion(
+        processes.autoconversion,
+        SD.SizeDistribution(cloud, (; L = 1.0f-12, N = 1.0f8)),
+        SD.SizeDistribution(rain, (; L = 1.0f-2, N = 1.0f4)),
+        1.0f0,
+    )
+    TT.@test all(isfinite, (au.dL_lcl_dt, au.dN_lcl_dt, au.dL_rai_dt, au.dN_rai_dt))
+    TT.@test au.dL_rai_dt >= 0
 end
 nothing

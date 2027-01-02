@@ -1352,7 +1352,7 @@ function test_p3_rain_inner(FT)
     @testset "P3 rain inner (N, M, B) + cross-section coeffs" begin
         params = CMP.ParametersP3(FT)
         vel = CMP.Chen2022VelType(FT)
-        psd_r = CMP.SB2006(FT).pdf_r
+        psd_r = CMP.RainParticlePDF_SB2006(CP.create_toml_dict(FT))
         ρₐ = FT(1)
         ρ_w = psd_r.ρw
         p = eltype(params)(1e-5)

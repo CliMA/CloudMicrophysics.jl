@@ -15,7 +15,6 @@ They are the number and the mass of the droplets that freeze per unit time, whic
 - `N` and `L` are the number and the mass of the cloud droplets of the state.
 
 The rates are not zero above the freezing temperature, so the caller must apply them only below it.
-
 # Arguments
 - `aerosol`: aerosol parameters, [`CMP.DesertDust`](@ref), [`CMP.Illite`](@ref) or [`CMP.Kaolinite`](@ref)
 - `d_lcl`: size distribution of the cloud droplets, [`SD.SizeDistribution`](@ref)

@@ -8,14 +8,12 @@ Double-moment bulk microphysics parametrizations including:
 """
 module Microphysics2M
 
-import SpecialFunctions as SF
-import RootSolvers as RS
-
 import ..ThermodynamicsInterface as TDI
 import ..Common as CO
 import ..Parameters as CMP
 import ..DistributionTools as DT
 import ..Utilities as UT
+import ..SizeDistributions as SD
 
 import ..DistributionTools: size_distribution
 
@@ -25,7 +23,6 @@ export autoconversion,
     autoconversion_and_cloud_liquid_self_collection,
     conv_q_lcl_to_q_rai,
     rain_evaporation,
-    ∂rain_evaporation_∂N_rai_∂q_rai,
     rain_self_collection,
     rain_breakup,
     rain_self_collection_and_breakup,
@@ -394,405 +391,293 @@ end
 ### ----- ###
 
 """
-A structure containing the rates of change of the specific contents and number
-densities of cloud liquid water and rain water.
-"""
-@kwdef struct LclRaiRates{FT}
-    "Rate of change of the cloud liquid water specific content"
-    dq_lcl_dt::FT = FT(0)
-    "Rate of change of the cloud liquid water number density"
-    dN_lcl_dt::FT = FT(0)
-    "Rate of change of the rain water specific content"
-    dq_rai_dt::FT = FT(0)
-    "Rate of change of the rain water number density"
-    dN_rai_dt::FT = FT(0)
-end
-LclRaiRates(dq_lcl_dt, dN_lcl_dt, dq_rai_dt, dN_rai_dt) =
-    LclRaiRates(promote(dq_lcl_dt, dN_lcl_dt, dq_rai_dt, dN_rai_dt)...)
+    autoconversion(acnv, d_lcl, d_rai, ρ)
 
-"""
-    autoconversion(acnv, pdf_c, q_lcl, q_rai, ρ, N_lcl)
+Compute the rates of the autoconversion, the formation of raindrops by collisions between cloud droplets.
 
-Compute autoconversion rates
+The equation is in the section [The Seifert and Beheng (2006) parameterization](@ref).
 
 # Arguments
  - `acnv`: Autoconversion parameters, [`CMP.AcnvSB2006`](@ref)
- - `pdf_c`: Cloud size distribution parameters, [`CMP.CloudParticlePDF_SB2006`](@ref)
- - `q_lcl`: Cloud liquid water specific content [kg/kg]
- - `q_rai`: Rain water specific content [kg/kg]
+ - `d_lcl`: Size distribution of the cloud droplets, [`SD.SizeDistribution`](@ref)
+ - `d_rai`: Size distribution of the raindrops, [`SD.SizeDistribution`](@ref)
  - `ρ`: Air density [kg/m³]
- - `N_lcl`: Cloud droplet number density [1/m³]
 
 # Returns
- - [`LclRaiRates`](@ref) with `q_lcl`, `N_lcl`, `q_rai`, `N_rai` tendencies due to
-    collisions between cloud droplets (autoconversion)
+ - `(; dL_lcl_dt, dN_lcl_dt, dL_rai_dt, dN_rai_dt)`:
+   rates of change of the mass `L` [kg/m³/s] and the number `N` [1/m³/s]
+   of the cloud droplets (`lcl`) and the raindrops (`rai`), negative for a loss
 """
-function autoconversion(
-    acnv::CMP.AcnvSB2006, pdf_c::CMP.CloudParticlePDF_SB2006, q_lcl, q_rai, ρ, N_lcl,
-)
-    FT = UT.promote_typeof(q_lcl, q_rai, ρ, N_lcl)
-    (; kcc, x_star, ρ0, A, a, b) = acnv
-    (; νc) = pdf_c
-    ϵ = UT.ϵ_numerics(FT)
-    safe_q_lcl = max(q_lcl, ϵ)
-    L_lcl = ρ * safe_q_lcl
-    N̄_lcl = bounded_number(pdf_c, safe_q_lcl, ρ, N_lcl)
-    x_lcl = min(x_star, L_lcl / N̄_lcl)
-    safe_q_rai = max(0, q_rai)
-    one_minus_τ = safe_q_lcl / (safe_q_lcl + safe_q_rai)
-    # Eq. (6) from SB2006, ϕ_au = A τ^a (1 - τ^a)^b with τ = q_r / (q_c + q_r).
-    # The code evaluates it from log(τ^a) = -a log(1 + q_c / q_r),
+function autoconversion(acnv::CMP.AcnvSB2006, d_lcl, d_rai, ρ)
+    (; kcc, m_star, ρ0, A, a, b) = acnv
+    (L_lcl, L_rai) = (d_lcl.L, d_rai.L)
+    m_lcl = min(m_star, d_lcl.m̄)
+    L_liq = L_lcl + L_rai
+    # Eq. (6) from SB2006, ϕ_au = A τ^a (1 - τ^a)^b with τ = L_r / (L_c + L_r).
+    # The code evaluates it from log(τ^a) = -a log(1 + L_c / L_r),
     # so that the difference 1 - τ^a keeps its accuracy where most of the liquid is rain.
     # τ^a has a vertical tangent at τ = 0; the ifelse keeps the derivative with respect to the rain finite there.
-    log_τᵃ = -a * log1p(safe_q_lcl / safe_q_rai)
+    log_τᵃ = -a * log1p(L_lcl / L_rai)
     ϕ_au = A * exp(log_τᵃ) * (-expm1(log_τᵃ))^b
-    ϕ_au = ifelse(q_rai < ϵ, zero(ϕ_au), ϕ_au)
+    ϕ_au = ifelse(UT.is_absent(d_rai), zero(ϕ_au), ϕ_au)
 
-    dL_rai_dt =
-        kcc / 20 / x_star * (νc + 2) * (νc + 4) / (νc + 1)^2 *
-        L_lcl^2 * x_lcl^2 * (1 + ϕ_au / one_minus_τ^2) * ρ0 / ρ  # Eq. (4) from SB2006
-    # Each new raindrop has the mass x*, and two droplets of the bounded distribution make one raindrop.
+    # Eq. (4) from SB2006, with L_c / (1 - τ) = L_c + L_r,
+    # the ratios rₙ of the moments M⁽ⁿ⁾ = rₙ Ñ m̄ⁿ of the drop mass, and m̄_c limited to at most m*:
+    #   ∂L_r/∂t = k_cc / (r₂ʳ m*) (2 r₃ - r₂²) m̄_c² (L_c² + ϕ_au (L_c + L_r)²) ρ₀ / ρ,   r₂ʳ = 20 for the raindrops
+    # Each new raindrop has the mass m*, so that ∂N_r/∂t = (∂L_r/∂t) / m*.
+    # The code evaluates this number rate first, with s = m̄_c / m*:
+    #   ∂N_r/∂t = k_cc (2 r₃ - r₂²) / r₂ʳ ((L_c s)² + ϕ_au ((L_c + L_r) s)²) ρ₀ / ρ
+    # The squares (L s)² stay in the range of `Float32`, while L_c² m̄_c² can be below it.
+    (r₂, r₃) = (SD.mass_moment_ratio(d_lcl, 2), SD.mass_moment_ratio(d_lcl, 3))
+    r₂ʳ = SD.mass_moment_ratio(d_rai, 2)
+    s = m_lcl / m_star
+    dN_rai_dt = kcc * (2 * r₃ - r₂^2) / r₂ʳ * ((L_lcl * s)^2 + ϕ_au * (L_liq * s)^2) * ρ0 / ρ
+    dN_rai_dt = ifelse(UT.is_absent(d_lcl), zero(dN_rai_dt), dN_rai_dt)
+    dL_rai_dt = m_star * dN_rai_dt
+    # Two droplets of the bounded distribution make one raindrop.
     # The loss of droplets applies to the droplets of the state:
-    #   ∂N_r/∂t = (∂L_r/∂t) / x*,   ∂N_c/∂t = -(N_c / N̄_c) * 2 ∂N_r/∂t
-    dN_rai_dt = dL_rai_dt / x_star
-    dL_lcl_dt = -dL_rai_dt
-    dN_lcl_dt = -(max(N_lcl, zero(FT)) / N̄_lcl) * 2 * dN_rai_dt
+    #   ∂N_c/∂t = -(N_c / Ñ_c) * 2 ∂N_r/∂t
+    dN_lcl_dt = -SD.number_ratio(d_lcl) * 2 * dN_rai_dt
 
-    cond = q_lcl < ϵ
-    return LclRaiRates(
-        dq_lcl_dt = ifelse(cond, zero(FT), dL_lcl_dt / ρ),
-        dN_lcl_dt = ifelse(cond, zero(FT), dN_lcl_dt),
-        dq_rai_dt = ifelse(cond, zero(FT), dL_rai_dt / ρ),
-        dN_rai_dt = ifelse(cond, zero(FT), dN_rai_dt),
-    )
+    return (; dL_lcl_dt = -dL_rai_dt, dN_lcl_dt, dL_rai_dt, dN_rai_dt)
 end
 
 """
-    accretion(scheme::CMP.SB2006, q_lcl, q_rai, ρ, N_lcl)
+    accretion(accr::CMP.AccrSB2006, d_lcl, d_rai, ρ)
 
-Compute accretion rate
+Compute the rates of the accretion, the collection of cloud droplets by raindrops.
+
+The equation is in the section [The Seifert and Beheng (2006) parameterization](@ref).
 
 # Arguments
- - `scheme`: [`CMP.SB2006`](@ref) 2-moment scheme parameters
-   (the accretion parameters [`CMP.AccrSB2006`](@ref) are taken from its `accr` field)
- - `q_lcl`: Cloud liquid water specific content [kg/kg]
- - `q_rai`: Rain water specific content [kg/kg]
+ - `accr`: accretion parameters, [`CMP.AccrSB2006`](@ref)
+ - `d_lcl`: Size distribution of the cloud droplets, [`SD.SizeDistribution`](@ref)
+ - `d_rai`: Size distribution of the raindrops, [`SD.SizeDistribution`](@ref)
  - `ρ`: Air density [kg/m³]
- - `N_lcl`: Cloud droplet number density [1/m³]
 
 # Returns
- - [`LclRaiRates`](@ref) with `q_lcl`, `N_lcl`, `q_rai`, `N_rai` tendencies due to
-    collisions between raindrops and cloud droplets (accretion)
+ - `(; dL_lcl_dt, dN_lcl_dt, dL_rai_dt, dN_rai_dt)`:
+   rates of change of the mass `L` [kg/m³/s] and the number `N` [1/m³/s]
+   of the cloud droplets (`lcl`) and the raindrops (`rai`), negative for a loss.
+   `dN_rai_dt` is zero.
 """
-function accretion((; accr, pdf_c)::CMP.SB2006, q_lcl, q_rai, ρ, N_lcl)
-    FT = UT.promote_typeof(q_lcl, q_rai, ρ, N_lcl)
+function accretion(accr::CMP.AccrSB2006, d_lcl, d_rai, ρ)
     (; kcr, τ0, ρ0, c) = accr
-    ϵ = UT.ϵ_numerics(FT)
-    safe_q_lcl = max(q_lcl, ϵ)
-    safe_q_rai = max(q_rai, ϵ)
+    (L_lcl, L_rai) = (d_lcl.L, d_rai.L)
+    # Eq. (8) from SB2006, (τ / (τ + τ₀))^c with τ = L_r / (L_c + L_r)
+    ϕ_ac = (L_rai / (L_rai + τ0 * (L_lcl + L_rai)))^c
 
-    L_lcl = ρ * safe_q_lcl
-    L_rai = ρ * safe_q_rai
-    τ = safe_q_rai / (safe_q_lcl + safe_q_rai)  # Eq. (5) from SB2006
-    ϕ_ac = (τ / (τ + τ0))^c          # Eq. (8) from SB2006
+    # The rain collects the same fraction of the mass and of the number of the cloud droplets per second [1/s]:
+    #   ∂L_c/∂t / L_c = ∂N_c/∂t / N_c = -k_cr L_r ϕ_ac √(ρ₀ / ρ)   (Eq. 7 from SB2006)
+    collected = kcr * L_rai * ϕ_ac * sqrt(ρ0 / ρ)
+    collected = ifelse(UT.is_absent(d_lcl) | UT.is_absent(d_rai), zero(collected), collected)
+    dL_rai_dt = collected * L_lcl
+    dN_lcl_dt = -collected * d_lcl.N
 
-    dL_rai_dt = kcr * L_lcl * L_rai * ϕ_ac * sqrt(ρ0 / ρ)  # Eq. (7) from SB2006
-    dN_rai_dt = zero(FT)
-    dL_lcl_dt = -dL_rai_dt
-    # The rain collects droplets of the bounded mean mass x̄_c = L_c / N̄_c,
-    # and the loss of droplets applies to the droplets of the state:
-    #   ∂N_c/∂t = (N_c / N̄_c) * (∂L_c/∂t) / x̄_c
-    N̄_lcl = bounded_number(pdf_c, safe_q_lcl, ρ, N_lcl)
-    x_lcl = L_lcl / N̄_lcl
-    dN_lcl_dt = (max(N_lcl, zero(FT)) / N̄_lcl) * dL_lcl_dt / x_lcl
-
-    cond = (q_lcl < ϵ) | (q_rai < ϵ)
-    return LclRaiRates(
-        dq_lcl_dt = ifelse(cond, zero(FT), dL_lcl_dt / ρ),
-        dN_lcl_dt = ifelse(cond, zero(FT), dN_lcl_dt),
-        dq_rai_dt = ifelse(cond, zero(FT), dL_rai_dt / ρ),
-        dN_rai_dt = ifelse(cond, zero(FT), dN_rai_dt),
-    )
+    return (; dL_lcl_dt = -dL_rai_dt, dN_lcl_dt, dL_rai_dt, dN_rai_dt = zero(dN_lcl_dt))
 end
 
 """
-    cloud_liquid_self_collection(acnv, pdf_c, q_lcl, ρ, N_lcl, dN_lcl_dt_au)
+    cloud_liquid_self_collection(acnv, d_lcl, ρ, dN_lcl_dt_au)
 
-Compute cloud liquid self-collection rate
+Compute the rate of change of the cloud droplet number by self-collection [1/m³/s].
+
+It is the rate of change by all collisions between cloud droplets, minus that by autoconversion, `dN_lcl_dt_au`.
+It is positive where the autoconversion removes more droplets than all collisions do.
+The sum of this rate and `dN_lcl_dt_au` is never positive.
+The equation is in the section [Cloud droplet self-collection](@ref).
 
 # Arguments
  - `acnv`: 2-moment autoconversion parameterization, [`CMP.AcnvSB2006`](@ref)
- - `pdf_c`: Cloud size distribution parameters, [`CMP.CloudParticlePDF_SB2006`](@ref)
- - `q_lcl`: Cloud liquid water specific content [kg/kg]
+ - `d_lcl`: Size distribution of the cloud droplets, [`SD.SizeDistribution`](@ref)
  - `ρ`: Air density [kg/m³]
- - `N_lcl`: Cloud droplet number density [1/m³]
  - `dN_lcl_dt_au`: Rate of change of cloud droplets number density due to autoconversion [1/m³/s]
-
-# Returns
- - The cloud droplets number density tendency due to collisions of cloud droplets
-    that produce larger cloud droplets (self-collection)
 """
-function cloud_liquid_self_collection(
-    acnv::CMP.AcnvSB2006, pdf_c::CMP.CloudParticlePDF_SB2006, q_lcl, ρ, N_lcl, dN_lcl_dt_au,
-)
-    FT = UT.promote_typeof(q_lcl, ρ, N_lcl, dN_lcl_dt_au)
+function cloud_liquid_self_collection(acnv::CMP.AcnvSB2006, d_lcl, ρ, dN_lcl_dt_au)
     (; kcc, ρ0) = acnv
-    (; νc) = pdf_c
-    ϵ = UT.ϵ_numerics(FT)
-
-    L_lcl = ρ * q_lcl
-    N̄_lcl = bounded_number(pdf_c, max(q_lcl, ϵ), ρ, N_lcl)
-    # Eq. (9) from SB2006 for the bounded distribution, net of autoconversion,
-    # with the loss of droplets applied to the droplets of the state:
-    #   ∂N_c/∂t = -(N_c / N̄_c) * k_cc (ν_c + 2) / (ν_c + 1) (ρ₀ / ρ) L_c² - ∂N_c/∂t|_au
-    dN_lcl_dt_sc = -(max(N_lcl, zero(FT)) / N̄_lcl) * kcc * (νc + 2) / (νc + 1) * (ρ0 / ρ) * L_lcl^2 - dN_lcl_dt_au
-
-    cond = q_lcl < UT.ϵ_numerics(FT)
-    return ifelse(cond, FT(0), dN_lcl_dt_sc)
+    # Eq. (9) from SB2006, with the kernel k_cc (m₁² + m₂²).
+    # The collisions in the bounded distribution remove droplets at the rate k_cc Ñ_c M⁽²⁾ ρ₀ / ρ.
+    # This loss applies to the droplets of the state, and the autoconversion is subtracted:
+    #   ∂N_c/∂t = -(N_c / Ñ_c) * k_cc Ñ_c M⁽²⁾ ρ₀ / ρ - ∂N_c/∂t|_au
+    dN_lcl_dt_sc = -kcc * d_lcl.N * SD.mass_moment(d_lcl, 2) * (ρ0 / ρ) - dN_lcl_dt_au
+    return ifelse(UT.is_absent(d_lcl), zero(dN_lcl_dt_sc), dN_lcl_dt_sc)
 end
 
 """
-    autoconversion_and_cloud_liquid_self_collection(scheme, q_lcl, q_rai, ρ, N_lcl)
+    autoconversion_and_cloud_liquid_self_collection(acnv, d_lcl, d_rai, ρ)
 
-Compute autoconversion and cloud liquid self-collection rates
+Compute autoconversion and cloud liquid self-collection rates.
 
 # Arguments
- - `scheme`: 2-moment rain autoconversion parameterization, [`CMP.SB2006`](@ref)
- - `q_lcl`: Cloud liquid water specific content [kg/kg]
- - `q_rai`: Rain water specific content [kg/kg]
+ - `acnv`: autoconversion parameters, [`CMP.AcnvSB2006`](@ref)
+ - `d_lcl`: Size distribution of the cloud droplets, [`SD.SizeDistribution`](@ref)
+ - `d_rai`: Size distribution of the raindrops, [`SD.SizeDistribution`](@ref)
  - `ρ`: Air density [kg/m³]
- - `N_lcl`: Cloud droplet number density [1/m³]
 
 # Returns
- - `(au, sc)`: A `NamedTuple` containing the autoconversion rate and the
-    cloud liquid self-collection rate.
+ - `(; au, sc)`: the rates `au` of [`autoconversion`](@ref), a `NamedTuple`,
+   and the rate `sc` of [`cloud_liquid_self_collection`](@ref) [1/m³/s]
 """
-function autoconversion_and_cloud_liquid_self_collection(
-    (; acnv, pdf_c)::CMP.SB2006, q_lcl, q_rai, ρ, N_lcl,
-)
-
-    au = autoconversion(acnv, pdf_c, q_lcl, q_rai, ρ, N_lcl)
-    sc = cloud_liquid_self_collection(acnv, pdf_c, q_lcl, ρ, N_lcl, au.dN_lcl_dt)
+function autoconversion_and_cloud_liquid_self_collection(acnv::CMP.AcnvSB2006, d_lcl, d_rai, ρ)
+    au = autoconversion(acnv, d_lcl, d_rai, ρ)
+    sc = cloud_liquid_self_collection(acnv, d_lcl, ρ, au.dN_lcl_dt)
 
     return (; au, sc)
 end
 
 """
-    rain_self_collection(pdf, self, q_rai, ρ, N_rai)
+    rain_self_collection(self, d_rai, ρ)
 
-Compute the rain self-collection rate
+Compute the rate of change of the raindrop number by self-collection [1/m³/s].
+
+Two raindrops that collide form one larger raindrop, so the rate is at most zero.
+The equation is in the section [Raindrop self-collection](@ref).
 
 # Arguments
- - `pdf`: Rain size distribution parameters, [`CMP.RainParticlePDF_SB2006`](@ref)
  - `self`: Rain self-collection parameters, [`CMP.SelfColSB2006`](@ref)
- - `q_rai`: Rain water specific content [kg/kg]
+ - `d_rai`: Size distribution of the raindrops, [`SD.ExponentialDistribution`](@ref)
  - `ρ`: Air density [kg/m³]
- - `N_rai`: Raindrops number density [1/m³]
-
-# Returns
- - The raindrops number density tendency due to collisions of raindrops that
-    produce larger raindrops (self-collection).
 """
-function rain_self_collection(
-    pdf::CMP.RainParticlePDF_SB2006, self::CMP.SelfColSB2006, q_rai, ρ, N_rai,
-)
-    FT = UT.promote_typeof(q_rai, ρ, N_rai)
-    (; krr, κrr, d) = self
-    (; ρ0) = pdf
-    ϵ = UT.ϵ_numerics(FT)
-
-    safe_q_rai = max(q_rai, ϵ)
-    safe_N_rai = max(N_rai, ϵ)
-    L_rai = ρ * safe_q_rai
-    (; Br) = pdf_rain_parameters_mass(pdf, safe_q_rai, ρ, safe_N_rai)
-    N̄_rai = bounded_number(pdf, safe_q_rai, ρ, safe_N_rai)
-    # Eq. (11) from SB2006 for the bounded distribution with the number N̄_r,
-    # with the loss of drops applied to the drops of the state:
-    #   ∂N_r/∂t = -(N_r / N̄_r) * k_rr N̄_r L_r √(ρ₀ / ρ) (1 + κ_rr / B_r)^d
-    dN_rai_dt_sc = -(max(N_rai, zero(FT)) / N̄_rai) * krr * N̄_rai * L_rai * √(ρ0 / ρ) * (1 + κrr / Br)^d
-
-    cond = q_rai < ϵ
-    return ifelse(cond, FT(0), dN_rai_dt_sc)
+function rain_self_collection(self::CMP.SelfColSB2006, d_rai::SD.ExponentialDistribution, ρ)
+    (; krr, κrr, d, ρ0) = self
+    # ⟨m^(1/3)⟩ = m̄^(1/3) ⟨D̂⟩ = (m̄ / 6)^(1/3), because m = m̄ D̂³,
+    # and the mean of D̂ over the exponential distribution is 6^(-1/3)
+    m_cbrt = cbrt(d_rai.m̄ / 6)
+    # Eq. (11) from SB2006 for the bounded distribution, with the loss of drops applied to the drops of the state:
+    #   ∂N_r/∂t = -(N_r / Ñ_r) * k_rr Ñ_r L_r √(ρ₀ / ρ) (1 + κ_rr ⟨m^(1/3)⟩)^d
+    dN_rai_dt_sc = -krr * d_rai.N * d_rai.L * √(ρ0 / ρ) * (1 + κrr * m_cbrt)^d
+    return ifelse(UT.is_absent(d_rai), zero(dN_rai_dt_sc), dN_rai_dt_sc)
 end
 
 """
-    rain_breakup(pdf, brek, q_rai, ρ, N_rai, dN_rai_dt_sc)
+    rain_breakup(brek, d_rai, dN_rai_dt_sc)
 
-Compute the raindrops number density tendency due to breakup of raindrops
+Compute the rate of change of the raindrop number by breakup [1/m³/s].
+
+Breakup forms smaller raindrops, so the rate is at least zero.
+It is zero where the diameter of a drop of the mean mass is below the threshold `Dr_th` of `brek`.
+The equation is in the section [Raindrops breakup](@ref).
 
 # Arguments
- - `pdf`: Rain size distribution parameters, [`CMP.RainParticlePDF_SB2006`](@ref)
  - `brek`: Rain breakup parameters, [`CMP.BreakupSB2006`](@ref)
- - `q_rai`: Rain water specific content
- - `ρ`: Air density
- - `N_rai`: Raindrops number density
- - `dN_rai_dt_sc`: Rate of change of raindrops number density due to self-collection
-
-# Returns
- - The raindrops number density tendency due to breakup of raindrops that produce
-    smaller raindrops
+ - `d_rai`: Size distribution of the raindrops, [`SD.ExponentialDistribution`](@ref)
+ - `dN_rai_dt_sc`: Rate of change of raindrops number density due to self-collection [1/m³/s]
 """
-function rain_breakup(
-    pdf::CMP.RainParticlePDF_SB2006, brek::CMP.BreakupSB2006, q_rai, ρ, N_rai, dN_rai_dt_sc,
-)
-    FT = UT.promote_typeof(q_rai, ρ, N_rai, dN_rai_dt_sc)
-    (; Deq, Dr_th, kbr, κbr) = brek
-    (; ρw) = pdf
-    ϵ = UT.ϵ_numerics(FT)
+function rain_breakup(brek::CMP.BreakupSB2006, d_rai::SD.ExponentialDistribution, dN_rai_dt_sc)
+    (; D_br, Dr_th, kbr, κbr) = brek
 
-    safe_q_rai = max(q_rai, ϵ)
-    safe_N_rai = max(N_rai, ϵ)
+    D_eq = SD.equivalent_diameter(d_rai)  # diameter of a drop of the mean mass
+    ΔD = D_eq - D_br
 
-    (; xr_mean) = pdf_rain_parameters(pdf, safe_q_rai, ρ, safe_N_rai)
-    Dr = cbrt(xr_mean * 6 / (π * ρw))  # mean volume raindrop diameter
-    ΔD = Dr - Deq
-
-    # Dr < Dr_th:  below the threshold diameter, breakup is neglected
-    # Dr ≤ Deq:    below the equilibrium diameter, breakup is a linear function
-    # Dr > Deq:    above the equilibrium diameter, breakup is an exponential function
-    #              without the factor of 2 of SB2006, with which it is discontinuous at ΔD = 0
-    Φ_br = ifelse(Dr < Dr_th, FT(-1), ifelse(Dr ≤ Deq, kbr * ΔD, exp(κbr * ΔD) - 1))
+    # SB2006 print 2 exp(κ_br ΔD) - 1 above the equilibrium diameter, which is discontinuous at ΔD = 0.
+    Φ_with_breakup = ifelse(D_eq ≤ D_br, kbr * ΔD, exp(κbr * ΔD) - 1)
+    Φ_br = ifelse(D_eq < Dr_th, -one(ΔD), Φ_with_breakup)  # no breakup below the threshold diameter
     dN_rai_dt_br = -(Φ_br + 1) * dN_rai_dt_sc  # Eq. (13) from SB2006
 
-    cond = q_rai < ϵ
-    return ifelse(cond, FT(0), dN_rai_dt_br)
+    return ifelse(UT.is_absent(d_rai), zero(dN_rai_dt_br), dN_rai_dt_br)
 end
 
 """
-    rain_self_collection_and_breakup(params, q_rai, ρ, N_rai)
+    rain_self_collection_and_breakup(self, brek, d_rai, ρ)
 
 Compute the raindrops self-collection and breakup rates.
 
 # Arguments
- - `params`: 2-moment rain size distribution parameters, [`CMP.SB2006`](@ref)
-    including raindrop size distribution, self collection, and breakup parameters
- - `q_rai`: Rain water specific content
- - `ρ`: Air density
- - `N_rai`: Raindrops number density
+ - `self`: raindrop self-collection parameters, [`CMP.SelfColSB2006`](@ref)
+ - `brek`: raindrop breakup parameters, [`CMP.BreakupSB2006`](@ref)
+ - `d_rai`: Size distribution of the raindrops, [`SD.ExponentialDistribution`](@ref)
+ - `ρ`: Air density [kg/m³]
 
 # Returns
-- `(sc, br)`: A `NamedTuple` containing the raindrops self-collection and breakup rates, respectively.
+- `(; sc, br)`: the rates of change of the raindrop number [1/m³/s]
+  by [`rain_self_collection`](@ref) and by [`rain_breakup`](@ref)
 """
 function rain_self_collection_and_breakup(
-    (; pdf_r, self, brek)::CMP.SB2006, q_rai, ρ, N_rai,
+    self::CMP.SelfColSB2006, brek::CMP.BreakupSB2006, d_rai::SD.ExponentialDistribution, ρ,
 )
-
-    sc = rain_self_collection(pdf_r, self, q_rai, ρ, N_rai)
-    br = rain_breakup(pdf_r, brek, q_rai, ρ, N_rai, sc)
+    sc = rain_self_collection(self, d_rai, ρ)
+    br = rain_breakup(brek, d_rai, sc)
 
     return (; sc, br)
 end
 
-"""
-    rain_evaporation(scheme, aps, tps, q_tot, q_lcl, q_icl, q_rai, q_sno, ρ, N_rai, T)
 
-Compute the evaporation of raindrop number and mass.
+"""
+    rain_evaporation(evap, d_rai, aps, tps, q_tot, q_lcl, q_icl, q_rai, q_sno, ρ, T)
+
+Compute the rates of change of the mass and the number of the raindrops by evaporation.
+
+Both rates are at most zero.
+They are zero without rain, and where the air is saturated or supersaturated over liquid.
+The mass rate assumes an exponential size distribution and a power law for the fall speed of a drop,
+see [Rain evaporation](@ref).
+The number rate keeps the mean drop mass `L / N` of the state: `dN_rai_dt / N = dL_rai_dt / L`.
 
 # Arguments
-  - `scheme`: precipitation formation scheme, [`CMP.SB2006`](@ref). Notably, need the fields:
-    + `pdf_r`: Raindrop size distribution parameters, [`CMP.RainParticlePDF_SB2006`](@ref)
-    + `evap`: evaporation parameterization scheme, [`CMP.EvaporationSB2006`](@ref)
+  - `evap`: evaporation parameters, [`CMP.EvaporationSB2006`](@ref)
+  - `d_rai`: Size distribution of the raindrops, [`SD.ExponentialDistribution`](@ref)
   - `aps`: air properties, [`CMP.AirProperties`](@ref)
   - `tps`: thermodynamics parameters, [`ThermodynamicsParameters`](@extref Thermodynamics.Parameters.ThermodynamicsParameters)
   - `q_tot`, `q_lcl`, `q_icl`, `q_rai`, `q_sno`: total water,
-     cloud liquid water, cloud ice, rain and snow specific contents, [kg kg⁻¹]
+     cloud liquid water, cloud ice, rain and snow specific contents [kg kg⁻¹], which set the supersaturation
   - `ρ`: air density [kg m⁻³]
-  - `ρn_rai`: raindrops number density [m⁻³]
   - `T`: air temperature [K]
 
 # Returns
-  - A NamedTuple `(; ∂ₜρn_rai, ∂ₜq_rai)` with
-    + `∂ₜρn_rai`: tendency of raindrops number density [m⁻³ s⁻¹]
-    + `∂ₜq_rai`: tendency of rain water specific content [kg kg⁻¹ s⁻¹]
-
-The mass tendency assumes a power law for the fall speed of a drop and an exponential drop size distribution.
-The number tendency keeps the mean drop mass of the state: `∂ₜρn_rai / ρn_rai = ∂ₜq_rai / q_rai`.
+  - `(; dL_rai_dt, dN_rai_dt)`: the rates of change of the mass [kg/m³/s] and the number [1/m³/s] of the raindrops
 """
 function rain_evaporation(
-    (; pdf_r, evap)::CMP.SB2006, aps::CMP.AirProperties, tps::TDI.PS,
-    q_tot, q_lcl, q_icl, q_rai, q_sno, ρ, ρn_rai, T,
+    evap::CMP.EvaporationSB2006, d_rai::SD.ExponentialDistribution, aps::CMP.AirProperties, tps::TDI.PS,
+    q_tot, q_lcl, q_icl, q_rai, q_sno, ρ, T,
 )
-    # the early return below must match the main path's type for any mix of
-    # plain-float and Dual arguments
-    FT = UT.promote_typeof(q_tot, q_lcl, q_icl, q_rai, q_sno, ρ, ρn_rai, T)
-    ϵ = UT.ϵ_numerics(FT)
-
     S = TDI.supersaturation_over_liquid(tps, q_tot, q_lcl + q_rai, q_icl + q_sno, ρ, T)
 
     (; ν_air, D_vapor) = aps
     (; α, β, ρ0, a_vent_1, b_vent_1) = evap
-    ρw = pdf_r.ρw
     G = CO.G_func_liquid(aps, tps, T)
 
-    safe_q_rai = max(q_rai, ϵ)
-    safe_N_rai = max(ρn_rai, ϵ)
+    (; m̄) = d_rai
+    D_eq = SD.equivalent_diameter(d_rai)
 
-    (; xr_mean) = pdf_rain_parameters(pdf_r, safe_q_rai, ρ, safe_N_rai)
-    Dr = cbrt(6 * xr_mean / (π * ρw))
+    N_Re = α * m̄^β * sqrt(ρ0 / ρ) * D_eq / ν_air
+    N_Sc = ν_air / max(D_vapor, UT.ϵ_numerics(D_vapor))
+    F̄_v = a_vent_1 + b_vent_1 * cbrt(N_Sc) * sqrt(N_Re)
 
-    N_Re = α * xr_mean^β * sqrt(ρ0 / ρ) * Dr / ν_air
-    N_Sc = ν_air / max(D_vapor, UT.ϵ_numerics(FT))
-    Fv1 = a_vent_1 + b_vent_1 * cbrt(N_Sc) * sqrt(N_Re)
+    # Mass rate of the bounded distribution with the number Ñ_r, and number rate at the mean drop mass of the state:
+    #   ∂L_r/∂t = 2π G S Ñ_r D_eq F̄_v,   ∂N_r/∂t = (N_r / L_r) ∂L_r/∂t
+    dL_rai_dt = 2 * (π * G * S * d_rai.Ñ * D_eq * F̄_v)  # `2π * G` would be a `Float64` also in `Float32`
+    dN_rai_dt = d_rai.N / max(d_rai.L, UT.ϵ_numerics(d_rai.L)) * dL_rai_dt
 
-    # Mass rate of the bounded distribution with the number N̄_r, and number rate at the mean drop mass of the state:
-    #   ∂q_r/∂t = 2π G S N̄_r D̄_r F_v1 / ρ,   ∂N_r/∂t = (N_r / q_r) ∂q_r/∂t
-    N̄_rai = bounded_number(pdf_r, safe_q_rai, ρ, safe_N_rai)
-    ∂ₜq_rai = min(zero(FT), 2 * FT(π) * G * S * N̄_rai * Dr * Fv1 / ρ)
-    ∂ₜρn_rai = max(ρn_rai, zero(FT)) / safe_q_rai * ∂ₜq_rai
+    cond = UT.is_absent(d_rai) | (S ≥ 0)
+    dN_rai_dt = ifelse(cond, zero(dN_rai_dt), dN_rai_dt)
+    dL_rai_dt = ifelse(cond, zero(dL_rai_dt), dL_rai_dt)
 
-    cond = (q_rai < ϵ) | (S ≥ 0)
-    ∂ₜρn_rai = ifelse(cond, FT(0), ∂ₜρn_rai)
-    ∂ₜq_rai = ifelse(cond, FT(0), ∂ₜq_rai)
-
-    return (; ∂ₜρn_rai, ∂ₜq_rai)
+    return (; dL_rai_dt, dN_rai_dt)
 end
 
 """
-    ∂rain_evaporation_∂N_rai_∂q_rai(sb, aps, tps, q_tot, q_lcl, q_icl, q_rai, q_sno, ρ, N_rai, T)
+    number_bounded_by_mass_limits(d, sat_excess = 0)
 
-Returns the leading-order derivatives of the rain evaporation tendencies with
-respect to rain specific content `q_rai` and rain number concentration N_rai.
+Return the number [1/m³] of the particles of the state, bounded by the limits `[m_min, m_max]` of the mean particle mass.
 
-Uses a donor-based leading-order approximation:
-- ∂(∂ₜρn_rai/ρ)/∂N_rai ≈ ∂ₜρn_rai / N_rai  (number tendency, first)
-- ∂(∂ₜq_rai)/∂q_rai ≈ ∂ₜq_rai / q_rai  (mass tendency, second)
+A host can replace the number `N` of its state by this number.
+The mean particle mass is then within the limits, if the particles have mass.
 
-# Returns
-`NamedTuple` with fields `(; ∂N_rai, ∂q_rai)`.
+- With mass (`L ≥ ϵ_numerics`, see [`UT.is_absent`](@ref)), it is the number `Ñ` of the size distribution,
+  `clamp(N, L / m_max, L / m_min)`.
+  Mass without number gets `L / m_max`. With `m_min = 0`, there is no upper limit.
+- Without mass, it is `N` where the vapor exceeds saturation (`sat_excess > 0`),
+  because these particles can still gain mass. Otherwise it is zero.
+
+The reasons are in [Numbers outside the limits of the mean mass](@ref).
+
+# Arguments
+- `d`: size distribution of the particles, [`SD.SizeDistribution`](@ref)
+- `sat_excess`: vapor in excess of saturation [kg/kg]
 """
-@inline function ∂rain_evaporation_∂N_rai_∂q_rai(
-    sb::CMP.SB2006, aps::CMP.AirProperties, tps::TDI.PS,
-    q_tot, q_lcl, q_icl, q_rai, q_sno, ρ, N_rai, T,
-)
-    FT = eltype(q_tot)
-    ϵ = UT.ϵ_numerics(FT)
-    result = rain_evaporation(sb, aps, tps, q_tot, q_lcl, q_icl, q_rai, q_sno, ρ, N_rai, T)
-    ∂N_rai = ifelse(N_rai > ϵ, result.∂ₜρn_rai / N_rai, zero(result.∂ₜρn_rai))
-    ∂q_rai = ifelse(q_rai > ϵ, result.∂ₜq_rai / q_rai, zero(result.∂ₜq_rai))
-    return (; ∂N_rai, ∂q_rai)
-end
-
-"""
-    number_bounded_by_mass_limits((; x_min, x_max), q, n, sat_excess = 0)
-
-Return the specific number [1/kg] bounded by the limits `[x_min, x_max]` [kg] of the mean particle mass.
-
-- With mass (`q ≥ ϵ_numerics` [kg/kg], see [`UT.is_absent`](@ref)): `clamp(n, q / x_max, q / x_min)`.
-  Mass without number gets `q / x_max`. With `x_min = 0`, there is no upper limit.
-- Without mass (`q < ϵ_numerics`): `n` where the vapor exceeds saturation (`sat_excess > 0` [kg/kg]),
-  as a population that is still acquiring its mass, and zero otherwise.
-- A negative `n` counts as zero.
-
-At `q = ϵ_numerics`, the number drops to zero for `sat_excess ≤ 0`, from at most `ϵ_numerics / x_min`,
-or from `n` with `x_min = 0`. For `sat_excess > 0`, it is continuous with `x_min = 0`, and jumps to `n` with `x_min > 0`.
-"""
-@inline function number_bounded_by_mass_limits((; x_min, x_max), q, n, sat_excess = 0)
-    FT = UT.promote_typeof(q, n, sat_excess, x_min, x_max)
-    (q, n) = (FT(q), FT(n))
-    n⁺ = max(n, 0)
-    n_max = FT(UT.guarded_quotient(q, x_min, FT(Inf)))
-    n_without_mass = ifelse(sat_excess > 0, n⁺, zero(FT))
-    return ifelse(UT.is_absent(q), n_without_mass, clamp(n⁺, FT(q / x_max), n_max))
+@inline function number_bounded_by_mass_limits(d::SD.SizeDistribution, sat_excess = 0)
+    N_without_mass = ifelse(sat_excess > 0, d.N, zero(d.N))
+    return ifelse(UT.is_absent(d), N_without_mass, d.Ñ)
 end
 
 # Additional double moment autoconversion and accretion parametrizations:

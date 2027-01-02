@@ -94,12 +94,12 @@ function benchmark_test(FT)
     # 2-moment parameters
     override_file = joinpath(pkgdir(CM), "src", "parameters", "toml", "SB2006_paper.toml")
     toml_dict = CP.create_toml_dict(FT; override_file)
-    sb2006 = CMP.SB2006(toml_dict)
     cloud_2m = CMP.ParticleCategory(CMP.CloudLiquid, toml_dict)
     rain_2m = CMP.ParticleCategory(CMP.Rain, toml_dict)
 
     # P3 parameters
     params_P3 = CMP.ParametersP3(FT)
+    processes = CMP.Microphysics2MProcesses(toml_dict)
 
     # Terminal velocity parameters
     blk1mvel = CMP.Blk1MVelType(FT)
@@ -375,16 +375,21 @@ function benchmark_test(FT)
 
     @info "2-Moment Scheme"
     bench_press(
-        @NamedTuple{au::CM2.LclRaiRates{FT}, sc::FT},
+        @NamedTuple{au::@NamedTuple{dL_lcl_dt::FT, dN_lcl_dt::FT, dL_rai_dt::FT, dN_rai_dt::FT}, sc::FT},
         CM2.autoconversion_and_cloud_liquid_self_collection,
-        (sb2006, q_liq, q_rai, ρ_air, N_liq),
+        (processes.autoconversion, d_lcl, d_rai, ρ_air),
         300,
     )
-    bench_press(@NamedTuple{sc::FT, br::FT}, CM2.rain_self_collection_and_breakup, (sb2006, q_rai, ρ_air, N_rai), 1200)
     bench_press(
-        @NamedTuple{∂ₜρn_rai::FT, ∂ₜq_rai::FT},
+        @NamedTuple{sc::FT, br::FT},
+        CM2.rain_self_collection_and_breakup,
+        (processes.rain_self_collection, processes.breakup, d_rai, ρ_air),
+        1200,
+    )
+    bench_press(
+        @NamedTuple{dL_rai_dt::FT, dN_rai_dt::FT},
         CM2.rain_evaporation,
-        (sb2006, aps, tps, q_tot, q_liq, q_ice, q_rai, q_sno, ρ_air, N_rai, T_air),
+        (processes.evaporation, d_rai, aps, tps, q_tot, q_liq, q_ice, q_rai, q_sno, ρ_air, T_air),
         2000,
     )
     rain_sb = CMP.ParticleCategory(CMP.Rain, toml_dict; terminal_velocity = sb2006vel)
@@ -408,15 +413,13 @@ function benchmark_test(FT)
         bench_press(@NamedTuple{∂ₜq_c::FT, ∂ₜq_r::FT, ∂ₜN_c::FT, ∂ₜN_r::FT, ∂ₜL_rim::FT, ∂ₜL_ice::FT, ∂ₜB_rim::FT},
             P3.bulk_liquid_ice_collision_sources,
             (
-                sb2006.pdf_c, sb2006.pdf_r, aps, tps, ch2022, state_coll,
+                CMP.CloudParticlePDF_SB2006(toml_dict), CMP.RainParticlePDF_SB2006(toml_dict), aps, tps, ch2022,
+                state_coll,
                 ρ_air * q_liq, N_liq, ρ_air * q_rai, N_rai, ρ_air, T_air,
             ), 1e7)
     end
     bench_press(FT, CMD.effective_radius_Liu_Hallet_97, (wtr, ρ_air, q_liq, N_liq, q_rai, N_rai), 300)
-    bench_press(
-        FT, CM2.number_bounded_by_mass_limits,
-        ((; x_min = FT(2.6e-10), x_max = FT(5e-6)), q_rai, N_rai / ρ_air), 50,
-    )
+    bench_press(FT, CM2.number_bounded_by_mass_limits, (d_rai,), 50)
 
     @info "Homogeneous Nucleation"
     bench_press(

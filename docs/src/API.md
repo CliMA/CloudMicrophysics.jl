@@ -94,41 +94,58 @@ Pages   = ["Microphysics1M.jl", "Microphysics1MOptions.jl", "Microphysics1MParam
 Microphysics2M
 ```
 
-## Parameters
-
-```@autodocs
-Modules = [Parameters]
-Pages   = ["Particles.jl", "Microphysics2M.jl", "Microphysics2MParams.jl"]
-```
-
-## Size distributions
-
-### Parameters
+## Parameters of the scheme
 
 ```@docs
-Microphysics2M.pdf_cloud_parameters
-Microphysics2M.pdf_rain_parameters
-Microphysics2M.pdf_cloud_parameters_mass
-Microphysics2M.pdf_rain_parameters_mass
-Microphysics2M.log_pdf_cloud_parameters_mass
-Microphysics2M.bounded_mean_mass
-Microphysics2M.mean_mass_bounds
-Microphysics2M.bounded_number
+Parameters.Microphysics2MParams
+Parameters.Microphysics2MProcesses
+Parameters.P3IceParams
+Parameters.check_integration
 ```
 
-### Size distributions
+## Categories of particles
 
 ```@docs
-Microphysics2M.size_distribution(::CMP.RainParticlePDF_SB2006, _, _, _)
-Microphysics2M.size_distribution(::CMP.CloudParticlePDF_SB2006, _, _, _)
-Microphysics2M.size_distribution_value
-Microphysics2M.get_size_distribution_bounds
+Parameters.ParticleCategory
+Parameters.SphericalParticle
+Parameters.IceParticleLaw
+Parameters.ExponentialShape
+Parameters.GeneralizedGammaShape
+Parameters.GammaShape
+Parameters.MeanMassLimits
+```
+
+## Parameters of the 2-moment processes
+
+```@docs
+Parameters.AcnvSB2006
+Parameters.AccrSB2006
+Parameters.SelfColSB2006
+Parameters.BreakupSB2006
+Parameters.EvaporationSB2006
+Parameters.CondEvap2M
+Parameters.SubDep2M
+```
+
+## Other autoconversion and accretion parameterizations
+
+```@docs
+Parameters.KK2000
+Parameters.AcnvKK2000
+Parameters.KK2000_autoconversion_coefficient
+Parameters.AccrKK2000
+Parameters.B1994
+Parameters.AcnvB1994
+Parameters.AccrB1994
+Parameters.TC1980
+Parameters.AcnvTC1980
+Parameters.AccrTC1980
+Parameters.LD2004
 ```
 
 ## Rates
 
 ```@docs
-Microphysics2M.LclRaiRates
 Microphysics2M.autoconversion
 Microphysics2M.accretion
 Microphysics2M.cloud_liquid_self_collection
@@ -137,14 +154,29 @@ Microphysics2M.rain_self_collection
 Microphysics2M.rain_breakup
 Microphysics2M.rain_self_collection_and_breakup
 Microphysics2M.rain_evaporation
-Microphysics2M.∂rain_evaporation_∂N_rai_∂q_rai
 Microphysics2M.conv_q_lcl_to_q_rai
 Microphysics2M.number_bounded_by_mass_limits
 ```
 
-## Distribution tools for 2-moment microphysics
+## Size distributions for the collisions with ice
+
+The liquid-ice collisions of the P3 scheme describe the cloud droplets and the raindrops with these types and functions.
 
 ```@docs
+Parameters.CloudParticlePDF_SB2006
+Parameters.RainParticlePDF_SB2006
+Microphysics2M.pdf_cloud_parameters
+Microphysics2M.pdf_rain_parameters
+Microphysics2M.pdf_cloud_parameters_mass
+Microphysics2M.pdf_rain_parameters_mass
+Microphysics2M.log_pdf_cloud_parameters_mass
+Microphysics2M.bounded_mean_mass
+Microphysics2M.mean_mass_bounds
+Microphysics2M.bounded_number
+Microphysics2M.size_distribution(::CMP.RainParticlePDF_SB2006, _, _, _)
+Microphysics2M.size_distribution(::CMP.CloudParticlePDF_SB2006, _, _, _)
+Microphysics2M.size_distribution_value
+Microphysics2M.get_size_distribution_bounds
 DistributionTools
 DistributionTools.generalized_gamma_quantile
 DistributionTools.generalized_gamma_cdf
@@ -498,6 +530,7 @@ Common.KK2000_accretion
 # Precipitation susceptibility
 
 ```@docs
+PrecipitationSusceptibility.precip_susceptibility_rates
 PrecipitationSusceptibility.precipitation_susceptibility_autoconversion
 PrecipitationSusceptibility.precipitation_susceptibility_accretion
 ```

@@ -1,30 +1,40 @@
-export Microphysics2MParams, WarmRainParams2M, P3IceParams
+export Microphysics2MParams, Microphysics2MProcesses, P3IceParams
 
 """
-    WarmRainParams2M
+    Microphysics2MProcesses{AC, AR, SC, BR, EV, CE}
 
-Parameters for 2-moment warm rain processes (Seifert-Beheng 2006).
+The parameterizations of the processes of 2-moment warm rain, one per process.
 
 # Fields
-- `seifert_beheng::SB`: SB2006 — all warm rain parameters (autoconversion, accretion, etc.)
-- `air_properties::AP`: AirProperties — air properties for evaporation
-- `condevap::CE`: MM2015 cond-evap relaxation timescale
+$(DocStringExtensions.FIELDS)
 """
-@kwdef struct WarmRainParams2M{SB, AP, CE} <: ParametersType
-    seifert_beheng::SB
-    air_properties::AP
-    condevap::CE
+@kwdef struct Microphysics2MProcesses{AC, AR, SC, BR, EV, CE} <: ParametersType
+    "Autoconversion and cloud droplet self-collection, [`AcnvSB2006`](@ref)"
+    autoconversion::AC
+    "Accretion of cloud droplets by raindrops, [`AccrSB2006`](@ref)"
+    accretion::AR
+    "Raindrop self-collection, [`SelfColSB2006`](@ref)"
+    rain_self_collection::SC
+    "Raindrop breakup, [`BreakupSB2006`](@ref)"
+    breakup::BR
+    "Rain evaporation, [`EvaporationSB2006`](@ref)"
+    evaporation::EV
+    "Condensation and evaporation of cloud droplets, [`CondEvap2M`](@ref)"
+    condensation::CE
 end
-# Construct WarmRainParams2M from a ClimaParams TOML dictionary
-WarmRainParams2M(toml_dict::CP.ParamDict) =
-    WarmRainParams2M(;
-        seifert_beheng = SB2006(toml_dict),
-        air_properties = AirProperties(toml_dict),
-        condevap = CondEvap2M(toml_dict),
-    )
-
-Base.show(io::IO, mime::MIME"text/plain", x::WarmRainParams2M) =
+Base.show(io::IO, mime::MIME"text/plain", x::Microphysics2MProcesses) =
     ShowMethods.verbose_show_type_and_fields(io, mime, x)
+
+# Construct Microphysics2MProcesses from a ClimaParams TOML dictionary
+Microphysics2MProcesses(toml_dict::CP.ParamDict) =
+    Microphysics2MProcesses(;
+        autoconversion = AcnvSB2006(toml_dict),
+        accretion = AccrSB2006(toml_dict),
+        rain_self_collection = SelfColSB2006(toml_dict),
+        breakup = BreakupSB2006(toml_dict),
+        evaporation = EvaporationSB2006(toml_dict),
+        condensation = CondEvap2M(toml_dict),
+    )
 
 """
     P3IceParams
@@ -101,43 +111,49 @@ parameters they were built from, see `P3Scheme.with_tables`.
 check_integration(integration, ice_params) = nothing
 
 """
-    Microphysics2MParams{WR, ICE}
+    Microphysics2MParams{CL, RA, PR, AP, ICE}
 
-Unified parameter container for 2-moment microphysics.
+Parameters of the 2-moment microphysics: its categories of particles, its warm rain and its ice.
 
-Supports:
-- **Warm rain only** (SB2006): when `ice` is `nothing`
-- **Warm rain + P3 ice**: when `ice` is `P3IceParams`
+With `ice = nothing` the scheme is warm rain only, and with [`P3IceParams`](@ref) it includes P3 ice.
+The liquid-ice collisions describe the drops with `cloud_pdf` and `rain_pdf` of the `P3IceParams`, not with `cloud` and `rain`.
 
 # Fields
-- `warm_rain::WR`: WarmRainParams2M — SB2006 parameters + air properties
-- `ice::ICE`: P3IceParams or Nothing — optional P3 ice parameters
+$(DocStringExtensions.FIELDS)
 
 # Example
 ```julia
-using CloudMicrophysics.Parameters as CMP
+import ClimaParams as CP
+import CloudMicrophysics.Parameters as CMP
 
-# Warm rain only
-mp_warm = CMP.Microphysics2MParams(Float64; with_ice = false)
-
-# Warm rain + P3 ice
-mp_p3 = CMP.Microphysics2MParams(Float64; with_ice = true)
+toml_dict = CP.create_toml_dict(Float64)
+mp_warm = CMP.Microphysics2MParams(toml_dict)                  # warm rain only
+mp_p3 = CMP.Microphysics2MParams(toml_dict; with_ice = true)   # warm rain and P3 ice
 ```
 """
-@kwdef struct Microphysics2MParams{WR, ICE} <: ParametersType
-    warm_rain::WR
+@kwdef struct Microphysics2MParams{CL, RA, PR, AP, ICE} <: ParametersType
+    "Cloud droplets, a [`ParticleCategory`](@ref)"
+    cloud::CL
+    "Raindrops, a [`ParticleCategory`](@ref)"
+    rain::RA
+    "Parameterizations of the warm rain processes, one per process, [`Microphysics2MProcesses`](@ref)"
+    processes::PR
+    "Air properties, [`AirProperties`](@ref)"
+    air_properties::AP
+    "P3 ice, [`P3IceParams`](@ref), or `nothing`"
     ice::ICE
 end
 Base.show(io::IO, mime::MIME"text/plain", x::Microphysics2MParams) =
     ShowMethods.verbose_show_type_and_fields(io, mime, x)
 Adapt.@adapt_structure Microphysics2MParams
+Base.eltype(mp::Microphysics2MParams) = eltype(mp.cloud)
 
 """
     Microphysics2MParams(toml_dict::CP.ParamDict; with_ice = false,
         quadrature_order = 16, integration = Quadrature.GaussLegendre(FT, quadrature_order),
         terminal_velocity = Chen2022VelType(toml_dict))
 
-Create a `Microphysics2MParams` object from a ClimaParams TOML dictionary.
+Create a `Microphysics2MParams` object from a ClimaParams TOML dictionary with the float type `FT`.
 
 # Arguments
 - `toml_dict`: ClimaParams parameter dictionary
@@ -146,8 +162,11 @@ Create a `Microphysics2MParams` object from a ClimaParams TOML dictionary.
   [`P3IceParams`](@ref) when `with_ice` (default: 16)
 - `integration`: the evaluation of the size-distribution integrals passed to
   [`P3IceParams`](@ref) when `with_ice` (default: `Quadrature.GaussLegendre(FT, quadrature_order)`)
-- `terminal_velocity`: the ice and rain terminal velocities passed to [`P3IceParams`](@ref) when `with_ice`,
-  [`Chen2022VelType`](@ref) or [`MitchellHeymsfield2005VelType`](@ref) (default: `Chen2022VelType(toml_dict)`)
+- `terminal_velocity`: the terminal velocity laws of rain and ice,
+  a [`Chen2022VelType`](@ref) or a [`MitchellHeymsfield2005VelType`](@ref) (default: `Chen2022VelType(toml_dict)`).
+  The raindrops take the law for rain.
+  With `with_ice`, [`P3IceParams`](@ref) takes both laws,
+  because the collisions of ice with drops need the fall speed of each.
 """
 Microphysics2MParams(toml_dict::CP.ParamDict;
     with_ice = false,
@@ -155,10 +174,9 @@ Microphysics2MParams(toml_dict::CP.ParamDict;
     integration = QUAD.GaussLegendre(CP.float_type(toml_dict), quadrature_order),
     terminal_velocity = Chen2022VelType(toml_dict),
 ) = Microphysics2MParams(;
-    # Warm rain parameters (always present)
-    warm_rain = WarmRainParams2M(toml_dict),
-    # Optional ice phase parameters
-    ice = with_ice ?
-          P3IceParams(toml_dict; integration, terminal_velocity) :
-          nothing,
+    cloud = ParticleCategory(CloudLiquid, toml_dict),
+    rain = ParticleCategory(Rain, toml_dict; terminal_velocity = terminal_velocity.rain),
+    processes = Microphysics2MProcesses(toml_dict),
+    air_properties = AirProperties(toml_dict),
+    ice = with_ice ? P3IceParams(toml_dict; integration, terminal_velocity) : nothing,
 )

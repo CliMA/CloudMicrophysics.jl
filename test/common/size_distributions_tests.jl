@@ -17,7 +17,7 @@ function test_size_distributions(::Type{FT}) where {FT}
     toml_dict = CP.create_toml_dict(FT)
     cloud = CMP.ParticleCategory(CMP.CloudLiquid, toml_dict)
     rain = CMP.ParticleCategory(CMP.Rain, toml_dict)
-    (; pdf_c, pdf_r) = CMP.SB2006(toml_dict)
+    (pdf_c, pdf_r) = (CMP.CloudParticlePDF_SB2006(toml_dict), CMP.RainParticlePDF_SB2006(toml_dict))
     ρₐ = FT(1.2)
     k_m = FT(π) / 6 * rain.particle.ρ
     function integral(f, d)

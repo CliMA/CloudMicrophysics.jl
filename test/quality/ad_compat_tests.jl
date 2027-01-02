@@ -5,7 +5,7 @@ import CloudMicrophysics as CM
 import CloudMicrophysics.Parameters as CMP
 import CloudMicrophysics.P3Scheme as P3
 import CloudMicrophysics.Common as CO
-import CloudMicrophysics.DistributionTools as DT
+import CloudMicrophysics.SizeDistributions as SD
 import CloudMicrophysics.Microphysics2M as CM2
 import CloudMicrophysics.Microphysics1M as CM1
 import CloudMicrophysics.ThermodynamicsInterface as TDI
@@ -98,13 +98,14 @@ function test_ad_compatibility(FT)
         # the early return (no rain / supersaturated) must have the same type
         # as the main path when species are Duals over a plain-float q_tot —
         # a union here heap-boxes every call in the Jacobian hot loop
-        sb = mp.warm_rain.seifert_beheng
-        aps = mp.warm_rain.air_properties
+        (; processes) = mp
+        aps = mp.air_properties
         z = D(0, 0)
+        d_rai = SD.SizeDistribution(mp.rain, (; L = FT(1.05) * D(1e-4, 1), N = D(4e4, 1)))
         # subsaturated (main path) and supersaturated (early return) states
         for (q_tot, T) in ((FT(0.005), FT(288)), (FT(0.02), FT(288)))
             t = @inferred CM2.rain_evaporation(
-                sb, aps, tps, q_tot, D(2e-4, 1), z, D(1e-4, 1), z, FT(1.05), D(4e4, 1), T,
+                processes.evaporation, d_rai, aps, tps, q_tot, D(2e-4, 1), z, D(1e-4, 1), z, FT(1.05), T,
             )
             @test all(v -> v isa FD.Dual, values(t))
         end

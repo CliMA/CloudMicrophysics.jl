@@ -285,10 +285,10 @@ function _type_name(x; with_module_prefix = false)
     c = Base.text_colors[:cyan]
     n = Base.text_colors[:normal]
     name = if with_module_prefix
-        # name with module prefix, e.g. CloudMicrophysics.Parameters.SB2006
+        # name with module prefix, e.g. CloudMicrophysics.Parameters.AcnvSB2006
         typeof(x).name.wrapper
     else
-        # name without module prefix, e.g. SB2006
+        # name without module prefix, e.g. AcnvSB2006
         typeof(x).name.name
     end
     return string(c, name, n)
