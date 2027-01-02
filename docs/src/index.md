@@ -46,6 +46,7 @@ Available parameterizations:
   - `Models` discuss two 0-dimensional models that are built using the package and are focused on
      testing different ice nucleation schemes.
   - `API` provides package interface documentation.
+  - `Internals` describes the parts that a change or an extension of the package involves.
   - `Developer's Guide` offers some hints for beginner contributors.
   - `Glossary` explains some basic terminology.
   - `References` provide links to the publications on which we based our implementations.

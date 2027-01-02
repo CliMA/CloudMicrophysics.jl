@@ -757,9 +757,9 @@ and the vapor changes by minus the sum of $\Delta x_{\mathrm{mp}}$ over the two 
 The step first bounds the numbers of the start state by the
 [limits of the mean particle mass](@ref "Numbers outside the limits of the mean mass"):
 
-- cloud droplets: at least ``q_{\mathrm{lcl}} / x_{c,\max}``, without an upper limit,
+- cloud droplets: at least ``q_{\mathrm{lcl}} / m_{c,\max}``, without an upper limit,
   and zero without mass unless the air is supersaturated over liquid
-- raindrops: between ``q_{\mathrm{rai}} / x_{r,\max}`` and ``q_{\mathrm{rai}} / x_{r,\min}``, and zero without mass
+- raindrops: between ``q_{\mathrm{rai}} / m_{r,\max}`` and ``q_{\mathrm{rai}} / m_{r,\min}``, and zero without mass
 
 ### Rates and passes
 

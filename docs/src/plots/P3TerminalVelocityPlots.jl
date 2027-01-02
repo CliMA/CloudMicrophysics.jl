@@ -22,8 +22,8 @@ function get_values(
     F_rims = range(FT(0), stop = FT(1 - eps(FT)), length = x_resolution)
     ρ_rims = range(P3.rime_density_bounds(params)..., length = y_resolution)
 
-    V_m = zeros(x_resolution, y_resolution)
-    V_m_ϕ = zeros(x_resolution, y_resolution)
+    v_m = zeros(x_resolution, y_resolution)
+    v_m_ϕ = zeros(x_resolution, y_resolution)
     D_m = zeros(x_resolution, y_resolution)
     D_m_regimes = zeros(x_resolution, y_resolution)
     ϕᵢ = zeros(x_resolution, y_resolution)
@@ -36,8 +36,8 @@ function get_values(
             L_rim = F_rim * L
             state = P3.P3State(params, quad, L, N, L_rim, L_rim / ρ_rim)
             state_noar = P3.P3State(params_noar, quad, L, N, L_rim, L_rim / ρ_rim)
-            V_m[i, j] = P3.ice_terminal_velocities(Chen2022, state_noar, ρ_a).v_m
-            V_m_ϕ[i, j] = P3.ice_terminal_velocities(Chen2022, state, ρ_a).v_m
+            v_m[i, j] = P3.ice_terminal_velocities(Chen2022, state_noar, ρ_a).v_m
+            v_m_ϕ[i, j] = P3.ice_terminal_velocities(Chen2022, state, ρ_a).v_m
             D_m[i, j] = P3.D_m(state.particles, state.dist)
             D_m_regimes[i, j] = D_m[i, j]
             ϕᵢ[i, j] = P3.ϕᵢ(state.particles, D_m[i, j])
@@ -63,7 +63,7 @@ function get_values(
         end
     end
     D_m *= 1e3
-    return (; F_rims, ρ_rims, D_m_regimes, D_m, ϕᵢ, V_m, V_m_ϕ)
+    return (; F_rims, ρ_rims, D_m_regimes, D_m, ϕᵢ, v_m, v_m_ϕ)
 end
 
 theme = Makie.Theme(
@@ -99,15 +99,15 @@ function figure_2()
     L_l = FT(0.7)
     N_l = FT(1e6)
 
-    # get V_m and D_m
+    # get v_m and D_m
     xres = 100
     yres = 100
 
-    (F_rims, ρ_rims, D_m_regimes_s, D_m_s, ϕᵢ_s, V_m_s, V_m_ϕ_s) =
+    (F_rims, ρ_rims, D_m_regimes_s, D_m_s, ϕᵢ_s, v_m_s, v_m_ϕ_s) =
         get_values(params, params_noar, Chen2022, L_s, N_s, ρ_a, xres, yres)
-    (F_rimm, ρ_rimm, D_m_regimes_m, D_m_m, ϕᵢ_m, V_m_m, V_m_ϕ_m) =
+    (F_rimm, ρ_rimm, D_m_regimes_m, D_m_m, ϕᵢ_m, v_m_m, v_m_ϕ_m) =
         get_values(params, params_noar, Chen2022, L_m, N_m, ρ_a, xres, yres)
-    (F_riml, ρ_riml, D_m_regimes_l, D_m_l, ϕᵢ_l, V_m_l, V_m_ϕ_l) =
+    (F_riml, ρ_riml, D_m_regimes_l, D_m_l, ϕᵢ_l, v_m_l, v_m_ϕ_l) =
         get_values(params, params_noar, Chen2022, L_l, N_l, ρ_a, xres, yres)
 
     ### PLOT ###
@@ -201,20 +201,20 @@ function figure_2()
     make_plots(row, 3, F_riml, ρ_riml; cfvals = ϕᵢ_l, cvals = D_m_l, title)
 
     row += 1
-    title = "Vₘ (ϕᵢ = 1) with small Dₘ"
-    make_plots(row, 1, F_rims, ρ_rims; cfvals = V_m_s, cvals = D_m_s, title)
-    title = "Vₘ (ϕᵢ = 1) with medium Dₘ"
-    make_plots(row, 2, F_rimm, ρ_rimm; cfvals = V_m_m, cvals = D_m_m, title)
-    title = "Vₘ (ϕᵢ = 1) with large Dₘ"
-    make_plots(row, 3, F_riml, ρ_riml; cfvals = V_m_l, cvals = D_m_l, title)
+    title = "vₘ (ϕᵢ = 1) with small Dₘ"
+    make_plots(row, 1, F_rims, ρ_rims; cfvals = v_m_s, cvals = D_m_s, title)
+    title = "vₘ (ϕᵢ = 1) with medium Dₘ"
+    make_plots(row, 2, F_rimm, ρ_rimm; cfvals = v_m_m, cvals = D_m_m, title)
+    title = "vₘ (ϕᵢ = 1) with large Dₘ"
+    make_plots(row, 3, F_riml, ρ_riml; cfvals = v_m_l, cvals = D_m_l, title)
 
     row += 1
-    title = "Vₘ (using ϕᵢ) with small Dₘ"
-    make_plots(row, 1, F_rims, ρ_rims; cfvals = V_m_ϕ_s, cvals = D_m_s, title)
-    title = "Vₘ (using ϕᵢ) with medium Dₘ"
-    make_plots(row, 2, F_rimm, ρ_rimm; cfvals = V_m_ϕ_m, cvals = D_m_m, title)
-    title = "Vₘ (using ϕᵢ) with large Dₘ"
-    make_plots(row, 3, F_riml, ρ_riml; cfvals = V_m_ϕ_l, cvals = D_m_l, title)
+    title = "vₘ (using ϕᵢ) with small Dₘ"
+    make_plots(row, 1, F_rims, ρ_rims; cfvals = v_m_ϕ_s, cvals = D_m_s, title)
+    title = "vₘ (using ϕᵢ) with medium Dₘ"
+    make_plots(row, 2, F_rimm, ρ_rimm; cfvals = v_m_ϕ_m, cvals = D_m_m, title)
+    title = "vₘ (using ϕᵢ) with large Dₘ"
+    make_plots(row, 3, F_riml, ρ_riml; cfvals = v_m_ϕ_l, cvals = D_m_l, title)
 
     axs = filter(ax -> ax isa Makie.Axis, fig.content)
     Makie.linkaxes!(axs...)
