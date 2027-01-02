@@ -7,8 +7,7 @@ module HetIceNucleation
 
 import ..Parameters as CMP
 import CloudMicrophysics.ThermodynamicsInterface as TDI
-import CloudMicrophysics.Microphysics2M as CM2
-import CloudMicrophysics.DistributionTools as DT
+import CloudMicrophysics.SizeDistributions as SD
 import CloudMicrophysics.Utilities as UT
 
 export dust_activated_number_fraction
@@ -253,152 +252,61 @@ function INP_concentration_mean((; T_freeze, b)::CMP.Frostenberg2023, T)
 end
 
 """
-    liquid_freezing_rate(opt, pdf, tps, q, ρ, N, T)
+    liquid_freezing_rate(opt, d, tps, T)
 
-Compute the rate of liquid water freezing into ice.
+Compute the rates of immersion freezing of liquid drops, with the kinetics of Bigg (1953).
+
+The rates of the mass and of the number are
+
+```
+∂ₜL_frz =           J / ρ_p · M⁽²⁾
+∂ₜN_frz = (N / Ñ) · J / ρ_p · M⁽¹⁾
+```
+
+with
+
+  - `J`: volumetric freezing rate of `opt` at the temperature `T` [m⁻³ s⁻¹].
+    A drop of the volume `V` freezes with the probability `J V` per unit time,
+    so larger drops are more likely to freeze.
+  - `ρ_p`: density of the drops [kg m⁻³].
+  - `M⁽ⁿ⁾ = ∫ mⁿ N′(D) dD`: `n`-th moment of the size distribution `N′(D)` in the drop mass `m` [kgⁿ m⁻³].
+  - `N`, `Ñ`: number of the drops of the state, and number of the drops of the size distribution [m⁻³].
+
+Both rates are zero without liquid, and at -4 °C and above.
 
 # Arguments
- - `opt`: The [`CMP.RainFreezing`](@ref) parameterization.
- - `pdf`: The liquid water particle size distribution (PSD) PDF.
+ - `opt`: The [`CMP.RainFreezing`](@ref) parameters, for raindrops and for cloud droplets.
+ - `d`: size distribution of the drops, [`SD.SizeDistribution`](@ref)
  - `tps`: Thermodynamics parameters.
- - `q`: Liquid water specific content [kg(water) kg⁻¹(air)].
- - `ρ`: Air density [kg(air) m⁻³(air)].
- - `N`: Liquid water number concentration [m⁻³(air)].
  - `T`: Air temperature [K].
 
 # Returns
  - A `NamedTuple` with the fields:
-    + `∂ₜn_frz`: Specific number freezing rate [kg⁻¹(air) s⁻¹].
-    + `∂ₜq_frz`: Specific mass freezing rate [kg(water) kg⁻¹(air) s⁻¹].
+    + `∂ₜN_frz`: number of drops that freeze [m⁻³ s⁻¹].
+    + `∂ₜL_frz`: mass of the drops that freeze [kg m⁻³ s⁻¹].
 """
-function liquid_freezing_rate(opt::CMP.RainFreezing, pdf, tps, q, ρ, N, T)
-    FT = float(UT.promote_typeof(q, ρ, N, T))
+function liquid_freezing_rate(opt::CMP.RainFreezing, d::SD.SizeDistribution, tps, T)
     T_freeze = TDI.TD.Parameters.T_freeze(tps)
-    (; ρw) = pdf  # [kg(water) m⁻³(water)]
-    n = N / ρ     # specific number concentration [kg⁻¹(air)]
 
-    # Solve for the pdf parameters
-    (; Dr_mean) = CM2.pdf_rain_parameters(pdf, q, ρ, N)
+    # Bigg (1953) volumetric freezing rate, and the same rate per unit mass of water.
+    # A drop of mass m has the volume m / ρ_p, so it freezes with the probability per unit time
+    #   J_drop(m) = J_bigg * m / ρ_p = J_mass * m  [s⁻¹].
+    J_bigg = opt(T, T_freeze)       # [m⁻³(water) s⁻¹]
+    J_mass = J_bigg / d.particle.ρ  # [kg⁻¹(water) s⁻¹]
 
-    # Bigg (1953) volumetric freezing rate:
-    J_bigg = opt(T, T_freeze)  # [m⁻³(water) s⁻¹]
+    # Mass freezing rate: every drop that freezes adds its mass m to the ice,
+    #   ∂L/∂t = ∫ m J_drop(m) N′(D) dD = J_mass * ∫ m² N′(D) dD = J_mass * M⁽²⁾
+    ∂ₜL_frz = J_mass * SD.mass_moment(d, 2)  # [kg m⁻³(air) s⁻¹]
 
-    # The bounded distribution n̄(D) holds the rain mass with the specific number n̄ [kg⁻¹(air)]
-    n̄ = CM2.bounded_number(pdf, q, ρ, N) / ρ
+    # Number freezing rate: the size distribution has the number Ñ,
+    # which differs from the number N of the state if the mean mass of the state is outside its limits.
+    # The fraction of the Ñ drops that freezes applies to the N drops:
+    #   ∂N/∂t = (N / Ñ) * ∫ J_drop(m) N′(D) dD = (N / Ñ) * J_mass * M⁽¹⁾ = J_mass * m̄ * N,   as M⁽¹⁾ = Ñ m̄
+    ∂ₜN_frz = J_mass * d.m̄ * d.N  # [m⁻³(air) s⁻¹]
 
-    # Diameter moments of the bounded distribution via exponential_Mⁿ:
-    #   M_Dᵏ = ∫ Dᵏ n̄(D) dD
-    # The freezing probability per unit time for a single drop of diameter D
-    # is J_drop(D) = J_bigg * V(D) = J_bigg * (π/6) * D³  [s⁻¹].
-    M_D³ = DT.exponential_Mⁿ(Dr_mean, n̄, 3)  # [m³ · kg⁻¹(air)]
-    M_D⁶ = DT.exponential_Mⁿ(Dr_mean, n̄, 6)  # [m⁶ · kg⁻¹(air)]
-
-    # Mass freezing rate per kg air:
-    #   ∂q/∂t = ∫ x(D) * J_drop(D) n̄(D) dD = J_bigg * ρw * (π/6)² * M_D⁶
-    # Number freezing rate per kg air,
-    # the fractional loss of the bounded distribution applied to the drops of the state:
-    #   ∂n/∂t = (n / n̄) * ∫ J_drop(D) n̄(D) dD = (n / n̄) * J_bigg * (π/6) * M_D³
-    V_1 = FT(π) / 6
-    ∂ₜq_frz = J_bigg * ρw * V_1^2 * M_D⁶  # [kg(water) kg⁻¹(air) s⁻¹]
-    ∂ₜn_frz = (max(n, zero(n)) / n̄) * J_bigg * V_1 * M_D³  # [kg⁻¹(air) s⁻¹]
-
-    # Return the computed rate only if N and L are (essentially) non-zero, and T is colder than -4°C.
-    # Otherwise, return zero.
-    ϵ = UT.ϵ_numerics(FT)
-    cond = (q > ϵ) & (T < T_freeze - 4)
-    ∂ₜn_frz = ifelse(cond, ∂ₜn_frz, zero(FT))
-    ∂ₜq_frz = ifelse(cond, ∂ₜq_frz, zero(FT))
-
-    return (; ∂ₜn_frz, ∂ₜq_frz)
-end
-
-"""
-    liquid_freezing_rate(
-        opt::CMP.RainFreezing, pdf::CMP.CloudParticlePDF_SB2006,
-        tps, q, ρ, N, T,
-    )
-
-Compute the rate of cloud-droplet immersion freezing into ice using the same
-Bigg (1953) kinetics as the rain version, but integrated over the
-generalized-gamma cloud-droplet PSD (SB2006).
-
-The cloud PSD in diameter is
-
-```
-n(D) = N₀c · D^νcD · exp(-λc · D^μcD)   ,   νcD = 3νc + 2,  μcD = 3μc.
-```
-
-Bigg's per-drop freezing probability is `J_bigg(T) · (π/6) · D³`.
-Integrating against the bounded distribution, with the specific number `n̄`,
-gives closed-form mass- and number-freezing rates:
-
-```
-∂ₜq_frz =           J_bigg · ρw · (π/6)² · M_D⁶
-∂ₜn_frz = (n / n̄) · J_bigg ·      (π/6)  · M_D³
-```
-
-with `M_Dᵏ` the kth diameter moment of the bounded distribution,
-computed by `generalized_gamma_Mⁿ`.
-The number rate is the loss of the bounded distribution
-applied to the droplets of the state, of specific number `n`.
-Volume-weighting → bigger drops freeze first
-
-# Arguments
- - `opt`: The [`CMP.RainFreezing`](@ref) parameterization
-   (Bigg / Barklie-Gokhale parameters; despite the type name, the kinetics
-   apply to any liquid-drop PSD).
- - `pdf`: The [`CMP.CloudParticlePDF_SB2006`](@ref) cloud-droplet PSD.
- - `tps`: Thermodynamics parameters.
- - `q`: Cloud-liquid specific content [kg(water) kg⁻¹(air)].
- - `ρ`: Air density [kg(air) m⁻³(air)].
- - `N`: Cloud-droplet number concentration [m⁻³(air)].
- - `T`: Air temperature [K].
-
-# Returns
- - A `NamedTuple` with the fields:
-    + `∂ₜn_frz`: Specific number freezing rate [kg⁻¹(air) s⁻¹].
-    + `∂ₜq_frz`: Specific mass freezing rate [kg(water) kg⁻¹(air) s⁻¹].
-"""
-function liquid_freezing_rate(
-    opt::CMP.RainFreezing, pdf::CMP.CloudParticlePDF_SB2006,
-    tps, q, ρ, N, T,
-)
-    FT = float(UT.promote_typeof(q, ρ, N, T))
-    T_freeze = TDI.TD.Parameters.T_freeze(tps)
-    (; ρw) = pdf
-    n = N / ρ     # specific number concentration [kg⁻¹(air)]
-
-    # Solve for the diameter-space PDF parameters.
-    (; λc, νcD, μcD) = CM2.pdf_cloud_parameters(pdf, q, ρ, N)
-    # The bounded distribution n̄(D) holds the cloud mass with the specific number n̄ [kg⁻¹(air)]
-    n̄ = CM2.bounded_number(pdf, q, ρ, N) / ρ
-
-    # Bigg (1953) volumetric freezing rate per unit drop water volume.
-    J_bigg = opt(T, T_freeze)  # [m⁻³(water) s⁻¹]
-
-    # Diameter moments of the bounded distribution via the closed-form generalized-gamma formula,
-    #   M_Dᵏ = ∫ Dᵏ n̄(D) dD.
-    # When N or L is essentially zero, `pdf_cloud_parameters` returns
-    # `λc = Inf`, which makes `B^(-k/μ) → 0`, so the moments vanish
-    M_D³ = DT.generalized_gamma_Mⁿ(νcD, μcD, λc, n̄, 3)  # [m³ · kg⁻¹(air)]
-    M_D⁶ = DT.generalized_gamma_Mⁿ(νcD, μcD, λc, n̄, 6)  # [m⁶ · kg⁻¹(air)]
-
-    # Mass freezing rate per kg air:
-    #   ∂q/∂t = J_bigg * ρw * (π/6)² * M_D⁶
-    # Number freezing rate per kg air,
-    # the fractional loss of the bounded distribution applied to the droplets of the state:
-    #   ∂n/∂t = (n / n̄) * J_bigg * (π/6) * M_D³
-    V_1 = FT(π) / 6
-    ∂ₜq_frz = J_bigg * ρw * V_1^2 * M_D⁶     # [kg(water) kg⁻¹(air) s⁻¹]
-    ∂ₜn_frz = (max(n, zero(n)) / n̄) * J_bigg * V_1 * M_D³  # [kg⁻¹(air) s⁻¹]
-
-    # Check non-trivial number/mass and that T < -4 °C.
-    ϵ = UT.ϵ_numerics(FT)
-    cond = (q > ϵ) & (T < T_freeze - 4)  # TODO: Make a parameter.
-    ∂ₜn_frz = ifelse(cond, ∂ₜn_frz, zero(FT))
-    ∂ₜq_frz = ifelse(cond, ∂ₜq_frz, zero(FT))
-
-    return (; ∂ₜn_frz, ∂ₜq_frz)
+    # Without liquid, and at -4 °C and above, nothing freezes
+    cond = !UT.is_absent(d) & (T < T_freeze - 4)  # TODO: Make a parameter.
+    return (; ∂ₜN_frz = ifelse(cond, ∂ₜN_frz, zero(∂ₜN_frz)), ∂ₜL_frz = ifelse(cond, ∂ₜL_frz, zero(∂ₜL_frz)))
 end
 
 """

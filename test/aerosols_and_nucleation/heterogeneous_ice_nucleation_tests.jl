@@ -1,12 +1,13 @@
 import Test as TT
 
 import ClimaParams as CP
+import QuadGK as QGK
 
-import CloudMicrophysics as CM
 import CloudMicrophysics.ThermodynamicsInterface as TDI
 import CloudMicrophysics.Common as CO
 import CloudMicrophysics.Parameters as CMP
 import CloudMicrophysics.HetIceNucleation as CMI_het
+import CloudMicrophysics.SizeDistributions as SD
 
 function test_heterogeneous_ice_nucleation(FT)
 
@@ -420,81 +421,69 @@ function test_heterogeneous_ice_nucleation(FT)
         toml_dict = CP.create_toml_dict(FT)
         rf = CMP.RainFreezing(toml_dict)
         T = TDI.TD.Parameters.T_freeze(tps) - FT(20)
-        ρ = FT(1)
-        # rain below xr_min, cloud above xc_max: the mass rate is that of the bounded distribution with the
-        # number N̄, and the number rate is its loss applied to the particles of the state, (N / N̄) ∂ₜN̄
-        for (pdf, q, N) in ((CMP.RainParticlePDF_SB2006(toml_dict), FT(1e-4), FT(1e8)),
-            (CMP.CloudParticlePDF_SB2006(toml_dict), FT(1e-3), FT(1e5)))
-            N̄ = CM.Microphysics2M.bounded_number(pdf, q, ρ, N)
-            TT.@test !isapprox(N / N̄, 1; rtol = 0.1)
-            r = CMI_het.liquid_freezing_rate(rf, pdf, tps, q, ρ, N, T)
-            r_b = CMI_het.liquid_freezing_rate(rf, pdf, tps, q, ρ, N̄, T)
-            TT.@test r.∂ₜq_frz > 0
-            TT.@test r.∂ₜq_frz ≈ r_b.∂ₜq_frz rtol = 1e-5
-            TT.@test r.∂ₜn_frz ≈ N / N̄ * r_b.∂ₜn_frz rtol = 1e-5
+        # Rain with a mean mass below m_min, and cloud with one above m_max:
+        # - The mass rate is that of the bounded distribution of number Ñ.
+        # - The number rate is N / Ñ times that of the bounded distribution.
+        for (type, L, N) in ((CMP.Rain, FT(1e-4), FT(1e8)), (CMP.CloudLiquid, FT(1e-3), FT(1e5)))
+            category = CMP.ParticleCategory(type, toml_dict)
+            rate(N) = CMI_het.liquid_freezing_rate(rf, SD.SizeDistribution(category, (; L, N)), tps, T)
+            (; Ñ) = SD.SizeDistribution(category, (; L, N))
+            TT.@test !isapprox(N / Ñ, 1; rtol = 0.1)
+            (r, r_b) = (rate(N), rate(Ñ))
+            TT.@test r.∂ₜL_frz > 0
+            TT.@test r.∂ₜL_frz ≈ r_b.∂ₜL_frz rtol = 1e-5
+            TT.@test r.∂ₜN_frz ≈ N / Ñ * r_b.∂ₜN_frz rtol = 1e-5
             # without number, the mass freezes as the largest mean mass and no particles are lost
-            r_0 = CMI_het.liquid_freezing_rate(rf, pdf, tps, q, ρ, FT(0), T)
-            r_ϵ = CMI_het.liquid_freezing_rate(rf, pdf, tps, q, ρ, FT(1e-20), T)
-            TT.@test r_0.∂ₜq_frz > 0
-            TT.@test r_0.∂ₜq_frz ≈ r_ϵ.∂ₜq_frz rtol = 1e-5
-            TT.@test r_0.∂ₜn_frz == 0
+            (r_0, r_ϵ) = (rate(FT(0)), rate(FT(1e-20)))
+            TT.@test r_0.∂ₜL_frz > 0
+            TT.@test r_0.∂ₜL_frz ≈ r_ϵ.∂ₜL_frz rtol = 1e-5
+            TT.@test r_0.∂ₜN_frz == 0
         end
     end
 
-    TT.@testset "Cloud-droplet immersion freezing (Bigg + cloud PSD)" begin
-
+    TT.@testset "Bigg freezing as integrals over the size distribution" begin
         toml_dict = CP.create_toml_dict(FT)
         rf = CMP.RainFreezing(toml_dict)
-        pdf_c = CMP.CloudParticlePDF_SB2006(toml_dict)
-        pdf_r = CMP.RainParticlePDF_SB2006(toml_dict)
         T_freeze = TDI.TD.Parameters.T_freeze(tps)
+        T = T_freeze - FT(20)
+        # mean masses within the limits: the numbers of the state and of the distribution are equal
+        for (type, L, N) in ((CMP.Rain, FT(1e-4), FT(1e3)), (CMP.CloudLiquid, FT(5e-4), FT(1e8)))
+            d = SD.SizeDistribution(CMP.ParticleCategory(type, toml_dict), (; L, N))
+            N′ = SD.size_distribution(d)
+            m(D) = SD.particle_mass(d.particle, D)
+            V(D) = m(D) / d.particle.ρ
+            D_max = 20 * SD.equivalent_diameter(d)
+            integral(f) = QGK.quadgk(f, FT(0), SD.equivalent_diameter(d), D_max; rtol = 1e-6)[1]
+            r = CMI_het.liquid_freezing_rate(rf, d, tps, T)
+            TT.@test r.∂ₜL_frz ≈ rf(T, T_freeze) * integral(D -> m(D) * V(D) * N′(D)) rtol = 1e-4
+            TT.@test r.∂ₜN_frz ≈ rf(T, T_freeze) * integral(D -> V(D) * N′(D)) rtol = 1e-4
+        end
+    end
 
-        ρ = FT(1)
-        N_lcl = FT(1e8)
-        q_lcl = FT(5e-4)
+    TT.@testset "Immersion freezing of cloud droplets and raindrops" begin
+        rf = CMP.RainFreezing(FT)
+        T_freeze = TDI.TD.Parameters.T_freeze(tps)
+        (cloud, rain) = (CMP.ParticleCategory(CMP.CloudLiquid, FT), CMP.ParticleCategory(CMP.Rain, FT))
+        rate(T; category = cloud, L = FT(5e-4), N = FT(1e8)) =
+            CMI_het.liquid_freezing_rate(rf, SD.SizeDistribution(category, (; L, N)), tps, T)
 
-        # Below the −4 °C gate ⇒ positive number and mass rates
+        # positive below -4 °C, and larger in colder air
         T_cold = T_freeze - FT(20)
-        r_cold = CMI_het.liquid_freezing_rate(rf, pdf_c, tps, q_lcl, ρ, N_lcl, T_cold)
-        TT.@test r_cold.∂ₜn_frz > FT(0)
-        TT.@test r_cold.∂ₜq_frz > FT(0)
-
-        # Colder ⇒ larger rate (Bigg's exp(a·ΔT) is monotonically increasing)
-        r_colder = CMI_het.liquid_freezing_rate(
-            rf, pdf_c, tps, q_lcl, ρ, N_lcl, T_freeze - FT(30),
-        )
-        TT.@test r_colder.∂ₜn_frz > r_cold.∂ₜn_frz
-        TT.@test r_colder.∂ₜq_frz > r_cold.∂ₜq_frz
-
-        # Above −4 °C gate ⇒ both rates zero
-        r_warm = CMI_het.liquid_freezing_rate(
-            rf, pdf_c, tps, q_lcl, ρ, N_lcl, T_freeze - FT(2),
-        )
-        TT.@test r_warm.∂ₜn_frz == FT(0)
-        TT.@test r_warm.∂ₜq_frz == FT(0)
-
-        # Zero N ⇒ no droplets are lost, and the mass freezes as droplets of the largest mean mass;
-        # zero q ⇒ both rates zero
-        r_zero_N = CMI_het.liquid_freezing_rate(rf, pdf_c, tps, q_lcl, ρ, FT(0), T_cold)
-        TT.@test r_zero_N.∂ₜn_frz == FT(0)
-        TT.@test r_zero_N.∂ₜq_frz > FT(0)
-        r_zero_q = CMI_het.liquid_freezing_rate(rf, pdf_c, tps, FT(0), ρ, N_lcl, T_cold)
-        TT.@test r_zero_q.∂ₜn_frz == FT(0)
-        TT.@test r_zero_q.∂ₜq_frz == FT(0)
-
-        # Cloud and rain methods both run and return finite rates with the
-        # same RainFreezing parameters — order-of-magnitude sanity only,
-        # not equality (PSD shape and number/mass differ).
-        r_cld = CMI_het.liquid_freezing_rate(rf, pdf_c, tps, q_lcl, ρ, N_lcl, T_cold)
-        r_rai = CMI_het.liquid_freezing_rate(
-            rf, pdf_r, tps, FT(1e-4), ρ, FT(1e3), T_cold,
-        )
-        TT.@test isfinite(r_cld.∂ₜn_frz) && r_cld.∂ₜn_frz > FT(0)
-        TT.@test isfinite(r_rai.∂ₜn_frz) && r_rai.∂ₜn_frz > FT(0)
-
-        # Type stability
-        TT.@test eltype(r_cold.∂ₜn_frz) == FT
-        TT.@test eltype(r_cold.∂ₜq_frz) == FT
+        r_cold = rate(T_cold)
+        TT.@test r_cold isa @NamedTuple{∂ₜN_frz::FT, ∂ₜL_frz::FT}
+        TT.@test all(>(0), r_cold)
+        r_colder = rate(T_freeze - FT(30))
+        TT.@test r_colder.∂ₜN_frz > r_cold.∂ₜN_frz && r_colder.∂ₜL_frz > r_cold.∂ₜL_frz
+        # zero above -4 °C
+        TT.@test all(iszero, rate(T_freeze - FT(2)))
+        # without number, no droplets are lost, and the mass freezes as droplets of the largest mean mass
+        r_zero_N = rate(T_cold; N = FT(0))
+        TT.@test r_zero_N.∂ₜN_frz == 0 && r_zero_N.∂ₜL_frz > 0
+        # zero without mass
+        TT.@test all(iszero, rate(T_cold; L = FT(0)))
+        # raindrops
+        r_rai = rate(T_cold; category = rain, L = FT(1e-4), N = FT(1e3))
+        TT.@test all(isfinite, r_rai) && all(>(0), r_rai)
     end
 end
 

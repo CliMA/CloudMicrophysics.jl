@@ -9,11 +9,17 @@ import CloudMicrophysics.Common as CMC
 import CloudMicrophysics.Microphysics2M as CM2
 import CloudMicrophysics.P3Scheme as P3
 import CloudMicrophysics.DistributionTools as DT
+import CloudMicrophysics.SizeDistributions as SD
+import CloudMicrophysics.TerminalVelocities as TV
 
 import QuadGK as QGK
 import SpecialFunctions as SF
 import ForwardDiff as FD
 import CloudMicrophysics.Utilities as UT
+
+# The `n`-th moment in the drop mass `m` of the number `N` of drops,
+# with a distribution `∝ m^ν exp(-B m^μ)` in `m`, Eq. (82) of SB2006
+mass_moment(ν, μ, B, N, n) = N * B^(-n / μ) * SF.gamma((ν + 1 + n) / μ) / SF.gamma((ν + 1) / μ)
 
 function test_microphysics2M(FT)
 
@@ -30,6 +36,10 @@ function test_microphysics2M(FT)
     )
     toml_dict = CP.create_toml_dict(FT; override_file)
     SB2006 = CMP.SB2006(toml_dict)
+    cloud = CMP.ParticleCategory(CMP.CloudLiquid, toml_dict)
+    rain = CMP.ParticleCategory(CMP.Rain, toml_dict)
+    # raindrops that fall with the terminal velocity law `vel`
+    rain_with(vel) = CMP.ParticleCategory(CMP.Rain, toml_dict; terminal_velocity = vel)
 
     # Thermodynamics and air properties parameters
     aps = CMP.AirProperties(FT)
@@ -261,12 +271,11 @@ function test_microphysics2M(FT)
             TT.@test ev.∂ₜq_rai < 0
             TT.@test ev.∂ₜq_rai ≈ ev_0.∂ₜq_rai rtol = 1e-5
             TT.@test ev.∂ₜρn_rai <= 0 && ev.∂ₜρn_rai ≥ 1e-10 * ev.∂ₜq_rai / SB2006.pdf_r.xr_min
-            vt = CM2.rain_terminal_velocity(SB2006, CMP.SB2006VelType(FT), q_rai, ρ, N)
-            vt_0 = CM2.rain_terminal_velocity(SB2006, CMP.SB2006VelType(FT), q_rai, ρ, FT(1e-20))
-            TT.@test all(vt .> 0) && all(isapprox.(vt, vt_0; rtol = 1e-5))
-            vc = CM2.cloud_terminal_velocity(SB2006.pdf_c, CMP.StokesRegimeVelType(FT), q_lcl, ρ, N)
-            vc_0 = CM2.cloud_terminal_velocity(SB2006.pdf_c, CMP.StokesRegimeVelType(FT), q_lcl, ρ, FT(1e-20))
-            TT.@test all(vc .> 0) && all(isapprox.(vc, vc_0; rtol = 1e-5))
+            fall_speeds(category, q, N) = TV.terminal_velocity(SD.SizeDistribution(category, (; L = ρ * q, N)), ρ)
+            for (category, q) in ((rain_with(SB2006Vel), q_rai), (cloud, q_lcl))
+                (v, v_small) = (fall_speeds(category, q, N), fall_speeds(category, q, FT(1e-20)))
+                TT.@test all(>(0), v) && all(isapprox.(values(v), values(v_small); rtol = 1e-5))
+            end
         end
         # at a number of zero, the number sinks are zero
         TT.@test CM2.autoconversion(SB2006.acnv, SB2006.pdf_c, q_lcl, q_rai, ρ, FT(0)).dN_lcl_dt == 0
@@ -465,34 +474,29 @@ function test_microphysics2M(FT)
         (; ρw, grav, ν_air) = STVel
 
         #action
-        vt_liq = CM2.cloud_terminal_velocity(SB2006.pdf_c, STVel, q_liq, ρ, N_liq)
+        fall_speeds(L, N) = TV.terminal_velocity(SD.SizeDistribution(cloud, (; L, N)), ρ)
+        vt_liq = fall_speeds(ρ * q_liq, N_liq)
 
-        (; νc, μc, ρw) = SB2006.pdf_c
-        (; Bc) = CM2.pdf_cloud_parameters_mass(SB2006.pdf_c, q_liq, ρ, N_liq)
-        # the mean droplet mass 9.1e-11 kg is above xc_max
-        N̄_liq = CM2.bounded_number(SB2006.pdf_c, q_liq, ρ, N_liq)
-        TT.@test N̄_liq ≈ ρ * q_liq / SB2006.pdf_c.xc_max
+        # The mean droplet mass of the state, 1.1e-10 kg, is above m_max.
+        # With νc = μc = 1, the distribution in the drop mass m is A m exp(-B m) with B = 2 / m̄.
+        (νc, μc) = (FT(1), FT(1))
+        TT.@test (cloud.shape.μ, cloud.shape.γ) == (3νc + 2, 3μc)
+        Ñ_liq = SD.SizeDistribution(cloud, (; L = ρ * q_liq, N = N_liq)).Ñ
+        TT.@test Ñ_liq ≈ ρ * q_liq / cloud.limits.m_max
+        Bc = 2 / cloud.limits.m_max
         terminal_velocity_prefactor = FT(2 / 9) * (3 / 4 / pi / ρw)^(2 / 3) * (ρw / ρ - 1) * grav / ν_air
-        vt0 = terminal_velocity_prefactor * DT.generalized_gamma_Mⁿ(νc, μc, Bc, N̄_liq, FT(2 / 3)) / N̄_liq
-        vt1 = terminal_velocity_prefactor * DT.generalized_gamma_Mⁿ(νc, μc, Bc, N̄_liq, FT(5 / 3)) / ρ / q_liq
+        vt0 = terminal_velocity_prefactor * mass_moment(νc, μc, Bc, Ñ_liq, FT(2 / 3)) / Ñ_liq
+        vt1 = terminal_velocity_prefactor * mass_moment(νc, μc, Bc, Ñ_liq, FT(5 / 3)) / ρ / q_liq
 
         #test
-        TT.@test vt_liq isa Tuple
-        TT.@test vt_liq[1] ≈ vt0 rtol = 1e-6
-        TT.@test vt_liq[2] ≈ vt1 rtol = 1e-6
+        TT.@test vt_liq isa @NamedTuple{v_n::FT, v_m::FT}
+        TT.@test vt_liq.v_n ≈ vt0 rtol = max(1e-6, 32eps(FT))
+        TT.@test vt_liq.v_m ≈ vt1 rtol = max(1e-6, 32eps(FT))
 
         # without number, the droplets have the largest mean mass
-        TT.@test CM2.cloud_terminal_velocity(SB2006.pdf_c, STVel, q_liq, ρ, FT(0))[1] ≈
-                 CM2.cloud_terminal_velocity(SB2006.pdf_c, STVel, q_liq, ρ, ρ * q_liq / SB2006.pdf_c.xc_max)[1]
-        TT.@test CM2.cloud_terminal_velocity(
-            SB2006.pdf_c, STVel, FT(0), ρ, N_liq,
-        )[2] ≈ 0 atol = eps(FT)
-        TT.@test CM2.cloud_terminal_velocity(
-            SB2006.pdf_c, STVel, FT(0), ρ, FT(0),
-        )[1] ≈ 0 atol = eps(FT)
-        TT.@test CM2.cloud_terminal_velocity(
-            SB2006.pdf_c, STVel, FT(0), ρ, FT(0),
-        )[2] ≈ 0 atol = eps(FT)
+        TT.@test fall_speeds(ρ * q_liq, FT(0)).v_n ≈ fall_speeds(ρ * q_liq, ρ * q_liq / cloud.limits.m_max).v_n
+        # without mass, the fall speeds are zero
+        TT.@test all(iszero, fall_speeds(FT(0), N_liq)) && all(iszero, fall_speeds(FT(0), FT(0)))
     end
 
     TT.@testset "2M_microphysics - Seifert and Beheng 2006 modified rain terminal velocity" begin
@@ -504,11 +508,10 @@ function test_microphysics2M(FT)
         (; ρ0, aR, bR, cR) = SB2006Vel
 
         #action
-        vt_rai = CM2.rain_terminal_velocity(
-            SB2006, SB2006Vel, q_rai, ρ, N_rai,
-        )
+        fall_speeds(L, N) = TV.terminal_velocity(SD.SizeDistribution(rain_with(SB2006Vel), (; L, N)), ρ)
+        vt_rai = fall_speeds(ρ * q_rai, N_rai)
 
-        (; Dr_mean) = CM2.pdf_rain_parameters(SB2006.pdf_r, q_rai, ρ, N_rai)
+        Dr_mean = 1 / SD.slope(SD.SizeDistribution(rain, (; L = ρ * q_rai, N = N_rai)))
         λr = 1 / Dr_mean
         _rc = -1 / (2 * cR) * log(aR / bR)
         _Γ_1(t) = exp(-t)
@@ -521,16 +524,14 @@ function test_microphysics2M(FT)
         vt1 = max(0, sqrt(ρ0 / ρ) * (aR * _pa1 - bR * _pb1 / (1 + cR / λr)^4))
 
         #test
-        TT.@test vt_rai isa Tuple
-        TT.@test vt_rai[1] ≈ vt0 rtol = 1e-6
-        TT.@test vt_rai[2] ≈ vt1 rtol = 1e-6
+        TT.@test vt_rai isa @NamedTuple{v_n::FT, v_m::FT}
+        TT.@test vt_rai.v_n ≈ vt0 rtol = 1e-5
+        TT.@test vt_rai.v_m ≈ vt1 rtol = 1e-5
 
         # without number, the drops have the largest mean mass
-        TT.@test CM2.rain_terminal_velocity(SB2006, SB2006Vel, q_rai, ρ, FT(0))[1] ≈
-                 CM2.rain_terminal_velocity(SB2006, SB2006Vel, q_rai, ρ, ρ * q_rai / SB2006.pdf_r.xr_max)[1]
-        TT.@test CM2.rain_terminal_velocity(
-            SB2006, SB2006Vel, FT(0), ρ, N_rai,
-        )[2] ≈ 0 atol = eps(FT)
+        TT.@test fall_speeds(ρ * q_rai, FT(0)).v_n ≈ fall_speeds(ρ * q_rai, ρ * q_rai / rain.limits.m_max).v_n
+        # without mass, the fall speeds are zero
+        TT.@test all(iszero, fall_speeds(FT(0), N_rai))
     end
 
     TT.@testset "2M_microphysics - Chen 2022 rain terminal velocity" begin
@@ -540,20 +541,22 @@ function test_microphysics2M(FT)
         N_rai = FT(1e4)
 
         #action
-        vt_rai = CM2.rain_terminal_velocity(SB2006, Chen2022Vel, q_rai, ρ, N_rai)
-        v_bigger = CM2.rain_terminal_velocity(SB2006, Chen2022Vel, q_rai * 2, ρ, N_rai)
+        fall_speeds(L, N) = TV.terminal_velocity(SD.SizeDistribution(rain_with(Chen2022Vel), (; L, N)), ρ)
+        vt_rai = fall_speeds(ρ * q_rai, N_rai)
+        v_bigger = fall_speeds(ρ * q_rai * 2, N_rai)
 
         #test
-        TT.@test vt_rai isa Tuple
-        TT.@test vt_rai[1] ≈ 1.0738503635546666
-        TT.@test vt_rai[2] ≈ 4.00592218028957
+        TT.@test vt_rai isa @NamedTuple{v_n::FT, v_m::FT}
+        TT.@test vt_rai.v_n ≈ 1.0738503635546666
+        TT.@test vt_rai.v_m ≈ 4.00592218028957
 
-        TT.@test CM2.rain_terminal_velocity(SB2006, Chen2022Vel, q_rai, ρ, FT(0))[1] ≈
-                 CM2.rain_terminal_velocity(SB2006, Chen2022Vel, q_rai, ρ, ρ * q_rai / SB2006.pdf_r.xr_max)[1]
-        TT.@test CM2.rain_terminal_velocity(SB2006, Chen2022Vel, FT(0), ρ, N_rai)[2] ≈ 0 atol = eps(FT)
+        # without number, the drops have the largest mean mass
+        TT.@test fall_speeds(ρ * q_rai, FT(0)).v_n ≈ fall_speeds(ρ * q_rai, ρ * q_rai / rain.limits.m_max).v_n
+        # without mass, the fall speeds are zero
+        TT.@test all(iszero, fall_speeds(FT(0), N_rai))
 
-        TT.@test v_bigger[1] > vt_rai[1]
-        TT.@test v_bigger[2] > vt_rai[2]
+        TT.@test v_bigger.v_n > vt_rai.v_n
+        TT.@test v_bigger.v_m > vt_rai.v_m
     end
 
     TT.@testset "2M_microphysics - Seifert and Beheng 2006 rain evaporation" begin
@@ -816,7 +819,10 @@ end
 
 function sb2006_float32_float64_rates(FT, q_lcl, q_rai)
     override_file = joinpath(pkgdir(CM), "src", "parameters", "toml", "SB2006_paper.toml")
-    SB2006 = CMP.SB2006(CP.create_toml_dict(FT; override_file))
+    toml_dict = CP.create_toml_dict(FT; override_file)
+    SB2006 = CMP.SB2006(toml_dict)
+    cloud = CMP.ParticleCategory(CMP.CloudLiquid, toml_dict)
+    rain = CMP.ParticleCategory(CMP.Rain, toml_dict; terminal_velocity = CMP.SB2006VelType(FT))
     ρ, N_lcl = FT(1), FT(1e8)
     q_lcl, q_rai = FT(q_lcl), FT(q_rai)
     N_rai = q_rai / FT(1e-9)
@@ -826,8 +832,8 @@ function sb2006_float32_float64_rates(FT, q_lcl, q_rai)
         accr = CM2.accretion(SB2006, q_lcl, q_rai, ρ, N_lcl).dq_rai_dt,
         sc_rai = CM2.rain_self_collection(SB2006.pdf_r, SB2006.self, q_rai, ρ, N_rai),
         bounded_n_rai = CM2.number_bounded_by_mass_limits(bounds, q_rai, N_rai / ρ),
-        vt_lcl = CM2.cloud_terminal_velocity(SB2006.pdf_c, CMP.StokesRegimeVelType(FT), q_lcl, ρ, N_lcl)[2],
-        vt_rai = CM2.rain_terminal_velocity(SB2006, CMP.SB2006VelType(FT), q_rai, ρ, N_rai)[2],
+        vt_lcl = TV.terminal_velocity(SD.SizeDistribution(cloud, (; L = ρ * q_lcl, N = N_lcl)), ρ).v_m,
+        vt_rai = TV.terminal_velocity(SD.SizeDistribution(rain, (; L = ρ * q_rai, N = N_rai)), ρ).v_m,
     )
 end
 

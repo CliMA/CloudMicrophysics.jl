@@ -1,19 +1,21 @@
 """
     CloudDiagnostics
 
- - radar reflectivity (1-moment and 2-moment)
- - effective radius  (1-moment and 2-moment)
+Radar reflectivity and effective radius of clouds and precipitation:
+
+ - `radar_reflectivity` and `effective_radius`, from the size distributions of cloud droplets and raindrops
+ - `radar_reflectivity_1M`, of the 1-moment rain
+ - `effective_radius_Liu_Hallet_97`, from the specific contents and the numbers of cloud droplets and raindrops
+ - `effective_radius_const`, a constant of the parameters
 """
 module CloudDiagnostics
 
-import SpecialFunctions as SF
-
 import ..Parameters as CMP
 import ..Microphysics1M as CM1
-import ..Microphysics2M as CM2
-import ..DistributionTools as DT
-import ..Common as CO
+import ..SizeDistributions as SD
 import ..Utilities as UT
+
+const SphereDistribution = SD.SizeDistribution{<:CMP.SphericalParticle}
 
 """
     radar_reflectivity_1M(precip, q, ρ)
@@ -45,87 +47,41 @@ function radar_reflectivity_1M(
 end
 
 """
-    radar_reflectivity_2M(structs, q_lcl, q_rai, N_lcl, N_rai, ρ_air)
+    radar_reflectivity(d, ds...)
 
- - `structs` - structs microphysics 2-moment with SB2006 cloud droplets
-   and raindrops size distributions parameters
- - `q_lcl` - cloud liquid water specific content
- - `q_rai` - rain water specific content
- - `N_lcl` - cloud droplet number density
- - `N_rai` - rain droplet number density
- - `ρ_air` - air density
+Return the logarithmic radar reflectivity [dBZ] of all liquid drops with the size distributions `d, ds...`.
 
-Returns logarithmic radar reflectivity for the 2-moment microphysics SB2006,
-the 6th moment in diameter of the assumed cloud and rain particle size distributions,
-normalized by the reflectivity of a drop of 1 millimeter diameter in a volume of 1 m³.
-The values are clipped at -150 dBZ.
+It is `10 log₁₀(Z / Z₀)`, and at least -150 dBZ.
+`Z = ∫ D⁶ N′(D) dD` is the sum of the sixth moments of the distributions in the diameter `D`,
+and `Z₀` is the value for one drop of 1 mm in diameter per m³.
+
+# Arguments
+- `d, ds...`: one [`SD.SizeDistribution`](@ref) for each category of drops,
+  such as the cloud droplets and the raindrops
 """
-function radar_reflectivity_2M((; pdf_c, pdf_r)::CMP.SB2006, q_lcl, q_rai, N_lcl, N_rai, ρ_air)
-    FT = eltype(q_lcl)
-    # free parameters
-    (; νc, μc) = pdf_c
-    (; ρw) = pdf_r
-    (νr, μr) = CM2._exponential_mass_exponents(FT)
-    C = ρw * π / 6  # x = C D³
-    log_10_Z₀ = -18
-
-    notvalid(B) = iszero(B) || !isfinite(B)  # TODO: Verify that this is the right limit
-
-    # Rain and cloud size distributions with the bounded mean mass, which hold the mass of the state
-    (; Br) = CM2.pdf_rain_parameters_mass(pdf_r, q_rai, ρ_air, N_rai)
-    (; Bc) = CM2.pdf_cloud_parameters_mass(pdf_c, q_lcl, ρ_air, N_lcl)
-    N̄_rai = CM2.bounded_number(pdf_r, q_rai, ρ_air, N_rai)
-    N̄_lcl = CM2.bounded_number(pdf_c, q_lcl, ρ_air, N_lcl)
-
-    # 2nd moment in mass = C² times the 6th moment in diameter
-    n_mass = 2
-    Zc = notvalid(Bc) ? FT(0) : DT.generalized_gamma_Mⁿ(νc, μc, Bc, N̄_lcl, n_mass) / C^n_mass
-    Zr = notvalid(Br) ? FT(0) : DT.generalized_gamma_Mⁿ(νr, μr, Br, N̄_rai, n_mass) / C^n_mass
-
-    return max(FT(-150), 10 * (log10(max(FT(0), Zc + Zr)) - log_10_Z₀))
+function radar_reflectivity(d::SphereDistribution, ds::SphereDistribution...)
+    Z = sum(d -> SD.diameter_moment(d, 6), (d, ds...))  # ∫ D⁶ N′(D) dD [m⁶/m³]
+    log10_Z₀ = -18  # Z₀ = (1e-3 m)⁶ / m³, one drop of 1 mm per m³
+    return max(10 * (log10(Z) - log10_Z₀), -150)
 end
 
 """
-    effective_radius_2M(structs, q_lcl, q_rai, N_lcl, N_rai, ρ_air)
+    effective_radius(d, ds...)
 
- - `structs` - structs with SB2006 cloud droplets and raindrops
-   size distribution parameters
- - `q_lcl` - cloud liquid water specific content
- - `q_rai` - rain water specific content
- - `N_lcl` - cloud droplet number density
- - `N_rai` - rain droplet number density
- - `ρ_air` - air density
+Return the effective radius [m] of all spheres with the size distributions `d, ds...`.
 
-Returns effective radius for the 2-moment microphysics scheme.
-Computed based on the assumed cloud and rain particle size distributions.
+It is the ratio of the third to the second moment in the radius, each summed over the distributions.
+It is zero without particles.
+
+# Arguments
+- `d, ds...`: one [`SD.SizeDistribution`](@ref) for each category of spheres,
+  such as the cloud droplets and the raindrops
 """
-function effective_radius_2M((; pdf_c, pdf_r)::CMP.SB2006, q_lcl, q_rai, N_lcl, N_rai, ρ_air)
-    FT = eltype(q_lcl)
-    # free parameters
-    (; νc, μc) = pdf_c
-    (; ρw) = pdf_r
-    (νr, μr) = CM2._exponential_mass_exponents(FT)
-    C = FT(4 / 3 * π * ρw)
-    # Rain and cloud size distributions with the bounded mean mass, which hold the mass of the state
-    (; Br) = CM2.pdf_rain_parameters_mass(pdf_r, q_rai, ρ_air, N_rai)
-    (; Bc) = CM2.pdf_cloud_parameters_mass(pdf_c, q_lcl, ρ_air, N_lcl)
-    N̄_rai = CM2.bounded_number(pdf_r, q_rai, ρ_air, N_rai)
-    N̄_lcl = CM2.bounded_number(pdf_c, q_lcl, ρ_air, N_lcl)
-
-    notvalid(B) = iszero(B) || !isfinite(B)
-    # 3rd moment in radius = 1st moment in mass
-    n_mass = 1
-    M3_c = notvalid(Bc) ? FT(0) : DT.generalized_gamma_Mⁿ(νc, μc, Bc, N̄_lcl, n_mass) / C
-    M3_r = notvalid(Br) ? FT(0) : DT.generalized_gamma_Mⁿ(νr, μr, Br, N̄_rai, n_mass) / C
-
-    # 2nd moment in radius = (2/3)rd moment in mass
-    # (use a Float, not a Rational: a rational exponent forces a runtime
-    #  Rational{Int64}/gcd construction in GPU kernels)
-    n_mass = FT(2) / 3
-    M2_c = notvalid(Bc) ? FT(0) : DT.generalized_gamma_Mⁿ(νc, μc, Bc, N̄_lcl, n_mass) / C^(n_mass)
-    M2_r = notvalid(Br) ? FT(0) : DT.generalized_gamma_Mⁿ(νr, μr, Br, N̄_rai, n_mass) / C^(n_mass)
-
-    return M2_c + M2_r <= UT.ϵ_numerics(FT) ? FT(0) : (M3_c + M3_r) / (M2_c + M2_r)
+function effective_radius(d::SphereDistribution, ds::SphereDistribution...)
+    M₃ = sum(d -> SD.diameter_moment(d, 3), (d, ds...))
+    M₂ = sum(d -> SD.diameter_moment(d, 2), (d, ds...))
+    # r_eff = ∫ r³ N′(D) dD / ∫ r² N′(D) dD = M₃ / (2 M₂), with the radius r = D / 2
+    return UT.guarded_quotient(M₃, M₂) / 2
 end
 
 """

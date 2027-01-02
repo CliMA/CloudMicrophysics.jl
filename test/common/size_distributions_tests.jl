@@ -3,13 +3,16 @@ import ClimaParams as CP
 import ForwardDiff as FD
 import QuadGK as QGK
 
+import CloudMicrophysics.Common as CO
 import CloudMicrophysics.DistributionTools as DT
 import CloudMicrophysics.Microphysics2M as CM2
 import CloudMicrophysics.Parameters as CMP
 import CloudMicrophysics.SizeDistributions as SD
+import CloudMicrophysics.TerminalVelocities as TV
 import CloudMicrophysics.Utilities as UT
 
-# The moments of the size distributions against integrals over the diameter, and the distributions against `Microphysics2M`
+# The moments of the size distributions against integrals over the diameter,
+# and the distributions against those of `Microphysics2M`
 function test_size_distributions(::Type{FT}) where {FT}
     toml_dict = CP.create_toml_dict(FT)
     cloud = CMP.ParticleCategory(CMP.CloudLiquid, toml_dict)
@@ -72,7 +75,8 @@ function test_size_distributions(::Type{FT}) where {FT}
             end
             p = FT(1e-6)
             bounds = CM2.get_size_distribution_bounds(pdf, q, ρₐ, N, p)
-            # the upper bound takes the fraction `p`, where `Microphysics2M` takes the rounded `1 - (1 - p)`
+            # for the cloud droplets, the upper bound takes the fraction `p`,
+            # where `Microphysics2M` takes the rounded `1 - (1 - p)`
             TT.@test all(isapprox.(SD.diameter_bounds(d, p), bounds; rtol = 1e-3))
         end
     end
@@ -118,6 +122,32 @@ function test_size_distributions(::Type{FT}) where {FT}
         TT.@test SD.mass_moment(d, 3) ≈ 1680 * d.Ñ * d.m̄^3 rtol = 64eps(FT)
     end
 
+    TT.@testset "mean terminal velocities ($FT)" begin
+        # the mean velocities weighted by number and by mass are integrals over the distribution
+        for (category, qs, Ns) in cases, q in qs, N in Ns
+            d = SD.SizeDistribution(category, (; L = ρₐ * q, N))
+            N′ = SD.size_distribution(d)
+            v = CO.particle_terminal_velocity(category.particle.terminal_velocity, ρₐ)
+            (; v_n, v_m) = TV.terminal_velocity(d, ρₐ)
+            TT.@test v_n ≈ integral(D -> v(D) * N′(D), d) / d.Ñ rtol = 1e-5
+            TT.@test v_m ≈ integral(D -> v(D) * D^3 * N′(D), d) / SD.diameter_moment(d, 3) rtol = 1e-5
+        end
+        # the law of Seifert and Beheng (2006) for raindrops, which is zero below the diameter D₀
+        law = CMP.SB2006VelType(toml_dict)
+        (; ρ0, aR, bR, cR) = law
+        D₀ = log(bR / aR) / cR
+        v_SB(D) = max(0, sqrt(ρ0 / ρₐ) * (aR - bR * exp(-cR * D)))
+        rain_SB = CMP.ParticleCategory(CMP.Rain, toml_dict; terminal_velocity = law)
+        for m̄ in FT[3e-10, 1e-8, 1e-6, 4e-6]
+            d = SD.SizeDistribution(rain_SB, (; L = FT(1e-4), N = FT(1e-4) / m̄))
+            N′ = SD.size_distribution(d)
+            above(f) = QGK.quadgk(f, D₀, D₀ + 60 / SD.slope(d); rtol = 1e-8)[1]
+            (; v_n, v_m) = TV.terminal_velocity(d, ρₐ)
+            TT.@test v_n ≈ above(D -> v_SB(D) * N′(D)) / d.Ñ rtol = 1e-3
+            TT.@test v_m ≈ above(D -> v_SB(D) * D^3 * N′(D)) / SD.diameter_moment(d, 3) rtol = 1e-3
+        end
+    end
+
     TT.@testset "absent particles ($FT)" begin
         for category in (cloud, rain), N in FT[0, 1e8]
             d = SD.SizeDistribution(category, (; L = FT(0), N))
@@ -125,6 +155,7 @@ function test_size_distributions(::Type{FT}) where {FT}
             TT.@test all(isfinite, (d.Ñ, d.m̄, SD.slope(d)))
             TT.@test all(iszero, SD.size_distribution(d).(FT[0, 0.1, Inf]))
             TT.@test all(k -> iszero(SD.diameter_moment(d, k)), 0:6)
+            TT.@test all(iszero, TV.terminal_velocity(d, ρₐ))
         end
         # the limit applies to the mass per volume of air
         ϵ = UT.ϵ_numerics(FT)
@@ -138,6 +169,7 @@ function test_size_distributions(::Type{FT}) where {FT}
     TT.@testset "inference and derivatives ($FT)" begin
         for category in (cloud, rain)
             d = TT.@inferred SD.SizeDistribution(category, (; L = ρₐ * FT(1e-4), N = FT(1e4)))
+            TT.@test (TT.@inferred TV.terminal_velocity(d, ρₐ)) isa @NamedTuple{v_n::FT, v_m::FT}
             TT.@test (TT.@inferred SD.diameter_moment(d, 2)) isa FT
             TT.@test (TT.@inferred SD.mass_moment(d, 2)) isa FT
             TT.@test (TT.@inferred SD.diameter_bounds(d, 0.1)) isa NTuple{2, Float64}
@@ -146,9 +178,16 @@ function test_size_distributions(::Type{FT}) where {FT}
             log_M₆(q, N) = log(SD.diameter_moment(SD.SizeDistribution(category, (; L = ρₐ * q, N)), 6))
             TT.@test q * FD.derivative(q -> log_M₆(q, N), q) ≈ 2 rtol = 1e-4
             TT.@test N * FD.derivative(N -> log_M₆(q, N), N) ≈ -1 rtol = 1e-4
+            TT.@test isfinite(
+                FD.derivative(
+                    N -> TV.terminal_velocity(SD.SizeDistribution(category, (; L = ρₐ * q, N)), ρₐ).v_m,
+                    FT(0),
+                ),
+            )
             for q in FT[0, 1e-4]
+                v_m(q) = TV.terminal_velocity(SD.SizeDistribution(category, (; L = ρₐ * q, N = FT(1e4))), ρₐ).v_m
                 M₆(q) = SD.diameter_moment(SD.SizeDistribution(category, (; L = ρₐ * q, N = FT(1e4))), 6)
-                TT.@test isfinite(FD.derivative(M₆, q))
+                TT.@test isfinite(FD.derivative(v_m, q)) && isfinite(FD.derivative(M₆, q))
             end
         end
     end

@@ -1,5 +1,6 @@
 using Test: @testset, @test, @test_throws, @test_broken, @inferred
 import CloudMicrophysics.P3Scheme as P3
+import CloudMicrophysics.SizeDistributions as SD
 import CloudMicrophysics.Parameters as CMP
 import CloudMicrophysics.Microphysics2M as CM2
 import CloudMicrophysics.Common as CO
@@ -792,6 +793,7 @@ function test_p3_het_freezing(FT)
     @testset "Heterogeneous Freezing Smoke Test" begin
         tps = TDI.TD.Parameters.ThermodynamicsParameters(FT)
         aerosol = CMP.Illite(FT)
+        cloud = CMP.ParticleCategory(CMP.CloudLiquid, FT)
 
         N_lcl = FT(1e8)
         T = FT(244)
@@ -819,13 +821,13 @@ function test_p3_het_freezing(FT)
             eᵥ = p * qᵥ_range[it] / (ϵ + qᵥ_range[it] * (1 - ϵ))
             RH = eᵥ / eᵥ_sat
             ρₐ = TDI.air_density(tps, T, p, qᵥ_range[it] + q_lcl, q_lcl, FT(0))
-            rate = P3.het_ice_nucleation(aerosol, tps, q_lcl, N_lcl, RH, T, ρₐ)
+            rate = P3.het_ice_nucleation(aerosol, SD.SizeDistribution(cloud, (; L = ρₐ * q_lcl, N = N_lcl)), tps, RH, T)
 
-            @test rate.dNdt >= 0
-            @test rate.dLdt >= 0
+            @test rate.∂ₜN_ice >= 0
+            @test rate.∂ₜL_ice >= 0
 
-            @test rate.dNdt ≈ expected_freeze_N[it] rtol = 2e-2
-            @test rate.dLdt ≈ expected_freeze_L[it] rtol = 2e-2
+            @test rate.∂ₜN_ice ≈ expected_freeze_N[it] rtol = 2e-2
+            @test rate.∂ₜL_ice ≈ expected_freeze_L[it] rtol = 2e-2
         end
     end
 end

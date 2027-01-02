@@ -5,6 +5,8 @@ import Random
 import StaticArrays as SA
 
 import CloudMicrophysics.Parameters as CMP
+import CloudMicrophysics.SizeDistributions as SD
+import CloudMicrophysics.TerminalVelocities as TV
 import CloudMicrophysics.Microphysics2M as CM2
 import CloudMicrophysics.MicrophysicsSolvers as MS
 import CloudMicrophysics.ThermodynamicsInterface as TDI
@@ -74,7 +76,7 @@ end
 # CCN activation); and sedimentation decays come from the 2-moment number and mass terminal
 # velocities over a grid depth `Δz` (`0 <= D_n <= D_q`, with cloud falling slower than rain).
 function random_cell_2m(
-    rng, ::Type{FT}, tps, sb, stokes_vel, sb_vel;
+    rng, ::Type{FT}, tps, sb, cloud, rain;
     q_lcl_hi = 1e-3, q_rai_hi = 1e-3, S_rai_hi = 1e-5, Δz_lo = 30.0, Δz_hi = 1000.0, p_absent = 0.3,
 ) where {FT}
     X = MS.WarmRain2M{FT}
@@ -117,9 +119,9 @@ function random_cell_2m(
         n_c = x_eff.q_lcl > 0 && x_eff.n_lcl > 0 ? x_eff.n_lcl : FT(1e8)
         q_r = x_eff.q_rai > 0 ? x_eff.q_rai : FT(1e-4)
         n_r = x_eff.q_rai > 0 && x_eff.n_rai > 0 ? x_eff.n_rai : FT(2e3)
-        (v_nc, v_qc) = CM2.cloud_terminal_velocity(sb.pdf_c, stokes_vel, q_c, ρ, ρ * n_c)
-        (v_nr, v_qr) = CM2.rain_terminal_velocity(sb, sb_vel, q_r, ρ, ρ * n_r)
-        X(v_qc, v_nc, v_qr, v_nr) / Δz
+        v_lcl = TV.terminal_velocity(SD.SizeDistribution(cloud, (; L = ρ * q_c, N = ρ * n_c)), ρ)
+        v_rai = TV.terminal_velocity(SD.SizeDistribution(rain, (; L = ρ * q_r, N = ρ * n_r)), ρ)
+        X(v_lcl.v_m, v_lcl.v_n, v_rai.v_m, v_rai.v_n) / Δz
     end
     q_vap = FT(0.6 + 0.5 * rand(rng)) * q_sat_liq_2m(tps, T, ρ)
     return (; ρ, T, q_vap, q_tot = q_vap + x.q_lcl + x.q_rai, x, S_in, D_sed, Δt)
@@ -127,8 +129,8 @@ end
 
 @noinline function test_2m_random_budgets(::Type{FT}, tps, mp) where {FT}
     sb = mp.warm_rain.seifert_beheng
-    stokes_vel = CMP.StokesRegimeVelType(FT)
-    sb_vel = CMP.SB2006VelType(FT)
+    cloud = CMP.ParticleCategory(CMP.CloudLiquid, FT)
+    rain = CMP.ParticleCategory(CMP.Rain, FT; terminal_velocity = CMP.SB2006VelType(FT))
     X = MS.WarmRain2M{FT}
     sm = MS.Microphysics2Moment()
     @testset "budgets and bounds over random cells ($FT)" begin
@@ -136,7 +138,7 @@ end
         n_evaporating, n_condensing = 0, 0
         overshoot = Float64[]
         for constraint in CELL_2M_CONSTRAINTS, passes in (1, 2), _ in 1:1500
-            (; ρ, T, q_vap, q_tot, x, S_in, D_sed, Δt) = random_cell_2m(rng, FT, tps, sb, stokes_vel, sb_vel)
+            (; ρ, T, q_vap, q_tot, x, S_in, D_sed, Δt) = random_cell_2m(rng, FT, tps, sb, cloud, rain)
             step = @inferred MS.coupled_step(sm, constraint, mp, tps, ρ, T, q_tot, x, S_in, D_sed, Δt, passes)
             (; x_new, x_out, ΔT, rates, limiters, x_bound) = step
             (; f_lim) = limiters
@@ -272,6 +274,8 @@ end
             end
         end
     end
+    cloud_category = CMP.ParticleCategory(CMP.CloudLiquid, FT)
+    rain_category = CMP.ParticleCategory(CMP.Rain, FT; terminal_velocity = CMP.SB2006VelType(FT))
     # random cells with numbers outside the bounds: too small or too large by up to 10³, zero, or without mass
     bounds_c = (; x_min = zero(pdf_c.xc_max), x_max = pdf_c.xc_max)
     bounds_r = (; x_min = pdf_r.xr_min, x_max = pdf_r.xr_max)
@@ -289,8 +293,8 @@ end
                     FT,
                     tps,
                     mp.warm_rain.seifert_beheng,
-                    CMP.StokesRegimeVelType(FT),
-                    CMP.SB2006VelType(FT),
+                    cloud_category,
+                    rain_category,
                 )
             (q_lcl, n_lcl) = perturb(x.q_lcl, x.n_lcl, rand(rng, 1:4))
             (q_rai, n_rai) = perturb(x.q_rai, x.n_rai, rand(rng, 1:4))
@@ -320,15 +324,15 @@ end
 
 @noinline function test_2m_dry_heavy_stress(::Type{FT}, tps, mp) where {FT}
     sb = mp.warm_rain.seifert_beheng
-    stokes_vel = CMP.StokesRegimeVelType(FT)
-    sb_vel = CMP.SB2006VelType(FT)
+    cloud = CMP.ParticleCategory(CMP.CloudLiquid, FT)
+    rain = CMP.ParticleCategory(CMP.Rain, FT; terminal_velocity = CMP.SB2006VelType(FT))
     X = MS.WarmRain2M{FT}
     sm = MS.Microphysics2Moment()
     @testset "positivity and water conservation under dry/heavy-shaft stress ($FT)" begin
         rng = Random.MersenneTwister(29)
         for constraint in CELL_2M_CONSTRAINTS, passes in (1, 2), i in 1:400
             (; ρ, T, x, S_in, D_sed, Δt) = random_cell_2m(
-                rng, FT, tps, sb, stokes_vel, sb_vel;
+                rng, FT, tps, sb, cloud, rain;
                 q_lcl_hi = 5e-3, q_rai_hi = 1e-2, S_rai_hi = 1e-3,
                 Δz_lo = 15.0, Δz_hi = 500.0, p_absent = 0.25,
             )
