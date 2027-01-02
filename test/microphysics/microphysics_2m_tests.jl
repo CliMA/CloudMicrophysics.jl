@@ -340,6 +340,23 @@ function test_microphysics2M(FT)
         TT.@test au_sc.sc ≈ FT(0) atol = eps(FT)
     end
 
+    # little cloud in much rain, where τ^a is close to one
+    TT.@testset "2M_microphysics - autoconversion where most of the liquid is rain" begin
+        (; acnv, pdf_c) = SB2006
+        ρ = FT(1.2)
+        for q_lcl in FT[1e-9, 1e-7, 1e-5]
+            (q_c, q_r, N_lcl) = (q_lcl, FT(1e-2), FT(1e6))
+            (L_c, L_r) = ρ .* big.((q_c, q_r))
+            τᵃ = (L_r / (L_c + L_r))^big(acnv.a)
+            ϕ_au = acnv.A * τᵃ * (1 - τᵃ)^big(acnv.b)
+            x̄ = L_c / CM2.bounded_number(pdf_c, q_c, ρ, N_lcl)
+            factor = big(acnv.kcc) / 20 * (pdf_c.νc + 2) * (pdf_c.νc + 4) / (pdf_c.νc + 1)^2 * acnv.ρ0 / ρ
+            s = min(acnv.x_star, x̄) / big(acnv.x_star)
+            au = CM2.autoconversion(acnv, pdf_c, q_c, q_r, ρ, N_lcl)
+            TT.@test au.dN_rai_dt ≈ factor * s^2 * (L_c^2 + ϕ_au * (L_c + L_r)^2) rtol = 32eps(FT)
+        end
+    end
+
     TT.@testset "2M_microphysics - Seifert and Beheng 2006 accretion" begin
         #setup
         ρ = FT(1.1)

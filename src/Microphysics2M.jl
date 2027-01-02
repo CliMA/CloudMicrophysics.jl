@@ -441,13 +441,14 @@ function autoconversion(
     N̄_lcl = bounded_number(pdf_c, safe_q_lcl, ρ, N_lcl)
     x_lcl = min(x_star, L_lcl / N̄_lcl)
     safe_q_rai = max(0, q_rai)
-    # τ and 1 - τ are each computed from their own ratio,
-    # so that 1 - τ is not rounded to zero when q_lcl ≪ q_rai
-    τ = safe_q_rai / (safe_q_lcl + safe_q_rai)  # Eq. (5) from SB2006
     one_minus_τ = safe_q_lcl / (safe_q_lcl + safe_q_rai)
-    # τ^a has a vertical tangent at τ = 0; the ifelse keeps the ForwardDiff
-    # derivative w.r.t. q_rai finite at q_rai = 0 (and the code branch-free)
-    ϕ_au = ifelse(q_rai < ϵ, zero(τ), A * τ^a * (1 - τ^a)^b)
+    # Eq. (6) from SB2006, ϕ_au = A τ^a (1 - τ^a)^b with τ = q_r / (q_c + q_r).
+    # The code evaluates it from log(τ^a) = -a log(1 + q_c / q_r),
+    # so that the difference 1 - τ^a keeps its accuracy where most of the liquid is rain.
+    # τ^a has a vertical tangent at τ = 0; the ifelse keeps the derivative with respect to the rain finite there.
+    log_τᵃ = -a * log1p(safe_q_lcl / safe_q_rai)
+    ϕ_au = A * exp(log_τᵃ) * (-expm1(log_τᵃ))^b
+    ϕ_au = ifelse(q_rai < ϵ, zero(ϕ_au), ϕ_au)
 
     dL_rai_dt =
         kcc / 20 / x_star * (νc + 2) * (νc + 4) / (νc + 1)^2 *
