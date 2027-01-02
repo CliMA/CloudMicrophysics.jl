@@ -409,7 +409,7 @@ ice = CMP.ParticleCategory(CMP.ParametersP3(toml_dict); terminal_velocity = CMP.
 
 # mass [kg/m³], number [1/m³], rime mass [kg/m³] and rime volume [m³/m³] per volume of air
 d = SD.SizeDistribution(ice, (; L = 3e-4, N = 2e4, L_rim = 1.5e-4, B_rim = 5e-7))
-(; D_x = SD.equivalent_diameter(d), d.x̄, d.particle.F_rim, d.particle.ρ_rim)
+(; D_eq = SD.equivalent_diameter(d), d.m̄, d.particle.F_rim, d.particle.ρ_rim)
 ```
 
 The process rates of P3 use [`P3State`](@ref CloudMicrophysics.P3Scheme.P3State), which solves for the slope and gives the same distribution.

@@ -260,15 +260,15 @@ name_map(::Type{CloudParticlePDF_SB2006}) = (;
     :density_liquid_water => :ρw,
 )
 name_map(::Type{ParticleCategory}, ::Type{Rain}) = (;
-    :SB2006_raindrops_min_mass => :x_min,
-    :SB2006_raindrops_max_mass => :x_max,
+    :SB2006_raindrops_min_mass => :m_min,
+    :SB2006_raindrops_max_mass => :m_max,
     :density_liquid_water => :ρw,
 )
 name_map(::Type{ParticleCategory}, ::Type{CloudLiquid}) = (;
     :SB2006_cloud_gamma_distribution_coeff_nu => :νc,
     :SB2006_cloud_gamma_distribution_coeff_mu => :μc,
-    :SB2006_cloud_droplets_min_mass => :x_min,
-    :SB2006_raindrops_min_mass => :x_max,
+    :SB2006_cloud_droplets_min_mass => :m_min,
+    :SB2006_raindrops_min_mass => :m_max,
     :density_liquid_water => :ρw,
 )
 name_map(::Type{AcnvSB2006}) = (;

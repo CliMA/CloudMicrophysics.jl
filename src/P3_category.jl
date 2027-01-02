@@ -15,7 +15,8 @@ struct IceParticle{FT, L <: CMP.IceParticleLaw}
     ρ_rim::FT
 end
 
-@inline SD.equivalent_density(particle::IceParticle) = particle.law.ρ_i
+@inline SD.equivalent_density(law::CMP.IceParticleLaw) = law.ρ_i
+@inline SD.equivalent_density(particle::IceParticle) = SD.equivalent_density(particle.law)
 
 # The rime volume moves to the nearest value with a rime density within its limits, as in `P3State`
 @inline function SD.particle_from_moments(law::CMP.IceParticleLaw, moments)
@@ -32,6 +33,6 @@ function CMP.ParticleCategory(params::CMP.ParametersP3; terminal_velocity)
     D_th = get_D_th(mass, ρ_i)
     particle = CMP.IceParticleLaw(; mass, area, ρ_i, ρ_rim_min, D_th, aspect_ratio, terminal_velocity)
     shape = CMP.GammaShape(; μ_law = slope)
-    (x_min, x_max) = (ice_mean_particle_mass_min(params), ice_mean_particle_mass_max(params))
-    return CMP.ParticleCategory(particle, shape, CMP.MeanMassLimits(; x_min, x_max))
+    (m_min, m_max) = (ice_mean_particle_mass_min(params), ice_mean_particle_mass_max(params))
+    return CMP.ParticleCategory(particle, shape, CMP.MeanMassLimits(; m_min, m_max))
 end
