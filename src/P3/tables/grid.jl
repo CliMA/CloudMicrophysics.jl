@@ -36,27 +36,33 @@ in one pass has that axis first. The coordinates are
   [`rime_density_point`](@ref), from 6 below to 6 above the range from 1 to 12 of
   [`rime_density_at`](@ref),
 - `logD` [log(m)] and `μ`: the ice diameters and shape parameters of the collision integrals, see
-  [`collision_diameter_bounds`](@ref),
+  `collision_diameter_bounds`,
 - `number_logit`: the logit of the number fraction of the ice below a diameter, see
-  [`number_logit`](@ref), within the quantiles of [`liquid_ice_collision_quantile`](@ref).
+  `number_logit`, within the quantiles of [`liquid_ice_collision_quantile`](@ref).
 
 A coordinate outside an axis reads the table at the nearest end of the axis.
 
 # Construction
 
-    P3TableGrid(mp; ρₐ_bounds = (0.005, 1.7), points...)
-
-The keyword arguments `points` replace the numbers of points of the families of [`TABLE_POINTS`](@ref).
+    P3TableGrid(mp; ρₐ_bounds = (0.005, 1.7), rime_table_densities = (; ρ_rim = 500, ρₐ = 0.6), points...)
 
 # Arguments
 - `mp`: [`CMP.Microphysics2MParams`](@ref) with P3 ice, whose cloud and rain categories set the limits of `cloud_logm̄` and `rain_logm̄`
 
+# Keyword Arguments
+- `ρₐ_bounds`: smallest and largest air density [kg/m³]
+- `rime_table_densities`: rime density `ρ_rim` of the ice and air density `ρₐ` [kg/m³] of the rime density tables,
+  which have no axis for these two
+- `points`: numbers of points that replace those of the families of [`TABLE_POINTS`](@ref)
+
 # Fields
 $(FIELDS)
 """
-struct P3TableGrid{G <: NamedTuple}
+struct P3TableGrid{G <: NamedTuple, R <: NamedTuple}
     "Axes of each table group"
     groups::G
+    "Rime density `ρ_rim` and air density `ρₐ` [kg/m³] of the rime density tables"
+    rime_table_densities::R
 end
 
 """
@@ -69,7 +75,7 @@ const TABLE_POINTS = (;
     ice = (; logλ = 128, w = 33, ρ_rim = 12, logρₐ = 18),
     cloud_collision = (; logλ = 96, w = 17, ρ_rim = 8, logρₐ = 10, cloud_logm̄ = 24),
     rain_collision = (; logλ = 64, w = 33, ρ_rim = 12, logρₐ = 10, rain_logm̄ = 12),
-    rime_density = (; logλ = 16, w = 5, ρ_rim = 4, logρₐ = 5, cloud_logm̄ = 8, rain_logm̄ = 6, logR = 32),
+    rime_density = (; logλ = 32, w = 9, cloud_logm̄ = 12, rain_logm̄ = 16, logR = 32),
     wet_set = (;
         logλ = 32,
         w = 9,
@@ -83,7 +89,10 @@ const TABLE_POINTS = (;
     ),
 )
 
-function P3TableGrid(mp::CMP.Microphysics2MParams; ρₐ_bounds = (0.005, 1.7), points...)
+function P3TableGrid(
+    mp::CMP.Microphysics2MParams;
+    ρₐ_bounds = (0.005, 1.7), rime_table_densities = (; ρ_rim = 500, ρₐ = 0.6), points...,
+)
     issubset(keys(points), keys(TABLE_POINTS)) ||
         throw(ArgumentError("the table families are $(keys(TABLE_POINTS)), got $(keys(points))"))
     (; slope, ice, cloud_collision, rain_collision, rime_density, wet_set) = merge(TABLE_POINTS, values(points))
@@ -107,13 +116,13 @@ function P3TableGrid(mp::CMP.Microphysics2MParams; ρₐ_bounds = (0.005, 1.7), 
     axes(family, names...) = map(name -> TableAxis(bounds[name]..., family[name]), names)
     ice_axes = (:logλ, :w, :ρ_rim, :logρₐ)
     particle_axes = (:logD, :w, :ρ_rim, :logρₐ)
-    return P3TableGrid((;
+    groups = (;
         slope = (TableAxis(logλ_bounds(params)..., slope.logλ), axes(slope, :w, :ρ_rim)...),
         ice = axes(ice, ice_axes...),
         cloud_collision = axes(cloud_collision, ice_axes..., :cloud_logm̄),
         rain_collision = axes(rain_collision, ice_axes..., :rain_logm̄),
-        cloud_rime_density = axes(rime_density, :logR, ice_axes..., :cloud_logm̄),
-        rain_rime_density = axes(rime_density, :logR, ice_axes..., :rain_logm̄),
+        cloud_rime_density = axes(rime_density, :logR, :logλ, :w, :cloud_logm̄),
+        rain_rime_density = axes(rime_density, :logR, :logλ, :w, :rain_logm̄),
         collision_bounds = axes(wet_set, :μ),
         cloud_collected = axes(wet_set, particle_axes..., :cloud_logm̄),
         rain_collected = axes(wet_set, particle_axes..., :rain_logm̄),
@@ -121,7 +130,8 @@ function P3TableGrid(mp::CMP.Microphysics2MParams; ρₐ_bounds = (0.005, 1.7), 
         cloud_fraction = axes(wet_set, :number_logit, ice_axes..., :cloud_logm̄),
         rain_fraction = axes(wet_set, :number_logit, ice_axes..., :rain_logm̄),
         capacity_fraction = axes(wet_set, :number_logit, ice_axes...),
-    ))
+    )
+    return P3TableGrid(groups, map(FT, rime_table_densities))
 end
 
 

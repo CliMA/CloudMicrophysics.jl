@@ -17,7 +17,7 @@ $(DocStringExtensions.FIELDS)
     rain_self_collection::SC
     "Raindrop breakup, [`BreakupSB2006`](@ref)"
     breakup::BR
-    "Rain evaporation, [`EvaporationSB2006`](@ref)"
+    "Rain evaporation, and the ventilation of the raindrops in the collisions with ice, [`EvaporationSB2006`](@ref)"
     evaporation::EV
     "Condensation and evaporation of cloud droplets, [`CondEvap2M`](@ref)"
     condensation::CE

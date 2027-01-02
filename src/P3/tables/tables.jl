@@ -45,6 +45,7 @@ function table_groups(mp, grid, generator)
     (cloud, rain) = (mp.cloud, mp.rain)
     vel = terminal_velocity
     logR = Tuple(axis_points(first(grid.groups.cloud_rime_density)))
+    densities = grid.rime_table_densities
     logits = Tuple(axis_points(first(grid.groups.cloud_fraction)))
     group(point; logs = nothing, inner = false) = (; point, logs, inner)
     return (;
@@ -52,8 +53,14 @@ function table_groups(mp, grid, generator)
         ice = group(x -> ice_point(scheme, vel, generator, x); logs = (true, true, true, true)),
         cloud_collision = group(x -> collision_point(scheme, vel, cloud, generator, x); logs = (true, true, false)),
         rain_collision = group(x -> collision_point(scheme, vel, rain, generator, x); logs = (true, true, false)),
-        cloud_rime_density = group(x -> rime_density_point(scheme, vel, cloud, generator, logR, x); inner = true),
-        rain_rime_density = group(x -> rime_density_point(scheme, vel, rain, generator, logR, x); inner = true),
+        cloud_rime_density = group(
+            x -> rime_density_point(scheme, vel, cloud, generator, logR, densities, x);
+            inner = true,
+        ),
+        rain_rime_density = group(
+            x -> rime_density_point(scheme, vel, rain, generator, logR, densities, x);
+            inner = true,
+        ),
         collision_bounds = group(collision_bounds_point),
         cloud_collected = group(x -> collected_point(scheme, vel, cloud, generator, x); logs = (true, false)),
         rain_collected = group(x -> collected_point(scheme, vel, rain, generator, x); logs = (true, false)),

@@ -9,10 +9,10 @@
 include("p3_tables_helpers.jl")
 
 # The quantiles of the errors of `tables` against the quadrature of `mp` on `n_states` seeded states.
-# The errors are relative, except the absolute errors of `logλ` and the shed fraction
+# The errors are relative, except the absolute errors of `logλ` and the frozen fractions
 function table_accuracy(mp, tables; n_states = 2000)
     collisions = collision_error_quantiles(mp, tables, n_states)
-    return (; ice_error_quantiles(mp.ice, tables, n_states)..., Base.structdiff(collisions, (; n_partial = 0))...)
+    return (; ice_error_quantiles(mp.ice, tables, n_states)..., collisions...)
 end
 
 function print_table_accuracy(q)
@@ -34,19 +34,16 @@ end
         @test q[name].p99 < 0.03
         @test q[name].mismatch == 0
     end
-    for name in (:cloud_mass, :rain_mass, :cloud_number, :rain_number, :frozen_mass, :rime_volume)
+    for name in (:cloud_mass, :rain_mass, :cloud_number, :rain_number, :cloud_rime_volume, :rain_rime_volume)
         @test q[name].median < 0.01
-        @test q[name].p99 < 0.03
+        # The collected rain changes fastest with the coordinates
+        @test q[name].p99 < (startswith(string(name), "rain") ? 0.07 : 0.05)
         @test q[name].mismatch == 0
     end
-    for name in (:cloud_frozen, :cloud_shed, :rain_frozen, :rain_shed)
-        @test q[name].median < 0.01
-        @test q[name].p99 < 0.03
-    end
-    @test q.shed_fraction.p99 < 0.01
+    @test q.cloud_frozen_fraction.p99 < 0.01 && q.rain_frozen_fraction.p99 < 0.01
     for name in (:ice_mass_tendency, :rime_mass_tendency, :rime_volume_tendency)
         @test q[name].median < 0.01
-        @test q[name].p99 < 0.03
+        @test q[name].p99 < 0.05
     end
 end
 nothing

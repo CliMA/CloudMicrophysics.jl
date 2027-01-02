@@ -891,6 +891,7 @@ function test_p3_bulk_liquid_ice_collisions(FT)
     params = CMP.ParametersP3(FT)
     vel_params = CMP.Chen2022VelType(FT)
     aps = CMP.AirProperties(FT)
+    evap = CMP.EvaporationSB2006(CP.create_toml_dict(FT))
     tps = TDI.TD.Parameters.ThermodynamicsParameters(FT)
 
     (; T_freeze) = params
@@ -905,28 +906,101 @@ function test_p3_bulk_liquid_ice_collisions(FT)
     state = rimed_state(params, Lᵢ, Nᵢ, F_rim, ρ_rim)
     D̄ = exp(-state.dist.logλ)
 
-    @testset "maximum dry freezing rate" begin
-        # Below freezing, max freeze rate is non-zero (check against reference value)
-        Tₐ = T_freeze - 1 // 10
-        max_rate = P3.compute_max_freeze_rate(aps, tps, vel_params, state.particles, ρₐ, Tₐ)
-        @test max_rate(D̄) ≈ FT(9.599238631512519e-13) rtol = 2e-4
+    @testset "heat budget of the freezing" begin
+        budget(T) = P3.freezing_heat_budget(aps, tps, ρₐ, T)
+        # The maximum freezing rate of one particle, Eq. (A7) in Musil (1970), against a reference value
+        F_v = CO.ventilation_factor(
+            params.vent, aps, P3.ice_particle_terminal_velocity(vel_params, state.particles, ρₐ),
+        )
+        (; heat_loss, heat_release) = @inferred budget(T_freeze - 1 // 10)
+        @test heat_loss isa FT && heat_release isa FT
+        @test heat_loss / heat_release * D̄ * F_v(D̄) ≈ FT(9.599238631512519e-13) rtol = 2e-4
 
-        # At freezing, max freeze rate is zero
-        Tₐ = T_freeze
-        max_rate = P3.compute_max_freeze_rate(aps, tps, vel_params, state.particles, ρₐ, Tₐ)
-        @test iszero(max_rate(D̄))
+        # At and above freezing, the surface loses no heat
+        @test iszero(budget(T_freeze).heat_loss)
+        @test iszero(budget(T_freeze + 1 // 10).heat_loss)
 
-        # Above freezing, max freeze rate is zero
-        Tₐ = T_freeze + 1 // 10
-        max_rate = P3.compute_max_freeze_rate(aps, tps, vel_params, state.particles, ρₐ, Tₐ)
-        @test iszero(max_rate(D̄))
-
-        # Every collected droplet freezes where its warming absorbs the latent heat, ΔT ≥ L_f(T_freeze) / c_l
+        # The liquid releases no heat where its warming absorbs the latent heat, ΔT ≥ L_f(T_freeze) / c_l
         ΔT_all = TDI.Lf(tps, T_freeze) / TDI.cp_l(tps)
-        max_rate = P3.compute_max_freeze_rate(aps, tps, vel_params, state.particles, ρₐ, T_freeze - ΔT_all + 1)
-        @test 0 < max_rate(D̄) < floatmax(FT)
-        max_rate = P3.compute_max_freeze_rate(aps, tps, vel_params, state.particles, ρₐ, T_freeze - ΔT_all - 1)
-        @test max_rate(D̄) == floatmax(FT)
+        @test budget(T_freeze - ΔT_all + 1).heat_release > 0
+        @test iszero(budget(T_freeze - ΔT_all - 1).heat_release)
+    end
+
+    @testset "frozen fractions of the collected liquid" begin
+        fractions(
+            ∂ₜL_col_c,
+            ∂ₜL_col_r;
+            V_i = 10,
+            Ñ_i = 1e4,
+            V_drop = 4e-3,
+            Ñ_r = 1e3,
+            heat_loss = 2,
+            heat_release = 3e5,
+        ) =
+            P3.frozen_fractions(
+                FT.((∂ₜL_col_c, ∂ₜL_col_r, V_i, Ñ_i, V_drop, Ñ_r))...,
+                map(FT, (; heat_loss, heat_release)),
+            )
+        args = map(FT, (1e-6, 1e-6, 10, 1e4, 4e-3, 1e3))
+        heat = (; heat_loss = FT(2), heat_release = FT(3e5))
+        @test (@inferred P3.frozen_fractions(args..., heat)) isa @NamedTuple{cloud::FT, rain::FT}
+
+        # The limits of the heat budget, and no collected liquid
+        @test fractions(1e-6, 1e-6; heat_loss = 0) == (; cloud = 0, rain = 0)
+        @test fractions(1e-6, 1e-6; heat_release = 0) == (; cloud = 1, rain = 1)
+        @test fractions(0, 0) == (; cloud = 1, rain = 1)
+        @test fractions(0, 0; heat_loss = 0) == (; cloud = 0, rain = 0)
+        @test fractions(0, 0; V_i = 0, Ñ_i = 0, Ñ_r = 0) == (; cloud = 1, rain = 1)
+
+        # Cloud alone: the wetness is the collected mass over the freezing capacity of the ice
+        C_i = 10 * 2 / 3e5
+        for W in (1e-3, 0.3, 1, 1.7, 50)
+            @test fractions(W * C_i, 0).cloud ≈ (1 + W^4)^(-1 / 4) rtol = 8eps(FT)
+        end
+
+        # Cloud and rain together: the rain adds to the wetness for the cloud the mass that freezes on dry ice,
+        # and the capacity for the rain includes that of one drop for each ice particle
+        (C_r, c_r) = (1e3 * 4e-3 * 2 / 3e5, 4e-3 * 2 / 3e5)
+        for (∂ₜL_col_c, ∂ₜL_col_r) in ((C_i, C_r / 2), (C_i / 2, 3C_r), (3C_i, 10C_r))
+            W_c = (∂ₜL_col_c + ∂ₜL_col_r / (1 + ∂ₜL_col_r / C_r)) / C_i
+            W_r = ∂ₜL_col_c / C_i + ∂ₜL_col_r / (C_i + 1e4 * c_r)
+            f = fractions(∂ₜL_col_c, ∂ₜL_col_r)
+            @test f.cloud ≈ (1 + W_c^4)^(-1 / 4) rtol = 16eps(FT)
+            @test f.rain ≈ 1 / ((1 + W_r^4)^(1 / 4) + ∂ₜL_col_r / C_r) rtol = 16eps(FT)
+        end
+
+        # Equal drops in many crystals: a drop needs the time `1 / k` until ice touches it and the time `τ` to freeze
+        (Ñ_r, m, V_drop) = (1e3, 5e-7, 4e-3)  # drops of 1 mm
+        τ = m * 3e5 / (2 * V_drop)
+        for k in (1e-4, 1e-2, 1, 100)
+            rate = fractions(0, k * Ñ_r * m; V_i = 1e8, Ñ_i = 1e6, V_drop, Ñ_r).rain * k
+            @test rate ≈ 1 / (1 / k + τ) rtol = 1e-4
+        end
+
+        # Rain adds to the freezing rate, which stays below the freezing capacity of the ice and the drops
+        for ∂ₜL_col_c in (1e-7, 1e-5, 1e-3), V_i in (0.1, 10, 1e3), Ñ_i in (10, 1e4, 1e6)
+            frozen = map((0, 1e-8, 1e-6, 1e-4, 1e-2)) do ∂ₜL_col_r
+                f = fractions(∂ₜL_col_c, ∂ₜL_col_r; V_i, Ñ_i)
+                return f.cloud * ∂ₜL_col_c + f.rain * ∂ₜL_col_r
+            end
+            @test all(≥((1 - 8eps(FT)) * first(frozen)), frozen)
+            @test all(≤((V_i + 1e3 * 4e-3) * 2 / 3e5), frozen)
+        end
+
+        # Bounds and finite values over many orders of magnitude, with finite derivatives
+        for ∂ₜL_col_c in (0, 1e-20, 1e-9, 1e-3), ∂ₜL_col_r in (0, 1e-20, 1e-9, 1e-3), V_i in (1e-9, 1, 1e6),
+            Ñ_r in (1e-7, 1e4),
+            heat_loss in (0, 1e-6, 1), heat_release in (0, 1, 3e5)
+
+            f = fractions(∂ₜL_col_c, ∂ₜL_col_r; V_i, Ñ_r, heat_loss, heat_release)
+            @test 0 ≤ f.rain ≤ 1 && 0 ≤ f.cloud ≤ 1
+            x = FT[∂ₜL_col_c, ∂ₜL_col_r, V_i, 1e4, 4e-3, Ñ_r, heat_loss, heat_release]
+            rates(x) = begin
+                f = P3.frozen_fractions(x[1:6]..., (; heat_loss = x[7], heat_release = x[8]))
+                [f.cloud * x[1], f.rain * x[2]]
+            end
+            @test all(isfinite, FD.jacobian(rates, x))
+        end
     end
 
     @testset "local rime density" begin
@@ -954,24 +1028,22 @@ function test_p3_bulk_liquid_ice_collisions(FT)
         @test ρ_rim_local(12) == ρ_ice
     end
 
-    @testset "∫liquid_ice_collisions" begin
+    @testset "integrals over the liquid size distribution" begin
         # Test liquid_integrals function in isolation
         # Mock simple functions for analytical comparison
         ∂ₜV(Dᵢ, D) = Dᵢ * D  # Simple collision rate
         N′(D) = exp(-D)       # Simple size distribution
-        N′_c = N′_r = N′_i = N′  # Mock cloud, rain and ice size distributions
         m_l(D) = D^3         # Simple mass function
         ρ′_rim(Dᵢ, D) = 500     # Constant rime density
-        liq_bounds = ice_bounds = (FT(0), FT(1))
+        liq_bounds = (FT(0), FT(1))
         Dᵢ = FT(2.5)
-        cloud_integrals = P3.get_liquid_integrals(N′_c, ∂ₜV, m_l, ρ′_rim, liq_bounds, P3.GaussLegendre(FT, 12))
-        rain_integrals = P3.get_liquid_integrals(N′_r, ∂ₜV, m_l, ρ′_rim, liq_bounds, P3.GaussLegendre(FT, 12))
+        liquid_integrals = P3.get_liquid_integrals(N′, ∂ₜV, m_l, ρ′_rim, liq_bounds, P3.GaussLegendre(FT, 12))
 
         # Test with known analytical result, noting e.g. that:
         # ∫₀¹ Dᵢ * D * exp(-D) * D³ dD = ∫₀¹ D⁴ * exp(-D) dD = γ(5, 1) [lower incomplete gamma function]
         γ(a, x) = SF.gamma_inc(a, x)[1] * SF.gamma(a)
 
-        (∫∂ₜVn, ∫∂ₜVnm, ∫∂ₜVnm_ρ′) = cloud_integrals(Dᵢ)
+        (∫∂ₜVn, ∫∂ₜVnm, ∫∂ₜVnm_ρ′) = liquid_integrals(Dᵢ)
         @test all(x -> x isa FT, (∫∂ₜVn, ∫∂ₜVnm, ∫∂ₜVnm_ρ′))  # check type stability
         @test ∫∂ₜVn ≈ γ(2, 1) * Dᵢ rtol = 5e-5
         @test ∫∂ₜVnm ≈ γ(5, 1) * Dᵢ rtol = 1e-4
@@ -980,7 +1052,7 @@ function test_p3_bulk_liquid_ice_collisions(FT)
         # Test edge cases for liquid_integrals
 
         # Zero ice diameter
-        result = cloud_integrals(FT(0))
+        result = liquid_integrals(FT(0))
         @test all(iszero, result)
 
         # Zero liquid content (N′(D) = 0)
@@ -988,57 +1060,6 @@ function test_p3_bulk_liquid_ice_collisions(FT)
         integrals_n0 = P3.get_liquid_integrals(N′_zero, ∂ₜV, m_l, ρ′_rim, liq_bounds, P3.GaussLegendre(FT, 12))
         result = integrals_n0(Dᵢ)
         @test all(iszero, result)
-
-        # Test the full ∫liquid_ice_collisions function
-        # Mock functions
-        ∂ₜM_max(Dᵢ) = oftype(Dᵢ, 0.04)  # Small max freeze rate
-        rates = P3.∫liquid_ice_collisions(
-            N′_i, ∂ₜM_max, cloud_integrals, rain_integrals, ice_bounds, P3.GaussLegendre(FT, 12),
-        )
-        @test all(x -> x isa FT, rates)  # check type stability
-        @test all(>(0), rates)  # check positivity
-
-        QCFRZ, QCSHD, NCCOL, QRFRZ, QRSHD, NRCOL, ∫M_col, BCCOL, BRCOL = rates
-
-        # Mass conservation: QCFRZ + QCSHD + QRFRZ + QRSHD ≈ ∫M_col
-        @test QCFRZ + QCSHD + QRFRZ + QRSHD ≈ ∫M_col
-
-
-        # Since we specified identical size distributions, we expect:
-        @test QCFRZ == QRFRZ
-        @test QCSHD == QRSHD
-        @test NCCOL == NRCOL
-        @test BCCOL == BRCOL
-
-        # Test edge cases for full collision integration
-
-        # Zero ice content
-        N′_i_zero(Dᵢ) = zero(Dᵢ)
-        rates = P3.∫liquid_ice_collisions(
-            N′_i_zero, ∂ₜM_max, cloud_integrals, rain_integrals, ice_bounds, P3.GaussLegendre(FT, 12),
-        )
-        @test all(iszero, rates)
-
-        # Zero liquid content
-        N′_zero = Returns(FT(0))
-        zero_liq_integrals =
-            P3.get_liquid_integrals(N′_zero, ∂ₜV, m_l, ρ′_rim, liq_bounds, P3.GaussLegendre(FT, 12))
-        rates = P3.∫liquid_ice_collisions(
-            N′_i, ∂ₜM_max, zero_liq_integrals, zero_liq_integrals, ice_bounds, P3.GaussLegendre(FT, 12),
-        )
-        @test all(iszero, rates)
-
-        # No freezing (above freezing temperature)
-        ∂ₜM_max_zero(Dᵢ) = zero(Dᵢ)
-        rates = P3.∫liquid_ice_collisions(
-            N′_i, ∂ₜM_max_zero, cloud_integrals, rain_integrals, ice_bounds, P3.GaussLegendre(FT, 12),
-        )
-        QCFRZ, QCSHD, NCCOL, QRFRZ, QRSHD, NRCOL, ∫M_col, BCCOL, BRCOL = rates
-        @test QCFRZ == 0  # No cloud freezing
-        @test QRFRZ == 0  # No rain freezing
-        @test QCSHD > 0  # All cloud particles should shed
-        @test QRSHD > 0  # All rain particles should freeze
-        @test QCSHD + QRSHD == ∫M_col  # All collisions should result shedding
     end
 
     @testset "Bulk liquid-ice collisions" begin
@@ -1057,116 +1078,193 @@ function test_p3_bulk_liquid_ice_collisions(FT)
         N_r = FT(1e6)   # 1 million raindrops per m³
         T = T_freeze - FT(5)  # 5K below freezing
 
-        # Test the high-level interface
-        rates = P3.∫liquid_ice_collisions(
-            SD.SizeDistribution(psd_c, (; L = L_c, N = N_c)),
-            SD.SizeDistribution(psd_r, (; L = L_r, N = N_r)),
-            aps,
-            tps,
-            vel_params,
-            state,
-            ρₐ,
-            T,
-        )
-        @test eltype(rates) == FT  # check type stability
-
-        QCFRZ, QCSHD, NCCOL, QRFRZ, QRSHD, NRCOL, ∫M_col, BCCOL, BRCOL = rates
-
-        # Basic sanity checks
-        @test all(rates .>= 0)
-        @test QCFRZ + QCSHD + QRFRZ + QRSHD ≈ ∫M_col
+        (d_c, d_r) =
+            (SD.SizeDistribution(psd_c, (; L = L_c, N = N_c)), SD.SizeDistribution(psd_r, (; L = L_r, N = N_r)))
+        (; cloud, rain) = @inferred P3.collected_liquid(d_c, d_r, vel_params, state, ρₐ, T)
+        @test all(x -> x isa FT, (cloud..., rain...))
 
         # Smoke tests, aka: Check that rates don't change with new commits.
         # `rtol = 5e-4` admits both Float32 and Float64 against these (Float64)
         # reference values.
-        @test QCFRZ ≈ 4.883015651972645e-7 rtol = 5e-4
-        @test QCSHD == 0
-        @test NCCOL ≈ 50580.59737206328 rtol = 5e-4
-        @test QRFRZ ≈ 1.0533779691463757e-6 rtol = 5e-4
-        @test QRSHD == 0
-        @test NRCOL ≈ 360.65728175353263 rtol = 5e-4
-        @test ∫M_col ≈ 1.5416795343436405e-6 rtol = 5e-4
-        @test BCCOL ≈ 2.977689725390471e-9 rtol = 5e-4
-        @test BRCOL ≈ 1.3434763598187479e-9 rtol = 5e-4
+        @test cloud.∂ₜN_col ≈ 50580.59737206328 rtol = 5e-4
+        @test cloud.∂ₜL_col ≈ 4.883015651972645e-7 rtol = 5e-4
+        @test cloud.∂ₜB_col ≈ 2.977689725390471e-9 rtol = 5e-4
+        @test rain.∂ₜN_col ≈ 360.65728175353263 rtol = 5e-4
+        @test rain.∂ₜL_col ≈ 1.0533779691463757e-6 rtol = 5e-4
+        @test rain.∂ₜB_col ≈ 1.3434763598187479e-9 rtol = 5e-4
 
         ### Test the bulk source function
-        rates = P3.bulk_liquid_ice_collision_sources(
-            psd_c, psd_r, aps, tps, vel_params, state, L_c, N_c, L_r, N_r, ρₐ, T,
+        sources(T; state = state, liquid = (L_c, N_c, L_r, N_r)) =
+            P3.bulk_liquid_ice_collision_sources(psd_c, psd_r, evap, aps, tps, vel_params, state, liquid..., ρₐ, T)
+        s = @inferred P3.bulk_liquid_ice_collision_sources(
+            psd_c, psd_r, evap, aps, tps, vel_params, state, L_c, N_c, L_r, N_r, ρₐ, T,
         )
-        @test eltype(rates) == FT  # check type stability
-        # the mean mass of the rain is below m_min, and no drops are shed:
+        @test eltype(s) == FT  # check type stability
+        f_c, f_r = s.∂ₜB_rim_riming_c / cloud.∂ₜB_col, s.∂ₜB_rim_riming_r / rain.∂ₜB_col  # the frozen fractions
+        @test 0 < f_r < f_c ≤ 1
+        # The parts by donor sum to the bulk rates
+        @test s.∂ₜL_c_riming ≈ -f_c * cloud.∂ₜL_col
+        @test s.∂ₜL_r_riming ≈ -f_r * rain.∂ₜL_col
+        @test s.∂ₜL_ice ≈ -s.∂ₜL_c_riming - s.∂ₜL_r_riming
+        @test s.∂ₜL_r ≈ s.∂ₜL_r_riming + s.∂ₜL_r_shedding
+        @test s.∂ₜL_rim ≈ s.∂ₜL_ice + s.∂ₜL_rim_densification
+        @test s.∂ₜB_rim ≈ s.∂ₜB_rim_riming_c + s.∂ₜB_rim_riming_r + s.∂ₜB_rim_densification
+        # The ice collects cloud droplets, and freezes or sheds them
+        @test s.∂ₜL_c ≈ -cloud.∂ₜL_col
+        @test s.∂ₜN_c ≈ -cloud.∂ₜN_col * N_c / d_c.Ñ
+        # The mass of the three species is conserved
+        @test s.∂ₜL_c + s.∂ₜL_r ≈ -s.∂ₜL_ice
+        # The drops shed from the cloud water have 1 mm.
+        # The mean mass of the rain is below m_min:
         # the loss of drops of the bounded distribution applies to the drops of the state
-        Ñ_r = SD.SizeDistribution(psd_r, (; L = L_r, N = N_r)).Ñ
-        @test !isapprox(N_r / Ñ_r, 1; rtol = 0.1)
-        @test rates.∂ₜN_r ≈ -NRCOL * N_r / Ñ_r rtol = 5e-4
-        @test rates.∂ₜN_c ≈ -NCCOL * N_c / SD.SizeDistribution(psd_c, (; L = L_c, N = N_c)).Ñ rtol = 5e-4
+        @test s.∂ₜN_r_shedding ≈ (1 - f_c) * cloud.∂ₜL_col / SD.particle_mass(psd_r.particle, FT(1e-3)) rtol = 1e-3
+        @test !isapprox(N_r / d_r.Ñ, 1; rtol = 0.1)
+        @test s.∂ₜN_r_riming ≈ -f_r * rain.∂ₜN_col * N_r / d_r.Ñ
+        @test s.∂ₜN_r ≈ s.∂ₜN_r_riming + s.∂ₜN_r_shedding
+        # A caller can pass the ventilation integral of the ice
+        V_i = P3.ice_ventilation_integral(vel_params, aps, state, ρₐ)
+        @test s == P3.bulk_liquid_ice_collision_sources(
+            psd_c, psd_r, evap, aps, tps, vel_params, state, L_c, N_c, L_r, N_r, ρₐ, T, V_i,
+        )
+
+        # Without cloud water, the rain loses mass and number in the same proportion of the collected drops
+        no_cloud(T) = sources(T; liquid = (FT(0), FT(0), L_r, N_r))
+        s = no_cloud(T)
+        @test s.∂ₜN_r_shedding == s.∂ₜN_c == s.∂ₜL_c == 0
+        @test s.∂ₜN_r * d_r.Ñ / N_r / rain.∂ₜN_col ≈ s.∂ₜL_r / rain.∂ₜL_col
+
+        # Close to the freezing temperature, the frozen mass is proportional to the temperature difference.
+        # Above it, the rain stays unchanged and the cloud water becomes drops of 1 mm.
+        (s₁, s₂) = (sources(T_freeze - FT(1 / 1024)), sources(T_freeze - FT(1 / 2048)))
+        @test 0 < s₂.∂ₜL_ice < 0.02 * (cloud.∂ₜL_col + rain.∂ₜL_col)
+        @test s₁.∂ₜL_ice ≈ 2 * s₂.∂ₜL_ice rtol = 0.02
+        for T_warm in (T_freeze, T_freeze + 1)
+            s = sources(T_warm)
+            @test s.∂ₜL_ice == s.∂ₜL_rim == s.∂ₜB_rim == 0
+            @test s.∂ₜL_r == -s.∂ₜL_c && s.∂ₜN_r == s.∂ₜN_r_shedding > 0
+            @test no_cloud(T_warm).∂ₜL_r == 0 && no_cloud(T_warm).∂ₜN_r == 0
+        end
+
+        # Everything freezes where the warming of the liquid absorbs its latent heat
+        s = sources(T_freeze - 85)
+        cold = P3.collected_liquid(d_c, d_r, vel_params, state, ρₐ, T_freeze - 85)
+        @test s.∂ₜL_ice == cold.cloud.∂ₜL_col + cold.rain.∂ₜL_col && s.∂ₜN_r_shedding == s.∂ₜL_rim_densification == 0
+        @test s.∂ₜN_r ≈ -cold.rain.∂ₜN_col * N_r / d_r.Ñ
+
+        # Without ice, nothing is collected
+        no_ice = rimed_state(params, FT(0), FT(0), FT(0), ρ_rim)
+        @test all(iszero, sources(T; state = no_ice)) && all(iszero, sources(T_freeze + 1; state = no_ice))
     end
 
     # The reference integrates the outer integral adaptively over the same subintervals
-    @testset "freeze/shed partition matches an adaptive reference" begin
-        toml_dict = CP.create_toml_dict(Float64)
-        psd_c = CMP.ParticleCategory(CMP.CloudLiquid, toml_dict)
-        psd_r = CMP.ParticleCategory(CMP.Rain, toml_dict)
-        L_c, N_c, L_r, N_r = 1e-3, 1e8, 3e-4, 1e4
-        params64 = CMP.ParametersP3(Float64)
-        vel64 = CMP.Chen2022VelType(Float64)
-        aps64 = CMP.AirProperties(Float64)
-        tps64 = TDI.TD.Parameters.ThermodynamicsParameters(Float64)
-        ρₐ64 = 1.2
-        T = params64.T_freeze - 5
-        st = rimed_state(params64, 1e-4 * ρₐ64, 2e5 * ρₐ64, 0.8, 800.0)
-        (; particles, dist) = st
-        m_l(D) = SD.particle_mass(psd_c.particle, D)
-
-        ∂ₜV = P3.volumetric_collision_rate_integrand(vel64, particles, ρₐ64)
-        ρ′_rim = P3.compute_local_rime_density(vel64, particles, ρₐ64, T)
-        ∂ₜM_max = P3.compute_max_freeze_rate(aps64, tps64, vel64, particles, ρₐ64, T)
-        N′_i = SD.size_distribution(dist)
-        p = 1e-5
-        bounds_c = SD.diameter_bounds(SD.SizeDistribution(psd_c, (; L = L_c, N = N_c)), p)
-        bounds_r = SD.diameter_bounds(SD.SizeDistribution(psd_r, (; L = L_r, N = N_r)), p)
-        quad64 = P3.GaussLegendre(Float64, 32)
-        N′_c = SD.size_distribution(SD.SizeDistribution(psd_c, (; L = L_c, N = N_c)))
-        N′_r = SD.size_distribution(SD.SizeDistribution(psd_r, (; L = L_r, N = N_r)))
-        cloud = P3.get_liquid_integrals(N′_c, ∂ₜV, m_l, ρ′_rim, bounds_c, quad64)
-        rain = P3.get_liquid_integrals(N′_r, ∂ₜV, m_l, ρ′_rim, bounds_r, quad64)
-        function partition(Dᵢ)
-            (N_c_col, M_c_col, B_c_col) = cloud(Dᵢ)
-            (N_r_col, M_r_col, B_r_col) = rain(Dᵢ)
-            M_col = M_c_col + M_r_col
-            f_frz = min(M_col, ∂ₜM_max(Dᵢ)) / M_col
-            N′ = N′_i(Dᵢ)
-            return P3.SA.SVector(
-                N′ * M_c_col * f_frz, N′ * M_c_col * (1 - f_frz), N′ * N_c_col,
-                N′ * M_r_col * f_frz, N′ * M_r_col * (1 - f_frz), N′ * N_r_col,
-                N′ * M_col, N′ * B_c_col * f_frz, N′ * B_r_col * f_frz,
+    @testset "collected liquid matches an adaptive reference" begin
+        # The arguments of the collisions in the float type `F`, with the ice integrals by quadrature of the order `order`
+        function collisions(F, order)
+            toml_dict = CP.create_toml_dict(F)
+            (cloud, rain) = map(c -> CMP.ParticleCategory(c, toml_dict), (CMP.CloudLiquid, CMP.Rain))
+            state =
+                rimed_state(CMP.ParametersP3(F), F(1.2e-4), F(2.4e5), F(0.8), F(800); quad = P3.GaussLegendre(F, order))
+            return (
+                SD.SizeDistribution(cloud, (; L = F(1e-3), N = F(1e8))),
+                SD.SizeDistribution(rain, (; L = F(3e-4), N = F(1e4))),
+                CMP.Chen2022VelType(F), state, F(1.2), state.particles.params.T_freeze - 5,
             )
         end
-        ice_bounds = P3.velocity_integral_bounds(particles, dist, ∂ₜV.v_i; p)
-        D_lo, D_hi = first(ice_bounds), last(ice_bounds)
-        D_wet = P3.wet_growth_onset_diameters(cloud, rain, ∂ₜM_max, D_lo, D_hi)
-        @test all(D -> D_lo ≤ D ≤ D_hi, D_wet)
-        breakpoints = sort(unique([ice_bounds..., D_wet...]))
-        reference, _ = QGK.quadgk(partition, breakpoints...; rtol = 1e-8)
-        @test reference[2] + reference[5] > 0  # wet growth sheds liquid
+        (d_c, d_r, vel64, st, ρₐ64, T) = collisions(Float64, 32)
+        ∂ₜV = P3.volumetric_collision_rate_integrand(vel64, st.particles, ρₐ64)
+        ρ′_rim = P3.compute_local_rime_density(vel64, st.particles, ρₐ64, T)
+        N′_i = SD.size_distribution(st.dist)
+        ice_bounds = P3.velocity_integral_bounds(st.particles, st.dist, ∂ₜV.v_i; p = 1e-5)
+        rates = P3.collected_liquid(collisions(FT, 16)...)
+        for (d, species) in ((d_c, rates.cloud), (d_r, rates.rain))
+            m_l(D) = SD.particle_mass(d.particle, D)
+            liquid_integrals = P3.get_liquid_integrals(
+                SD.size_distribution(d), ∂ₜV, m_l, ρ′_rim, SD.diameter_bounds(d, 1e-5), st.integration,
+            )
+            (∂ₜN_col, ∂ₜL_col, ∂ₜB_col) = QGK.quadgk(D -> N′_i(D) * liquid_integrals(D), ice_bounds...; rtol = 1e-8)[1]
+            @test species.∂ₜN_col ≈ ∂ₜN_col rtol = 1e-3
+            @test species.∂ₜL_col ≈ ∂ₜL_col rtol = 1e-3
+            @test species.∂ₜB_col ≈ ∂ₜB_col rtol = 1e-3
+        end
+    end
 
-        state_FT =
-            rimed_state(params, FT(1e-4 * ρₐ64), FT(2e5 * ρₐ64), FT(0.8), FT(800); quad = P3.GaussLegendre(FT, 16))
-        rates = P3.∫liquid_ice_collisions(
-            SD.SizeDistribution(
-                CMP.ParticleCategory(CMP.CloudLiquid, FT),
-                (; L = FT(L_c), N = FT(N_c)),
-            ),
-            SD.SizeDistribution(CMP.ParticleCategory(CMP.Rain, FT), (; L = FT(L_r), N = FT(N_r))),
-            aps,
-            tps,
-            vel_params,
-            state_FT,
-            FT(ρₐ64),
-            FT(T),
-        )
-        for i in 1:9
-            @test rates[i] ≈ reference[i] rtol = 1e-3
+    # The limit of Musil (1970) applied to each diameter:
+    # a hailstone freezes at most `c(D) = heat_loss / heat_release D F_v(D)` of the cloud water `u(D)` that it collects.
+    # All hailstones start to shed at a similar amount of cloud water,
+    # so their limit has a sharper transition than the smooth minimum.
+    @testset "frozen cloud water on hail matches the limit of each diameter" begin
+        psd_c = CMP.ParticleCategory(CMP.CloudLiquid, FT)
+        psd_r = CMP.ParticleCategory(CMP.Rain, FT)
+        T = T_freeze - FT(10)
+        hail = rimed_state(params, FT(2e-3), FT(100), FT(0.99), FT(850))
+        v_i = P3.ice_particle_terminal_velocity(vel_params, hail.particles, ρₐ)
+        F_v = CO.ventilation_factor(params.vent, aps, v_i)
+        (; heat_loss, heat_release) = P3.freezing_heat_budget(aps, tps, ρₐ, T)
+        N′_i = SD.size_distribution(hail.dist)
+        ice_bounds = P3.velocity_integral_bounds(hail.particles, hail.dist, v_i; p = FT(1e-6))
+        fractions = map(FT[2.5e-4, 5e-4, 1e-3, 2e-3, 4e-3, 8e-3, 1.6e-2]) do L_c
+            d_c = SD.SizeDistribution(psd_c, (; L = L_c, N = FT(1e8)))
+            u = let ∂ₜV = P3.volumetric_collision_rate_integrand(vel_params, hail.particles, ρₐ)
+                integrals = P3.get_liquid_integrals(
+                    SD.size_distribution(d_c), ∂ₜV, D -> SD.particle_mass(psd_c.particle, D),
+                    P3.compute_local_rime_density(vel_params, hail.particles, ρₐ, T),
+                    SD.diameter_bounds(d_c, FT(1e-5)),
+                    P3.GaussLegendre(FT, 12),
+                )
+                D -> integrals(D)[2]
+            end
+            c(D) = heat_loss / heat_release * D * F_v(D)
+            ∫(g) = QGK.quadgk(D -> N′_i(D) * g(D), ice_bounds...; rtol = 1e-4)[1]
+            by_diameter = ∫(D -> min(u(D), c(D))) / ∫(u)
+            s = P3.bulk_liquid_ice_collision_sources(
+                psd_c, psd_r, evap, aps, tps, vel_params, hail, L_c, FT(1e8), FT(0), FT(0), ρₐ, T,
+            )
+            bulk = s.∂ₜL_c_riming / s.∂ₜL_c
+            @test bulk ≈ by_diameter atol = 0.1
+            bulk
+        end
+        @test fractions[1] > 0.9 && fractions[end] < 0.5  # from dry to wet growth
+    end
+
+    # The ventilation integrals of the ice and of the drops of the bounded rain distribution give the freezing capacities
+    @testset "frozen liquid matches the heat budgets of the ice and of the raindrops" begin
+        toml_dict = CP.create_toml_dict(FT)
+        psd_c = CMP.ParticleCategory(CMP.CloudLiquid, toml_dict)
+        psd_r = CMP.ParticleCategory(CMP.Rain, toml_dict)
+        T = T_freeze - FT(3)
+        (L_c, N_c, L_r) = (FT(5e-4), FT(1e8), FT(1e-3))
+        d_c = SD.SizeDistribution(psd_c, (; L = L_c, N = N_c))
+        (; heat_loss, heat_release) = P3.freezing_heat_budget(aps, tps, ρₐ, T)
+        # The fall speed of the rain evaporation, a power law of the drop mass
+        v_r(D) = evap.α * SD.particle_mass(psd_r.particle, D)^evap.β * sqrt(evap.ρ0 / ρₐ)
+        F_r = CO.ventilation_factor((; aᵥ = evap.av, bᵥ = evap.bv), aps, v_r)
+        ∫(g, bounds) = QGK.quadgk(g, bounds...; rtol = 1e-4)[1]
+        # The mean mass of the rain lies above or below its limits, so its size distribution has another number
+        for (L_ice, N_ice, N_r) in ((1e-3, 3e3, 20), (1e-3, 3e3, 1e7), (2e-4, 5e4, 20))
+            st = rimed_state(params, FT(L_ice), FT(N_ice), FT(0.5), FT(400))
+            d_r = SD.SizeDistribution(psd_r, (; L = L_r, N = FT(N_r)))
+            @test !isapprox(d_r.Ñ, d_r.N; rtol = 0.5)
+            v_i = P3.ice_particle_terminal_velocity(vel_params, st.particles, ρₐ)
+            F_i = CO.ventilation_factor(params.vent, aps, v_i)
+            (N′_i, N′_r, D̄_r) = (SD.size_distribution(st.dist), SD.size_distribution(d_r), 1 / SD.slope(d_r))
+            ice_bounds = P3.velocity_integral_bounds(st.particles, st.dist, v_i; p = FT(1e-6))
+            C_i = heat_loss / heat_release * ∫(D -> D * F_i(D) * N′_i(D), ice_bounds)
+            C_r = heat_loss / heat_release * ∫(D -> D * F_r(D) * N′_r(D), (0, D̄_r, 5D̄_r, 30D̄_r))
+
+            (; cloud, rain) = P3.collected_liquid(d_c, d_r, vel_params, st, ρₐ, T)
+            at_least_one(W) = (1 + W^4)^(1 / 4)
+            f_c = 1 / at_least_one((cloud.∂ₜL_col + rain.∂ₜL_col / (1 + rain.∂ₜL_col / C_r)) / C_i)
+            f_r =
+                1 / (
+                    at_least_one(cloud.∂ₜL_col / C_i + rain.∂ₜL_col / (C_i + FT(N_ice) * C_r / d_r.Ñ)) +
+                    rain.∂ₜL_col / C_r
+                )
+            s = P3.bulk_liquid_ice_collision_sources(
+                psd_c, psd_r, evap, aps, tps, vel_params, st, L_c, N_c, L_r, FT(N_r), ρₐ, T,
+            )
+            @test s.∂ₜL_c_riming ≈ -f_c * cloud.∂ₜL_col rtol = 0.01
+            @test s.∂ₜL_r_riming ≈ -f_r * rain.∂ₜL_col rtol = 0.01
+            @test s.∂ₜN_r_riming ≈ -f_r * rain.∂ₜN_col * FT(N_r) / d_r.Ñ rtol = 0.01
         end
     end
 
@@ -1175,92 +1273,63 @@ function test_p3_bulk_liquid_ice_collisions(FT)
         toml_dict = CP.create_toml_dict(FT)
         psd_c = CMP.ParticleCategory(CMP.CloudLiquid, toml_dict)
         psd_r = CMP.ParticleCategory(CMP.Rain, toml_dict)
-        L_c, N_c, L_r, N_r = FT(1e-3), FT(1e8), FT(3e-4), FT(1e4)
-        T = T_freeze - FT(5)
-        ρ_i = params.ρ_i
-        L_rim = Lᵢ * F_rim
+        # Graupel in much cloud water
+        L_ice, N_ice = FT(1e-3), FT(300)
+        L_c, N_c, L_r, N_r = FT(3e-3), FT(1e8), FT(3e-4), FT(1e4)
+        T = T_freeze - FT(3)
+        (; ρ_i, τ_wet) = params
+        L_rim = L_ice * F_rim
 
         # The state `st` with the prognostic rime volume `B`
         with_ρb_rim(st, B) = P3.P3State(st.particles, st.integration, st.ρq_ice, st.ρn_ice, B, st.dist)
-        collide(st, B) = P3.bulk_liquid_ice_collision_sources(
-            psd_c, psd_r, aps, tps, vel_params, with_ρb_rim(st, B), L_c, N_c, L_r, N_r, ρₐ, T,
+        collide(st, B; T = T) = P3.bulk_liquid_ice_collision_sources(
+            psd_c, psd_r, evap, aps, tps, vel_params, with_ρb_rim(st, B), L_c, N_c, L_r, N_r, ρₐ, T,
         )
         # The rime volume implied by the state's clamped rime density
         recon_B((; ρq_ice, particles)) = particles.ρ_rim > 0 ? ρq_ice * particles.F_rim / particles.ρ_rim : zero(FT)
-        # The collision integrals, to separate QIWET and BIWET from the totals
-        integrals(st) = P3.∫liquid_ice_collisions(
-            SD.SizeDistribution(psd_c, (; L = L_c, N = N_c)),
-            SD.SizeDistribution(psd_r, (; L = L_r, N = N_r)),
-            aps,
-            tps,
-            vel_params,
-            st,
-            ρₐ,
-            T,
-        )
 
-        st = rimed_state(params, Lᵢ, Nᵢ, F_rim, ρ_rim)
-        r = integrals(st)
-        f_shd = (r[2] + r[5]) / r[7]
-        @test 0 < f_shd <= 1
-
+        st = rimed_state(params, L_ice, N_ice, F_rim, ρ_rim)
         # On a consistent state the two volumes agree
         @test st.particles.ρ_rim ≈ ρ_rim rtol = 8 * eps(FT)
         @test all(Tuple(collide(st, L_rim / ρ_rim)) .=== Tuple(collide(st, recon_B(st))))
 
+        # The densification acts in proportion to the wet growth, the part of the cloud water that does not freeze
+        sources = collide(st, L_rim / ρ_rim)
+        f_wet = 1 - sources.∂ₜL_c_riming / sources.∂ₜL_c
+        @test 0.01 < f_wet < 1
+        @test sources.∂ₜL_rim_densification ≈ f_wet * L_ice * (1 - F_rim) / τ_wet rtol = 1e-3
+        @test sources.∂ₜB_rim_densification ≈ f_wet * (L_ice / ρ_i - L_rim / ρ_rim) / τ_wet rtol = 1e-3
+
         # Above solid ice, the prognostic volume is smaller, so the increment's density is below ρ_i
         recon_B_rims = FT[]
-        prog_BIWETs = FT[]
+        ∂ₜB_rims = FT[]
         for δ in FT[1e-3, 2e-2]
             B_hard = L_rim / (ρ_i * (1 + δ))
-            st_h = P3.P3State(params, P3.GaussLegendre(FT, 12), Lᵢ, Nᵢ, L_rim, B_hard)
+            st_h = P3.P3State(params, P3.GaussLegendre(FT, 12), L_ice, N_ice, L_rim, B_hard)
             @test st_h.ρb_rim == B_hard
             @test st_h.particles.ρ_rim ≈ ρ_i rtol = 8 * eps(FT)
-            r_h = integrals(st_h)
-            QCFRZ, QRFRZ, BCCOL, BRCOL = r_h[1], r_h[4], r_h[8], r_h[9]
 
             prog = collide(st_h, B_hard)
             recon = collide(st_h, recon_B(st_h))
             @test prog.∂ₜB_rim > recon.∂ₜB_rim
             @test prog.∂ₜL_rim == recon.∂ₜL_rim
 
-            QIWET = prog.∂ₜL_rim - (QCFRZ + QRFRZ)
-            BIWET_p = prog.∂ₜB_rim - (BCCOL + BRCOL)
-            BIWET_r = recon.∂ₜB_rim - (BCCOL + BRCOL)
-            @test QIWET > 0 && BIWET_p > 0 && BIWET_r > 0
-            @test QIWET / BIWET_r ≈ ρ_i rtol = 1e-3
-            @test QIWET / BIWET_p ≈ ρ_i * (1 - F_rim) / (1 - F_rim / (1 + δ)) rtol = 1e-3
+            (∂ₜL, ∂ₜB_p, ∂ₜB_r) = (prog.∂ₜL_rim_densification, prog.∂ₜB_rim_densification, recon.∂ₜB_rim_densification)
+            @test ∂ₜL > 0 && ∂ₜB_p > 0 && ∂ₜB_r > 0
+            @test ∂ₜL / ∂ₜB_r ≈ ρ_i rtol = 1e-3
+            @test ∂ₜL / ∂ₜB_p ≈ ρ_i * (1 - F_rim) / (1 - F_rim / (1 + δ)) rtol = 1e-3
             push!(recon_B_rims, recon.∂ₜB_rim)
-            push!(prog_BIWETs, prog.∂ₜB_rim)
+            push!(∂ₜB_rims, prog.∂ₜB_rim)
         end
-        # Densification needs freezing, so it vanishes at and above the freezing temperature
-        warm = P3.bulk_liquid_ice_collision_sources(
-            psd_c, psd_r, aps, tps, vel_params, st, L_c, N_c, L_r, N_r, ρₐ, T_freeze + FT(1),
-        )
-        @test warm.∂ₜL_rim == 0 && warm.∂ₜB_rim == 0
-        # Shed cloud water becomes drops of 1 mm. The collected rain that wet growth sheds does as well,
-        # and above freezing it returns unchanged.
-        d_c = SD.SizeDistribution(psd_c, (; L = L_c, N = N_c))
-        d_r = SD.SizeDistribution(psd_r, (; L = L_r, N = N_r))
-        for T_i in (T, T_freeze + FT(1))
-            (_, QCSHD, _, _, QRSHD, NRCOL, _, _, _) =
-                P3.∫liquid_ice_collisions(d_c, d_r, aps, tps, vel_params, st, ρₐ, T_i)
-            @test QCSHD > 0 && QRSHD > 0 && NRCOL > 0
-            (shed, lost) = T_i < T_freeze ? (QCSHD + QRSHD, NRCOL * SD.number_ratio(d_r)) : (QCSHD, zero(FT))
-            sources = P3.bulk_liquid_ice_collision_sources(
-                psd_c, psd_r, aps, tps, vel_params, st, L_c, N_c, L_r, N_r, ρₐ, T_i,
-            )
-            @test sources.∂ₜN_r ≈ shed / SD.particle_mass(psd_r.particle, FT(1e-3)) - lost rtol = 1e-3
-        end
-        # Without cloud water, collisions above freezing leave the rain as it is
-        no_cloud = P3.bulk_liquid_ice_collision_sources(
-            psd_c, psd_r, aps, tps, vel_params, st, FT(0), FT(0), L_r, N_r, ρₐ, T_freeze + FT(1),
-        )
-        @test no_cloud.∂ₜq_r == 0 && no_cloud.∂ₜN_r == 0
-
         # The same clamped density with different prognostic volumes densifies differently
         @test recon_B_rims[1] ≈ recon_B_rims[2] rtol = 1e-3
-        @test prog_BIWETs[1] != prog_BIWETs[2]
+        @test ∂ₜB_rims[1] != ∂ₜB_rims[2]
+
+        # Densification needs freezing, so it vanishes at and above the freezing temperature
+        for T_warm in (T_freeze, T_freeze + 1)
+            warm = collide(st, L_rim / ρ_rim; T = T_warm)
+            @test warm.∂ₜL_rim_densification == warm.∂ₜB_rim_densification == 0
+        end
     end
 end
 

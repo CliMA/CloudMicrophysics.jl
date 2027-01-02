@@ -599,6 +599,20 @@ such as `Inf` for a bound with nothing to constrain it.
 end
 
 """
+    smooth_maximum(a, b)
+
+Return `(a⁴ + b⁴)^(1/4)` for nonnegative `a` and `b`, a smooth form of `max(a, b)`.
+
+It is at least `max(a, b)`, and exceeds it by at most 19 percent, where `a = b`.
+"""
+@inline function smooth_maximum(a, b)
+    (a, b) = promote(a, b)  # both branches of `ifelse` have one type
+    (larger, smaller) = (ifelse(a < b, b, a), ifelse(a < b, a, b))
+    r = guarded_quotient(smaller, larger)  # at most one, so that its power does not overflow
+    return larger * sqrt(sqrt(1 + (r^2)^2))
+end
+
+"""
     nearest_admissible_b(q, b_trial, ρ_min, ρ_max)
     nearest_admissible_b(q, b_trial, (ρ_min, ρ_max))
 

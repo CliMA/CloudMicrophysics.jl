@@ -79,6 +79,27 @@ end
     end
 end
 
+@testset "smooth_maximum" begin
+    for FT in (Float32, Float64)
+        @test UT.smooth_maximum(FT(0), FT(0)) == 0
+        @test UT.smooth_maximum(FT(3), FT(0)) == UT.smooth_maximum(FT(0), FT(3)) == 3
+        @test UT.smooth_maximum(FT(2), FT(2)) ≈ 2 * 2^(1 / 4)
+        # the powers do not overflow or underflow
+        for scale in (floatmin(FT), sqrt(floatmax(FT)), floatmax(FT) / 4)
+            @test UT.smooth_maximum(2scale, scale) ≈ scale * FT(17)^(1 / 4)
+        end
+        # the derivative is continuous where the larger argument changes
+        for X in (0.1, prevfloat(FT(1)), 1, nextfloat(FT(1)), 10)
+            ∂f = FD.derivative(b -> UT.smooth_maximum(FT(2), b), FT(2X))
+            @test ∂f ≈ X^3 * (1 + X^4)^(-3 / 4) rtol = 16eps(FT)
+        end
+        # with a `Dual` in either argument, the result is a `Dual` and its type is inferred
+        for (a, b) in ((FT(1), FD.Dual(FT(2), FT(1))), (FD.Dual(FT(1), FT(1)), FT(2)))
+            @test (@inferred UT.smooth_maximum(a, b)) isa FD.Dual
+        end
+    end
+end
+
 @testset "guarded_quotient" begin
     for FT in (Float64, Float32)
         # A `Dual` whose value is zero and whose partials are not: the value decides
