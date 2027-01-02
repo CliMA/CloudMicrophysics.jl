@@ -303,8 +303,10 @@ a primal value, so `logλ` is constant under differentiation with respect to the
 - `ρq_ice`: The ice mass concentration [kg/m³]
 - `ρn_ice`: The ice number concentration [1/m³], bounded by [`bounded_ice_number`](@ref)
 
-The search bounds are [`logλ_bounds`](@ref). Without ice mass, the result is the upper bound, the
-smallest particles. With mass but without number, it is the lower bound, the largest particles.
+The search bounds are [`logλ_bounds`](@ref).
+
+- Ice mass below `ϵ_numerics`, see [`UT.is_absent`](@ref): the upper bound, the smallest particles.
+- Ice mass without number: the lower bound, the largest particles.
 """
 function get_distribution_logλ(particles, ρq_ice, ρn_ice)
     particles = _primal_particles(particles)
@@ -312,7 +314,7 @@ function get_distribution_logλ(particles, ρq_ice, ρn_ice)
     ρq_ice = FT(FD.value(ρq_ice))
     ρn_ice = FT(FD.value(ρn_ice))
     lo, hi = map(FT, logλ_bounds(particles.params))
-    ρq_ice ≥ floatmin(FT) || return hi
+    ρq_ice ≥ UT.ϵ_numerics(FT) || return hi
     ρn_ice ≥ floatmin(FT) || return lo
 
     # Two logs instead of the log of the ratio, which can underflow to zero in Float32

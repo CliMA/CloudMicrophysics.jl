@@ -96,9 +96,12 @@ function test_state_construction(FT)
             @test N ≈ dist.ρn rtol = rtol
             @test L ≈ ρq_ice rtol = rtol
         end
-        # Without ice mass or without ice number, the number is zero
-        @test P3.P3State(params, quad, FT(0), FT(1e5), FT(0), FT(0)).dist.ρn == 0
-        @test P3.P3State(params, quad, ρq_ice, FT(0), FT(0), FT(0)).dist.ρn == 0
+        # Without ice mass, and for a mass below `ϵ_numerics`, the number is zero
+        for q in (FT(0), UT.ϵ_numerics(FT) / 2)
+            @test P3.P3State(params, quad, q, FT(1e5), FT(0), FT(0)).dist.ρn == 0
+        end
+        # Ice mass without ice number has the largest mean mass, as for liquid
+        @test P3.P3State(params, quad, ρq_ice, FT(0), FT(0), FT(0)).dist.ρn == ρq_ice / x_max
         state = P3.P3State(params, quad, ρq_ice, FT(1e5), FT(0), FT(0))
         @test isbits(state) && isbits(state.particles) && isbits(state.dist)
         (; particles, ρq_ice, ρn_ice) = state
@@ -116,7 +119,9 @@ function test_state_construction(FT)
         @test P3.ice_moments_are_admissible(params, ρq_ice, ρq_ice / x_min)
         @test !P3.ice_moments_are_admissible(params, ρq_ice, ρq_ice / x_max / 2)
         @test !P3.ice_moments_are_admissible(params, ρq_ice, 2 * ρq_ice / x_min)
-        @test !P3.ice_moments_are_admissible(params, FT(0), FT(1e5))
+        for q in (FT(0), UT.ϵ_numerics(FT) / 2)
+            @test !P3.ice_moments_are_admissible(params, q, q / FT(1e-9) + 1)
+        end
         @test !P3.ice_moments_are_admissible(params, ρq_ice, FT(0))
         # Admissible moments are the moments the distribution leaves unchanged
         for ρn_ice in (FT(1e-2), FT(1e5), FT(1e14))
@@ -403,28 +408,32 @@ function test_shape_solver(FT)
 
     @testset "Shape solver and size distribution without ice mass or number" begin
         params = CMP.ParametersP3(FT)
-        (lo, hi) = (FT(2), P3._logλ_max(params))
+        hi = P3._logλ_max(params)
         state(q, n) = rimed_state(params, q, n, FT(0.5), FT(500))
         logλ(q, n) = state(q, n).dist.logλ
         N′(q, n) = P3.size_distribution(state(q, n).dist)(FT(1e-4))
 
-        # No mass gives the smallest particles, and mass without number the largest
+        # Without mass, the slope is that of the smallest particles
         @test logλ(FT(0), FT(0)) == hi
         @test logλ(FT(0), FT(1e6)) == hi
-        @test logλ(FT(1e-4), FT(0)) == lo
-        # A subnormal mass counts as zero
-        @test logλ(nextfloat(FT(0)), FT(1e3)) == hi
+        # Mass without number has the largest mean mass
+        logλ_largest = logλ(FT(1e-4), FT(1e-4) / P3.ice_mean_particle_mass_max(params))
+        @test logλ(FT(1e-4), FT(0)) == logλ_largest
+        # A mass below `ϵ_numerics` counts as zero
+        for q in (nextfloat(FT(0)), UT.ϵ_numerics(FT) / 2)
+            @test logλ(q, FT(1e3)) == hi
+        end
         # A mean mass out of bounds is moved to the nearer bound
-        @test logλ(FT(1e-20), FT(1e6)) ≈ hi rtol = 16 * eps(FT)
-        @test logλ(FT(1e-4), FT(1e-20)) == logλ(FT(1e-4), FT(1e-4) / P3.ice_mean_particle_mass_max(params))
-        # Without number, the distribution is zero
-        @test iszero(N′(FT(1e-4), FT(0)))
+        @test logλ(FT(1e-10), FT(1e14)) ≈ hi rtol = 16 * eps(FT)
+        @test logλ(FT(1e-4), FT(1e-20)) == logλ_largest
+        # Without mass, the distribution is zero
+        @test iszero(N′(FT(0), FT(1e6)))
 
-        # A dual number with a zero value is also empty, although ForwardDiff compares it as
-        # greater than zero when its partials are positive
+        # A dual number with a zero value counts as zero,
+        # although ForwardDiff compares it as greater than zero when its partials are positive
         dual0 = FD.Dual(FT(0), FT(1))
         @test FD.value(logλ(dual0, FT(1e6))) == hi
-        @test FD.value(logλ(FT(1e-4), dual0)) == lo
+        @test FD.value(logλ(FT(1e-4), dual0)) == logλ_largest
         @test isfinite(FD.derivative(x -> logλ(x, FT(1e6)), FT(0)))
         @test isfinite(FD.derivative(x -> logλ(FT(1e-4), x), FT(0)))
         @test isfinite(FD.derivative(x -> N′(FT(1e-4), x), FT(0)))
@@ -622,13 +631,12 @@ function test_bulk_terminal_velocities(FT)
 
     @testset "Mass and number weighted terminal velocities" begin
 
-        # Without ice mass or without ice number, both mean velocities vanish
-        for (ρq_ice, ρn_ice) in ((FT(0), N_ice), (L_ice, FT(0)))
-            state₀ = rimed_state(params, ρq_ice, ρn_ice, FT(0.5), ρ_rim)
-            (; v_n, v_m) = P3.ice_terminal_velocities(Chen2022, state₀, ρ_a)
-            @test iszero(v_n)
-            @test iszero(v_m)
-        end
+        # Without ice mass, both mean velocities are zero,
+        # and ice mass without ice number falls as particles of the largest mean mass
+        mean_velocities(ρq_ice, ρn_ice) =
+            P3.ice_terminal_velocities(Chen2022, rimed_state(params, ρq_ice, ρn_ice, FT(0.5), ρ_rim), ρ_a)
+        @test mean_velocities(FT(0), N_ice) == (; v_n = FT(0), v_m = FT(0))
+        @test mean_velocities(L_ice, FT(0)) == mean_velocities(L_ice, L_ice / P3.ice_mean_particle_mass_max(params))
 
         # Finite ForwardDiff derivatives with respect to an absent quantity
         function velocities(ρq_ice, ρn_ice)
@@ -673,7 +681,7 @@ function test_bulk_terminal_velocities(FT)
                 (FT(1e-3), FT(1e3), FT(0), FT(400)),
                 (FT(1e-4), FT(1e5), FT(0.5), FT(800)),
                 (FT(1e-3), FT(1e4), FT(0.9), FT(900)),
-                (FT(1e-20), FT(1e6), FT(0.5), FT(400)),
+                (FT(1e-9), FT(1e10), FT(0.5), FT(400)),
                 (FT(1e-4), FT(1e-20), FT(0.5), FT(400)),
             )
                 state = rimed_state(params_ar, L, N, F_rim, ρ_r)
@@ -693,8 +701,8 @@ function test_bulk_terminal_velocities(FT)
         end
     end
 
-    @testset "D_m presence gate at an absent number" begin
-        state0 = rimed_state(params, L_ice, FT(0), F_rims[1], ρ_rim)
+    @testset "D_m without ice" begin
+        state0 = rimed_state(params, FT(0), N_ice, F_rims[1], ρ_rim)
         @test iszero(P3.D_m(state0.particles, state0.dist))
 
         # Finite derivatives for unrimed ice, whose segment [D_gr, D_cr] = [Inf, Inf] is empty
@@ -872,11 +880,10 @@ function test_p3_melting(FT)
         rate = melt(T, state_small)
         @test rate.dLdt / L_small ≈ rate.dNdt / Nᵢ
 
-        # Without ice mass or without ice number, nothing melts
-        for (ρq_ice, ρn_ice) in ((FT(0), Nᵢ), (Lᵢ, FT(0)))
-            state_absent = rimed_state(params, ρq_ice, ρn_ice, F_rim, ρ_rim)
-            @test melt(T, state_absent) == (; dNdt = FT(0), dLdt = FT(0))
-        end
+        # Without ice mass, nothing melts, and ice mass without ice number melts without a change of the number
+        @test melt(T, rimed_state(params, FT(0), Nᵢ, F_rim, ρ_rim)) == (; dNdt = FT(0), dLdt = FT(0))
+        rate = melt(T, rimed_state(params, Lᵢ, FT(0), F_rim, ρ_rim))
+        @test rate.dNdt == 0 && rate.dLdt > 0
     end
 end
 
