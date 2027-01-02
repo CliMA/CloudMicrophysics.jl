@@ -8,8 +8,9 @@
 Return the coefficient `c` [1/s] of a cloud phase change with the rate `c δ`.
 
 - Disabled process (`τ = Inf`): `0`.
-- Rate that is zero although the air is not saturated (`S = 0` at `|δ| > tol`): `0`.
-- Otherwise: `1/(τ Γ)`.
+- Formation that the scheme blocks (`S = 0` at `δ > tol`): `0`.
+- Otherwise: `1/(τ Γ)`, also without condensate in subsaturated air (`S = 0` at `δ < -tol`),
+  because the condensate can form later in the step.
 
 `S` is the rate of the scheme [kg/kg/s], `τ` its relaxation timescale [s] and `Γ` its latent-heat factor.
 `δ` is the vapor excess over the saturation of the phase [kg/kg], which counts as zero where `|δ| ≤ tol`.
@@ -19,8 +20,8 @@ The coefficient does not include the limit of the rate by the content (`_coeffic
     FT = typeof(S)
     τ_c = clamp(τ, eps(FT), floatmax(FT))
     c = ifelse(τ < floatmax(FT), one(FT) / (τ_c * Γ), zero(FT))
-    off = (S == zero(FT)) & (abs(δ) > tol)
-    return ifelse(off, zero(FT), c)
+    blocked = (S == zero(FT)) & (δ > tol)
+    return ifelse(blocked, zero(FT), c)
 end
 
 """
@@ -216,7 +217,7 @@ If the content `q` of a cloud limits its rate at the start, `S = -q/τ`, the sma
 
 Further cases:
 
-- `δ̄ > 0`: cloud liquid or cloud ice gains `c δ̄ Δt` with `c = 1/(τ Γ)`.
+- `δ̄ > 0`: cloud liquid or cloud ice gains `c δ̄ Δt` with `c = 1/(τ Γ)`, also where it has no mass at the start.
   A decaying cloud still has the loss above.
 - `δ` and `δ̄` of opposite sign: cloud ice takes the timescale `τ_reverse` of its [`VaporRelaxation`](@ref).
   Cloud ice with the timescale of sublimation does not gain mass.

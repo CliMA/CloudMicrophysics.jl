@@ -11,7 +11,8 @@ import CloudMicrophysics.ThermodynamicsInterface as TDI
 # The joint relaxation of the vapor-driven phase changes:
 # - cloud ice whose deposition and sublimation have different timescales (`TemperatureDependent`):
 #   where the vapor excess over ice changes sign within a step,
-#   the cloud ice relaxes with the timescale of the direction of its averaged excess, and
+#   the cloud ice relaxes with the timescale of the direction of its averaged excess,
+# - a phase that forms from zero content, and
 # - the averaged excess beside a cloud that decays.
 
 "1-moment parameters with the vapor-driven phase changes only and the latent-heating limiter disabled"
@@ -256,6 +257,45 @@ function test_direction_dependent_ice_timescale(FT)
     end
 end
 
+# In air subsaturated over both phases, the cloud evaporates and brings the vapor above the saturation of the other phase.
+# That phase has no mass at the start: cloud ice below freezing, cloud liquid above freezing.
+function test_formation_from_zero_content(FT)
+    tps = TDI.TD.Parameters.ThermodynamicsParameters(FT)
+    ρ = FT(0.8)
+    q_sat(T) = min(
+        TDI.saturation_vapor_specific_content_over_liquid(tps, T, ρ),
+        TDI.saturation_vapor_specific_content_over_ice(tps, T, ρ),
+    )
+    # Above freezing, only these options sublimate the cloud ice fast enough to form cloud liquid within 10 s.
+    warm_options = (CMP.ConstantTimescale(), CMP.TemperatureDependent())
+    cold_options = (warm_options..., CMP.PrescribedIceNumber(), CMP.TemperatureDependentIceNumber())
+    @testset "evaporation of one phase forms the other from zero content ($FT)" begin
+        for T in (FT(248), FT(276), FT(290)),
+            option in (T < 273 ? cold_options : warm_options),
+            Δt in (10, 60, 300, 1800)
+
+            mp = params_1m_vapor_only(FT; cloud_ice_formation = option, cloud_ice_melt = nothing, snow_melt = nothing)
+            # mass of the forming phase and saturation ratio after `n` steps, from the mass `q_formed` of that phase
+            function formation(q_formed, n)
+                (q_lcl, q_icl) = T < 273 ? (3e-4, q_formed) : (q_formed, 3e-4)
+                q = MS.Condensates1M{FT}(q_lcl, q_icl, 0, 0)
+                q_tot = FT(0.98) * q_sat(T) + sum(q)
+                (q_new, T_new) = steps_1m(mp, tps, (; ρ, T, q_tot), q, Δt, n)
+                mass = T < 273 ? q_new.q_icl : q_new.q_lcl
+                return (; mass, saturation_ratio = (q_tot - sum(q_new)) / q_sat(T_new))
+            end
+            (; mass, saturation_ratio) = formation(0, 1)
+            @test mass > 0
+            @test mass ≈ formation(1e-20, 1).mass rtol = sqrt(eps(FT))
+            # the forming phase takes the vapor to its saturation at most
+            @test saturation_ratio >= 0.999  # measured: at least 0.99986
+            if option isa CMP.ConstantTimescale && Δt >= 60
+                @test mass ≈ formation(0, 300).mass rtol = 0.15
+            end
+        end
+    end
+end
+
 # The averaged excesses beside cloud liquid and cloud ice that decay.
 # The excess and the two contents obey linear equations, and the reference is the exponential of their matrix.
 # The excess is that of the phase with the larger `Γ c`, as in the joint relaxation.
@@ -294,6 +334,7 @@ end
 @testset "1M joint relaxation" begin
     for FT in (Float64, Float32)
         test_direction_dependent_ice_timescale(FT)
+        test_formation_from_zero_content(FT)
         test_averaged_excess_beside_decaying_clouds(FT)
     end
 end

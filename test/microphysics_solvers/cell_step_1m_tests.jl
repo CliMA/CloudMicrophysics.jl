@@ -917,13 +917,13 @@ const CELL_ERRORS = (;
 #   most of which the reference converts to snow within the step.
 const CELL_SCAN_ERRORS = (;
     FixedDensityEnergy = (;
-        median = (0.0815, 0.0262, 0.0130),
-        mean = (0.178, 0.0650, 0.0300),
+        median = (0.0794, 0.0261, 0.0127),
+        mean = (0.172, 0.0621, 0.0289),
         max = (1.69, 0.694, 0.382),
     ),
     FixedPressureEnthalpy = (;
-        median = (0.0749, 0.0271, 0.0134),
-        mean = (0.177, 0.0646, 0.0291),
+        median = (0.0744, 0.0262, 0.0130),
+        mean = (0.170, 0.0615, 0.0279),
         max = (1.69, 0.693, 0.382),
     ),
 )
@@ -1044,7 +1044,7 @@ function test_cell_step_subsaturated_cloud(FT)
     end
 end
 
-# Derivatives through the branches of a cloud whose content limits its loss
+# Derivatives through the branches of a cloud whose content limits its loss, and of cloud ice that forms from zero content
 function test_cell_step_cloud_derivatives()
     tps = TD.Parameters.ThermodynamicsParameters(Float64)
     mp = params_1m_cell(Float64)
@@ -1054,6 +1054,7 @@ function test_cell_step_cloud_derivatives()
         # temperature, relative humidity over liquid, species
         (285.0, 0.8, Q(1e-4, 0, 2e-4, 0)),     # cloud liquid beside rain
         (253.0, 0.5, Q(5e-5, 1e-4, 0, 2e-4)),  # cloud liquid and cloud ice beside snow
+        (248.0, 0.75, Q(3e-4, 0, 0, 0)),       # cloud ice that forms
     )
     @testset "derivatives of evaporating clouds against central differences" begin
         for (T, RH, q) in cells

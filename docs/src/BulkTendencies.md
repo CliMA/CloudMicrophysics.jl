@@ -223,6 +223,7 @@ In the two losses, $q$ is then the mass that is in the cell at the start of the 
 **Growth of a cloud.** Where the average excess over the saturation of its phase is positive,
 a cloud grows with the coefficient $c = 1/(\tau_p\,\Gamma)$, unless the scheme blocks its growth.
 A cloud that decays then also has this coefficient in $A$ and $\tau$, and it keeps its loss.
+Cloud ice or cloud liquid that is absent at the start forms in the same way.
 For example, cloud liquid evaporates into air that is subsaturated over ice, and brings the vapor above ice saturation.
 
 **Limit on the gain.** Except for a cloud that decays, the averages assume that a species supplies vapor during the whole substep,
@@ -270,7 +271,8 @@ These differences from a finely resolved integration follow:
   In a very long substep, they evaporate too little, because their decay has an upper limit ([Exponential substep](@ref)).
   Example: 2 g/kg of rain at 50 % relative humidity, 288 K and 1 kg/m³.
   After 120 s, one substep leaves 1.32 g/kg (resolved: 1.36 g/kg). After 300 s, it leaves 0.91 g/kg (resolved: 0.87 g/kg).
-- Cloud ice or cloud liquid that is absent at the start does not form from the vapor of the other phase within the substep.
+- Cloud ice forms from zero content only if the average excess over ice is positive,
+  and it is not converted to snow within the substep.
 - The split of a deposition between cloud ice and snow follows the initial coefficient ratio,
   while the total vapor uptake and heating agree.
 - The temperature change can jump between two nearly equal states, where the choices of this section change.
@@ -638,9 +640,9 @@ thermodynamics of `constraint`. The step is taken once per call.
 
     | $n$ | `FixedDensityEnergy` | `FixedPressureEnthalpy` |
     |:--- |:--- |:--- |
-    | 1 | 0.082, 0.178, 1.69 | 0.075, 0.177, 1.69 |
-    | 2 | 0.026, 0.065, 0.69 | 0.027, 0.065, 0.69 |
-    | 4 | 0.013, 0.030, 0.38 | 0.013, 0.029, 0.38 |
+    | 1 | 0.079, 0.172, 1.69 | 0.074, 0.170, 1.69 |
+    | 2 | 0.026, 0.062, 0.69 | 0.026, 0.062, 0.69 |
+    | 4 | 0.013, 0.029, 0.38 | 0.013, 0.028, 0.38 |
 
     The errors above 1 are those of two kinds of cells:
 
