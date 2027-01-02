@@ -98,7 +98,9 @@ function with_tables(
     return with_integration(ice_params, P3Tables(groups, table_fingerprint(ice_params)))
 end
 with_tables(mp::CMP.Microphysics2MParams, args...; kwargs...) =
-    CMP.Microphysics2MParams(mp.warm_rain, with_tables(ice_parameters(mp), args...; kwargs...))
+    CMP.Microphysics2MParams(
+        mp.cloud, mp.rain, mp.processes, mp.air_properties, with_tables(ice_parameters(mp), args...; kwargs...),
+    )
 
 function with_integration(ice_params, integration)
     fields = map(name -> name === :integration ? integration : getproperty(ice_params, name), propertynames(ice_params))

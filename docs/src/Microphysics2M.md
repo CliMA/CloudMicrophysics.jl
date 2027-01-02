@@ -186,7 +186,6 @@ also where it adds drops.
 
 A species is present where its mass ``L`` is at least the threshold [`ϵ_numerics`](@ref CloudMicrophysics.Utilities.ϵ_numerics),
 about ``2 \times 10^{-13}`` kg/m³ in `Float32`, whatever its number.
-The rates of the 2-moment warm rain compare the specific content ``q`` with this threshold.
 Where a species is absent, its size distribution ``N'(D)`` is zero.
 A state with mass and without number has the mean mass ``m_{max}`` and the bounded number ``\tilde{N} = L / m_{max}``.
 Its mass rates are therefore continuous as ``N`` goes to zero, and its number sinks vanish.
@@ -304,8 +303,7 @@ where:
   - ``k_{cc}`` is the cloud-cloud collection kernel constant,
   - ``⟨\hat{D}^6⟩`` and ``⟨\hat{D}^9⟩`` are constants of the droplet distribution,
     the means of ``(m / \overline{m}_c)^2`` and ``(m / \overline{m}_c)^3`` over the droplets.
-    For ``γ = 3``, ``2 ⟨\hat{D}^9⟩ - ⟨\hat{D}^6⟩^2 = \frac{(μ+4)(μ+10)}{(μ+1)^2}`` and ``⟨\hat{D}^6⟩ = \frac{μ+4}{μ+1}``.
-    The implementation uses these two values, also in the self-collection, so it holds for ``γ = 3`` only,
+    For ``γ = 3``, ``2 ⟨\hat{D}^9⟩ - ⟨\hat{D}^6⟩^2 = \frac{(μ+4)(μ+10)}{(μ+1)^2}`` and ``⟨\hat{D}^6⟩ = \frac{μ+4}{μ+1}``,
   - the factor ``20 = 6! / 6^2`` is the value of ``⟨\hat{D}^6⟩`` for the exponential distribution of the raindrops,
     the mean of ``(m / \overline{m}_r)^2`` over them,
   - ``m^*`` is the drop mass separating the cloud and rain categories
@@ -353,6 +351,7 @@ where ``\tilde{N}_{lcl}`` is the number of the bounded droplet distribution
     The Seifert and Beheng parameterization is formulated for the rate of change of liquid water content ``L = ρ q``.
     Here, we assume constant ``ρ`` and divide the rates by ``ρ``
     to derive the equations for the rate of change of specific contents.
+    The functions of this parameterization in `Microphysics2M.jl` return the rates of ``L`` and ``N``.
 
 ### Accretion
 An approximation for the accretion rate is obtained by directly evaluating the integral:
@@ -910,34 +909,36 @@ and the default free parameter values are:
 ## Numbers outside the limits of the mean mass
 
 [`CloudMicrophysics.Microphysics2M.number_bounded_by_mass_limits`](@ref)
-bounds the specific number ``n`` of a species with the specific content ``q``
+bounds the number ``N`` of a species with the mass ``L``, both per volume of air,
 by the limits ``[m_{min}, m_{max}]`` of its mean particle mass.
 The 2-moment cell step applies it to the state at the start of the step
 ([2-moment cell step with sedimentation](@ref)),
 without an upper limit and with the vapor excess over liquid saturation for cloud droplets,
 and with both limits for raindrops.
-A species with a content below [`ϵ_numerics`](@ref CloudMicrophysics.Utilities.ϵ_numerics),
-about ``2 \times 10^{-13}`` kg/kg in `Float32`, counts as without mass, as in the rates:
+A species with a mass below [`ϵ_numerics`](@ref CloudMicrophysics.Utilities.ϵ_numerics),
+about ``2 \times 10^{-13}`` kg/m³ in `Float32`, counts as without mass, as in the rates:
 
 | State | Cloud droplets | Raindrops |
 |:------|:---------------|:----------|
-| mass with fewer particles than ``q / m_{max}``, also without number | ``n = q / m_{c, max}`` | ``n = q / m_{r, max}`` |
-| more particles than ``q / m_{min}`` | ``n`` kept | ``n = q / m_{r, min}`` |
-| number without mass | ``n`` kept in supersaturated air, else ``0`` | ``0`` |
+| mass with fewer particles than ``L / m_{max}``, also without number | ``N = L / m_{c, max}`` | ``N = L / m_{r, max}`` |
+| more particles than ``L / m_{min}`` | ``N`` kept | ``N = L / m_{r, min}`` |
+| number without mass | ``N`` kept in supersaturated air, else ``0`` | ``0`` |
 
 This bound changes the number of the state.
 It differs from the number ``\tilde{N}`` of the distribution in [Bounding the mean particle mass](@ref),
 which the rates use and which leaves the state unchanged:
 the two agree for a species with mass,
-except for cloud droplets with more particles than ``q / m_{c, min}``,
+except for cloud droplets with more particles than ``L / m_{c, min}``,
 whose state number has no upper limit while the distribution keeps its mean mass at least ``m_{c, min}``.
 
 The bounded number is continuous where the number goes to zero:
-mass without number takes ``q / m_{max}``, the limit of the bounded number as the number goes to zero.
+mass without number takes ``L / m_{max}``, the limit of the bounded number as the number goes to zero.
 Where the mass falls below `ϵ_numerics`, it is continuous for cloud droplets in supersaturated air,
 which keep their number with and without mass.
 Below saturation, cloud droplets without mass are removed, while droplets with a small mass keep their number.
-Raindrops without mass are removed as well, at most ``ϵ / m_{r, min}`` of them, about ``10^{-3}`` per kg of air in `Float32`.
+Raindrops without mass are removed as well.
+At the threshold ``ϵ`` of the mass, their bounded number is at most ``ϵ / m_{r, min}``,
+about ``10^{-3}`` per m³ of air in `Float32`, so the jump to zero is small.
 
 The rule has the following reasons.
 
@@ -958,7 +959,7 @@ The rule has the following reasons.
   and removed below saturation, where evaporation has no mass to remove them with.
 - For raindrops, the upper limit holds the mean mass of the distribution
   within the range that its rates represent.
-  The number rates grow with ``n / q``,
+  The number rates grow with ``N / L``,
   so a number far above the mass can overflow them in single precision.
 
 The scheme does not relax the numbers toward the limits, unlike [Horn2012](@cite).

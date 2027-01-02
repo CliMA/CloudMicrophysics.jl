@@ -40,10 +40,9 @@ a [`NormalizedDistribution`](@ref SizeDistributions.NormalizedDistribution), as 
 The P3 ice has the methods of `equivalent_density` and `particle_from_moments` in `src/P3_category.jl`,
 and [`P3State`](@ref P3Scheme.P3State) solves for its slope.
 
-Some functions have a closed form for one shape only,
-such as the mean terminal velocities with the laws of [Chen2022](@cite) and [SeifertBeheng2006](@cite) for raindrops.
+Some rates have a closed form for one shape only, such as the evaporation of the raindrops.
 They take an [`ExponentialDistribution`](@ref SizeDistributions.ExponentialDistribution),
-so that a category of another shape gives an error instead of a wrong value.
+so that a category of another shape gives an error instead of a wrong rate.
 
 ```@docs
 SizeDistributions.equivalent_density

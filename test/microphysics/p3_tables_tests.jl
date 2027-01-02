@@ -133,7 +133,8 @@ function test_table_construction(FT, ice, tables)
         mp = CMP.Microphysics2MParams(CP.create_toml_dict(FT); with_ice = true)
         mp_tab = P3.with_tables(mp; grid = P3.P3TableGrid(mp; TINY_GRID...))
         @test mp_tab.ice.integration isa P3.P3Tables
-        @test mp_tab.warm_rain == mp.warm_rain && mp_tab.ice.scheme == mp.ice.scheme
+        @test all(name -> getfield(mp_tab, name) == getfield(mp, name), (:cloud, :rain, :processes, :air_properties)) &&
+              mp_tab.ice.scheme == mp.ice.scheme
         @test P3.tables_are_current(mp_tab) && P3.tables_are_current(mp)
         @test P3.tables_are_current(CMP.Microphysics2MParams(CP.create_toml_dict(FT)))
         @test_throws ArgumentError P3.with_tables(CMP.Microphysics2MParams(CP.create_toml_dict(FT)))

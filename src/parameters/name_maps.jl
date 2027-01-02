@@ -273,7 +273,7 @@ name_map(::Type{ParticleCategory}, ::Type{CloudLiquid}) = (;
 )
 name_map(::Type{AcnvSB2006}) = (;
     :SB2006_collection_kernel_coeff_kcc => :kcc,
-    :SB2006_raindrops_min_mass => :x_star,
+    :SB2006_raindrops_min_mass => :m_star,
     :SB2006_reference_air_density => :ρ0,
     :SB2006_autoconversion_correcting_function_coeff_A => :A,
     :SB2006_autoconversion_correcting_function_coeff_a => :a,
@@ -289,9 +289,10 @@ name_map(::Type{SelfColSB2006}) = (;
     :SB2006_collection_kernel_coeff_krr => :krr,
     :SB2006_collection_kernel_coeff_kapparr => :κrr,
     Symbol("SB2006_raindrops_self-collection_coeff_d") => :d,
+    :SB2006_reference_air_density => :ρ0,
 )
 name_map(::Type{BreakupSB2006}) = (;
-    :SB2006_raindrops_equilibrium_mean_diameter => :Deq,
+    :SB2006_raindrops_equilibrium_mean_diameter => :D_br,
     :SB2006_raindrops_breakup_mean_diameter_threshold => :Dr_th,
     :SB2006_raindrops_breakup_coeff_kbr => :kbr,
     :SB2006_raindrops_breakup_coeff_kappabr => :κbr,

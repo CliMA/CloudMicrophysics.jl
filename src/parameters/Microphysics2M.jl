@@ -1,4 +1,4 @@
-export KK2000, B1994, TC1980, LD2004, SB2006
+export KK2000, B1994, TC1980, LD2004
 
 """
     AcnvKK2000
@@ -300,8 +300,8 @@ $(DocStringExtensions.FIELDS)
 @params struct AcnvSB2006{FT} <: ParametersType
     "Collection kernel coefficient"
     kcc::FT
-    "Minimum mass of rain droplets"
-    x_star::FT
+    "Drop mass that separates cloud and rain [kg]"
+    m_star::FT
     "Reference air density [kg/m3]"
     ρ0::FT
     "Autoconversion correcting function coeff A"
@@ -346,6 +346,8 @@ $(DocStringExtensions.FIELDS)
     κrr::FT
     "Raindrop self collection coefficient d"
     d::FT
+    "Reference air density [kg/m3]"
+    ρ0::FT
 end
 
 """
@@ -357,8 +359,8 @@ Rain breakup parameters from SB2006
 $(DocStringExtensions.FIELDS)
 """
 @params struct BreakupSB2006{FT} <: ParametersType
-    "Raindrop equilibrium mean diameter"
-    Deq::FT
+    "Equilibrium diameter of the raindrops, where coalescence and breakup balance [m]"
+    D_br::FT
     "Raindrop breakup mean diameter threshold"
     Dr_th::FT
     "Raindrops breakup coefficient kbr"
@@ -400,45 +402,6 @@ function EvaporationSB2006(td::CP.ParamDict)
     b_vent_1 = bv * SF.gamma(FT(5 // 2) + FT(3 // 2) * β) / FT(6)^(β / 2 + FT(1 // 2))
     return EvaporationSB2006(; parameters..., a_vent_1, b_vent_1)
 end
-
-"""
-    SB2006
-
-Parameters of the 2-moment precipitation formation of Seifert and Beheng (2006).
-
-DOI: 10.1007/s00703-005-0112-4
-
-# Fields
-$(DocStringExtensions.FIELDS)
-"""
-@kwdef struct SB2006{PDc, PDr, AV, AR, SC, BR, EV} <: Precipitation2MType
-    "Cloud particle size distribution parameters"
-    pdf_c::PDc
-    "Rain particle size distribution parameters"
-    pdf_r::PDr
-    "Autoconversion parameters"
-    acnv::AV
-    "Accretion parameters"
-    accr::AR
-    "Rain selfcollection parameters"
-    self::SC
-    "Rain breakup parameters"
-    brek::BR
-    "Rain evaporation parameters"
-    evap::EV
-end
-
-# Construct SB2006 from a ClimaParams TOML dict
-SB2006(toml_dict::CP.ParamDict) =
-    SB2006(;
-        pdf_c = CloudParticlePDF_SB2006(toml_dict),
-        pdf_r = RainParticlePDF_SB2006(toml_dict),
-        acnv = AcnvSB2006(toml_dict),
-        accr = AccrSB2006(toml_dict),
-        self = SelfColSB2006(toml_dict),
-        brek = BreakupSB2006(toml_dict),
-        evap = EvaporationSB2006(toml_dict),
-    )
 
 """
     CondEvap2M{FT}

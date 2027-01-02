@@ -228,28 +228,26 @@ end
     output[i] = (; S_KK2000, S_B1994, S_TC1980)
 end
 
-function SB2006_2M_kernel(aps, tps, SB2006, rain_sb, qt, ql, qr, Nl, Nr, ρ, T)
+function SB2006_2M_kernel(aps, tps, processes, (cloud, rain, rain_sb), qt, ql, qr, Nl, Nr, ρ, T)
     FT = eltype(aps)
-    lcl_aconv_scoll =
-        CM2.autoconversion_and_cloud_liquid_self_collection(SB2006, ql, qr, ρ, Nl)
-    accr = CM2.accretion(SB2006, ql, qr, ρ, Nl)
-    rain_scoll = CM2.rain_self_collection_and_breakup(SB2006, qr, ρ, Nr)
-    rain_vel = TV.terminal_velocity(SD.SizeDistribution(rain_sb, (; L = ρ * qr, N = Nr)), ρ)
-    rain_evap = CM2.rain_evaporation(SB2006, aps, tps, qt, ql, FT(0), qr, FT(0), ρ, Nr, T)
-    num_mass_limit =
-        CM2.number_bounded_by_mass_limits((; x_min = SB2006.pdf_r.xr_min, x_max = SB2006.pdf_r.xr_max), qr, Nr / ρ)
-    return (;
-        lcl_aconv_scoll, accr, rain_scoll, rain_vel,
-        rain_evap, num_mass_limit,
-    )
+    d_lcl = SD.SizeDistribution(cloud, (; L = ρ * ql, N = Nl))
+    d_rai = SD.SizeDistribution(rain, (; L = ρ * qr, N = Nr))
+    d_rai_sb = SD.SizeDistribution(rain_sb, (; L = ρ * qr, N = Nr))
+    lcl_aconv_scoll = CM2.autoconversion_and_cloud_liquid_self_collection(processes.autoconversion, d_lcl, d_rai, ρ)
+    accr = CM2.accretion(processes.accretion, d_lcl, d_rai, ρ)
+    rain_scoll = CM2.rain_self_collection_and_breakup(processes.rain_self_collection, processes.breakup, d_rai, ρ)
+    rain_vel = TV.terminal_velocity(d_rai_sb, ρ)
+    rain_evap = CM2.rain_evaporation(processes.evaporation, d_rai, aps, tps, qt, ql, FT(0), qr, FT(0), ρ, T)
+    num_mass_limit = CM2.number_bounded_by_mass_limits(d_rai) / ρ
+    return (; lcl_aconv_scoll, accr, rain_scoll, rain_vel, rain_evap, num_mass_limit)
 end
 
 @kernel inbounds = true function test_2_moment_SB2006_kernel!(
-    aps, tps, SB2006, rain_sb, output, qt, ql, qr, Nl, Nr, ρ, T,
+    aps, tps, processes_2m, species, output, qt, ql, qr, Nl, Nr, ρ, T,
 )
     i = @index(Global, Linear)
     output[i] = SB2006_2M_kernel(
-        aps, tps, SB2006, rain_sb, qt[i], ql[i], qr[i], Nl[i], Nr[i], ρ[i], T[i],
+        aps, tps, processes_2m, species, qt[i], ql[i], qr[i], Nl[i], Nr[i], ρ[i], T[i],
     )
 end
 
@@ -522,7 +520,7 @@ function test_gpu(FT)
     STVel = CMP.StokesRegimeVelType(FT)
 
     # 2-moment microphysics
-    SB2006 = CMP.SB2006(FT)
+    processes_2m = CMP.Microphysics2MProcesses(CP.create_toml_dict(FT))
     KK2000 = CMP.KK2000(FT)
     B1994 = CMP.B1994(FT)
     TC1980 = CMP.TC1980(FT)
@@ -868,8 +866,10 @@ function test_gpu(FT)
             TT.@test S_TC1980 ≈ FT(4.7e-6)
         end
 
+        rain_2m = mp_2m_warm.rain
         rain_sb = CMP.ParticleCategory(CMP.Rain, FT; terminal_velocity = SB2006Vel)
-        param_types = typeof.((aps, tps, SB2006, rain_sb))
+        species = (mp_2m_warm.cloud, rain_2m, rain_sb)
+        param_types = typeof.((aps, tps, processes_2m, species))
         data = ntuple(i -> FT, 7)
         DT = Core.Compiler.return_type(SB2006_2M_kernel, Tuple{param_types..., data...})
         (; output, ndrange) = setup_output(10, DT)
@@ -883,7 +883,7 @@ function test_gpu(FT)
         Nr = constant_data(FT(1e7); ndrange)
 
         kernel! = test_2_moment_SB2006_kernel!(backend, work_groups)
-        kernel!(aps, tps, SB2006, rain_sb, output, qt, ql, qr, Nl, Nr, ρ, T; ndrange)
+        kernel!(aps, tps, processes_2m, species, output, qt, ql, qr, Nl, Nr, ρ, T; ndrange)
         out = Array(output)
         TT.@test allequal(out)
         tendencies = out[1]
@@ -891,23 +891,23 @@ function test_gpu(FT)
         (; lcl_aconv_scoll, accr, rain_scoll, rain_vel, rain_evap, num_mass_limit) =
             tendencies
 
-        TT.@test isapprox(lcl_aconv_scoll.au.dq_lcl_dt, FT(-5.742569998787898e-7), rtol = 1e-6)
+        TT.@test isapprox(lcl_aconv_scoll.au.dL_lcl_dt, FT(-6.891083998545478e-7), rtol = 1e-6)
         TT.@test isapprox(lcl_aconv_scoll.au.dN_lcl_dt, FT(-5300.833845034984), rtol = 1e-6)
-        TT.@test isapprox(lcl_aconv_scoll.au.dq_rai_dt, FT(5.742569998787898e-7), rtol = 1e-6)
+        TT.@test isapprox(lcl_aconv_scoll.au.dL_rai_dt, FT(6.891083998545478e-7), rtol = 1e-6)
         TT.@test isapprox(lcl_aconv_scoll.au.dN_rai_dt, FT(2650.416922517492), rtol = 1e-6)
         TT.@test isapprox(lcl_aconv_scoll.sc, FT(-33859.96615496501), rtol = 1e-6)
-        TT.@test isapprox(accr.dq_lcl_dt, FT(-6.358926e-6), rtol = 1e-6)
+        TT.@test isapprox(accr.dL_lcl_dt, FT(-7.6307112e-6), rtol = 1e-6)
         TT.@test isapprox(accr.dN_lcl_dt, FT(-317946.28), rtol = 1e-6)
-        TT.@test isapprox(accr.dq_rai_dt, FT(6.358926e-6), rtol = 1e-6)
+        TT.@test isapprox(accr.dL_rai_dt, FT(7.6307112e-6), rtol = 1e-6)
         TT.@test isapprox(accr.dN_rai_dt, FT(0.0), rtol = 1e-6)
-        # mean drop mass 6e-11 kg < xr_min
+        # mean drop mass 6e-11 kg < m_min
         TT.@test isapprox(rain_scoll.sc, FT(-38841.729), rtol = 1e-6)
         TT.@test isapprox(rain_scoll.br, FT(0), rtol = 1e-6)
         TT.@test isapprox(rain_vel.v_n, FT(0.020535688), rtol = 1e-5)
         TT.@test isapprox(rain_vel.v_m, FT(0.40780485), rtol = 1e-5)
-        TT.@test isapprox(rain_evap.∂ₜρn_rai, FT(-865912.46), rtol = 1e-6)
-        TT.@test isapprox(rain_evap.∂ₜq_rai, FT(-4.3295623e-5), rtol = 1e-6)
-        # the number bounded by the mean drop mass xr_min
+        TT.@test isapprox(rain_evap.dN_rai_dt, FT(-865912.46), rtol = 1e-6)
+        TT.@test isapprox(rain_evap.dL_rai_dt, FT(-5.19547476e-5), rtol = 1e-6)
+        # the number per kg of air, bounded by the mean drop mass m_min
         TT.@test isapprox(num_mass_limit, FT(5e-4 / 2.6e-10), rtol = 1e-5)
     end
 

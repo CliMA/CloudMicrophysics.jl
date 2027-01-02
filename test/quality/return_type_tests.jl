@@ -38,33 +38,46 @@ end
 @testset "early returns are concretely typed under mixed Dual/plain args" begin
     tps = TDI.TD.Parameters.ThermodynamicsParameters(FT64)
     mp = CMP.Microphysics2MParams(FT64; with_ice = true)
-    sb = mp.warm_rain.seifert_beheng
-    aps = mp.warm_rain.air_properties
+    (; processes) = mp
+    aps = mp.air_properties
 
     P = typeof
-    @test concrete_for_all_mixes(CM2.pdf_rain_parameters, (P(sb.pdf_r),), 3)
-    @test concrete_for_all_mixes(CM2.pdf_rain_parameters_mass, (P(sb.pdf_r),), 3)
-    @test concrete_for_all_mixes(CM2.log_pdf_cloud_parameters_mass, (P(sb.pdf_c),), 3)
-    @test concrete_for_all_mixes(CM2.pdf_cloud_parameters_mass, (P(sb.pdf_c),), 3)
-    @test concrete_for_all_mixes(CM2.pdf_cloud_parameters, (P(sb.pdf_c),), 3)
-    @test concrete_for_all_mixes(CM2.get_size_distribution_bounds, (P(sb.pdf_r),), 3)
-    @test concrete_for_all_mixes(CM2.get_size_distribution_bounds, (P(sb.pdf_c),), 3)
-    @test concrete_for_all_mixes(CM2.autoconversion, (P(sb.acnv), P(sb.pdf_c)), 4)
-    @test concrete_for_all_mixes(CM2.accretion, (P(sb),), 4)
-    @test concrete_for_all_mixes(CM2.cloud_liquid_self_collection, (P(sb.acnv), P(sb.pdf_c)), 4)
-    @test concrete_for_all_mixes(CM2.rain_self_collection, (P(sb.pdf_r), P(sb.self)), 3)
-    @test concrete_for_all_mixes(CM2.rain_breakup, (P(sb.pdf_r), P(sb.brek)), 4)
-    @test concrete_for_all_mixes(CM2.rain_self_collection_and_breakup, (P(sb),), 3)
-    @test concrete_for_all_mixes(CM2.rain_evaporation, (P(sb), P(aps), P(tps)), 8)
-    bounds = (; x_min = sb.pdf_c.xc_min, x_max = sb.pdf_c.xc_max)
-    @test concrete_for_all_mixes(CM2.number_bounded_by_mass_limits, (P(bounds),), 3)
-    (cloud, rain) = (CMP.ParticleCategory(CMP.CloudLiquid, FT64), CMP.ParticleCategory(CMP.Rain, FT64))
+    (pdf_c, pdf_r) = (CMP.CloudParticlePDF_SB2006(FT64), CMP.RainParticlePDF_SB2006(FT64))
+    @test concrete_for_all_mixes(CM2.pdf_rain_parameters, (P(pdf_r),), 3)
+    @test concrete_for_all_mixes(CM2.pdf_rain_parameters_mass, (P(pdf_r),), 3)
+    @test concrete_for_all_mixes(CM2.log_pdf_cloud_parameters_mass, (P(pdf_c),), 3)
+    @test concrete_for_all_mixes(CM2.pdf_cloud_parameters_mass, (P(pdf_c),), 3)
+    @test concrete_for_all_mixes(CM2.pdf_cloud_parameters, (P(pdf_c),), 3)
+    @test concrete_for_all_mixes(CM2.get_size_distribution_bounds, (P(pdf_r),), 3)
+    @test concrete_for_all_mixes(CM2.get_size_distribution_bounds, (P(pdf_c),), 3)
+    (cloud, rain) = (mp.cloud, mp.rain)
     rain_sb = CMP.ParticleCategory(CMP.Rain, FT64; terminal_velocity = CMP.SB2006VelType(FT64))
     distribution(category, L, N) = SD.SizeDistribution(category, (; L, N))
     fall_speeds(category, L, N, ρₐ) = TV.terminal_velocity(distribution(category, L, N), ρₐ)
-    for category in (cloud, rain, rain_sb)
+    for category in (cloud, rain)
         @test concrete_for_all_mixes(distribution, (P(category),), 2)
         @test concrete_for_all_mixes(fall_speeds, (P(category),), 3)
+        for T in (FT64, D8)
+            d = SD.SizeDistribution{P(category.particle), P(category.shape), T}
+            @test concrete_for_all_mixes(CM2.number_bounded_by_mass_limits, (d,), 1)
+        end
+    end
+    @test concrete_for_all_mixes(fall_speeds, (P(rain_sb),), 3)
+    # the rates take size distributions of either number type
+    for T in (FT64, D8)
+        d_lcl = SD.SizeDistribution{P(cloud.particle), P(cloud.shape), T}
+        d_rai = SD.SizeDistribution{P(rain.particle), P(rain.shape), T}
+        for d_other in (d_rai, SD.SizeDistribution{P(rain.particle), P(rain.shape), T == D8 ? FT64 : D8})
+            @test concrete_for_all_mixes(CM2.autoconversion, (P(processes.autoconversion), d_lcl, d_other), 1)
+            @test concrete_for_all_mixes(CM2.accretion, (P(processes.accretion), d_lcl, d_other), 1)
+        end
+        @test concrete_for_all_mixes(CM2.cloud_liquid_self_collection, (P(processes.autoconversion), d_lcl), 2)
+        @test concrete_for_all_mixes(CM2.rain_self_collection, (P(processes.rain_self_collection), d_rai), 1)
+        @test concrete_for_all_mixes(CM2.rain_breakup, (P(processes.breakup), d_rai), 1)
+        @test concrete_for_all_mixes(
+            CM2.rain_self_collection_and_breakup, (P(processes.rain_self_collection), P(processes.breakup), d_rai), 1,
+        )
+        @test concrete_for_all_mixes(CM2.rain_evaporation, (P(processes.evaporation), d_rai, P(aps), P(tps)), 7)
     end
     @test concrete_for_all_mixes(
         CO.Chen2022_exponential_pdf, (), 4; post = (Int,),
@@ -85,18 +98,23 @@ end
     # P3 aspect ratio: plain state with Dual D and vice versa
     st = P3.P3State(mp.ice.scheme, P3.GaussLegendre(FT64, 12), FT64(1e-4), FT64(1e4), FT64(2e-5), FT64(4e-8))
     @test concrete_for_all_mixes(P3.ϕᵢ, (P(st.particles),), 1)
-    # ice terminal velocities: plain state, Dual ρₐ (fallback previously typed
-    # off the state alone).
+    # ice terminal velocities: plain state, Dual ρₐ
     rts = Base.return_types(P3.ice_terminal_velocities, Tuple{P(mp.ice.terminal_velocity), P(st), D8})
     @test all(isconcretetype, rts)
 
-    # LclRaiRates: mixed-type construction promotes instead of MethodError
-    r = CM2.LclRaiRates(D8(1.0), 0.0, D8(2.0), 0.0)
-    @test r isa CM2.LclRaiRates{D8}
-
     # size-distribution closures: zero branch must match the main branch when
     # the node D and the captured parameters mix plain/Dual
-    for (pdf, q) in ((sb.pdf_r, FT64(1e-4)), (sb.pdf_c, FT64(1e-3)))
+    for (category, q) in ((rain, FT64(1e-4)), (cloud, FT64(1e-3)))
+        N′_plain = SD.size_distribution(SD.SizeDistribution(category, (; L = FT64(1.1) * q, N = FT64(1e7))))
+        @test isconcretetype(only(Base.return_types(N′_plain, Tuple{D8})))
+        N′_dual = SD.size_distribution(SD.SizeDistribution(category, (; L = FT64(1.1) * D8(q), N = D8(1e7))))
+        @test isconcretetype(only(Base.return_types(N′_dual, Tuple{FT64})))
+        N′_zero = SD.size_distribution(SD.SizeDistribution(category, (; L = zero(FT64), N = zero(FT64))))
+        @test N′_zero(D8(1e-4)) isa D8  # zero branch, Dual node
+    end
+
+    # the same for the size distributions in the collisions with ice
+    for (pdf, q) in ((pdf_r, FT64(1e-4)), (pdf_c, FT64(1e-3)))
         n_plain = DT.size_distribution(pdf, q, FT64(1.1), FT64(1e7))
         @test isconcretetype(only(Base.return_types(n_plain, Tuple{D8})))
         n_dual = DT.size_distribution(pdf, D8(q), FT64(1.1), D8(1e7))
