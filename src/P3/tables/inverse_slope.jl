@@ -53,7 +53,7 @@ ice mass or number, and is a primal value.
     logλ = clamp(ifelse(slope < 0, logλ - residual / slope, logλ), lo, hi)
 
     logλ = ifelse(ρn_ice ≥ floatmin(FT), logλ, lo)
-    return ifelse(ρq_ice ≥ floatmin(FT), logλ, hi)
+    return ifelse(ρq_ice ≥ UT.ϵ_numerics(FT), logλ, hi)
 end
 
 @inline function bilinear_column(data, k, (j, a_j), (l, a_l))

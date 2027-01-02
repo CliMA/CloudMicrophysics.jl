@@ -220,8 +220,9 @@ Return the largest mean ice particle mass [kg], `params.m_max`.
 
 Return whether the ice mass [kg/m³] and number [1/m³] describe a population the scheme can represent.
 
-Both must be positive, with the mean particle mass between [`ice_mean_particle_mass_min`](@ref)
-and [`ice_mean_particle_mass_max`](@ref), the limits that [`bounded_ice_number`](@ref) applies.
+The mass must be at least `ϵ_numerics`, see [`UT.is_absent`](@ref), and the number positive.
+The mean particle mass must be within the limits that [`bounded_ice_number`](@ref) applies,
+[`ice_mean_particle_mass_min`](@ref) and [`ice_mean_particle_mass_max`](@ref).
 
 # Arguments
 - `params`: [`CMP.ParametersP3`](@ref)
@@ -232,7 +233,7 @@ and [`ice_mean_particle_mass_max`](@ref), the limits that [`bounded_ice_number`]
     x_min = ice_mean_particle_mass_min(params)
     x_max = ice_mean_particle_mass_max(params)
     # Products instead of the mean mass, so no division by a vanishing number
-    return (ρq_ice > 0) & (ρn_ice > 0) & (ρn_ice * x_min <= ρq_ice) & (ρq_ice <= ρn_ice * x_max)
+    return !UT.is_absent(ρq_ice) & (ρn_ice > 0) & (ρn_ice * x_min <= ρq_ice) & (ρq_ice <= ρn_ice * x_max)
 end
 
 """
@@ -255,7 +256,9 @@ volume so that the rime density lies between them.
 Return the ice number concentration [1/m³] with the mean particle mass bounded.
 
 The bounds are [`ice_mean_particle_mass_min`](@ref) and [`ice_mean_particle_mass_max`](@ref).
-Without ice mass or without ice number, the result is zero.
+
+- Ice mass without ice number: the number of particles with the largest mean mass.
+- Ice mass below `ϵ_numerics`, see [`UT.is_absent`](@ref): zero.
 
 # Arguments
 - `params`: [`CMP.ParametersP3`](@ref)
@@ -267,9 +270,7 @@ Without ice mass or without ice number, the result is zero.
     x_min = FT(ice_mean_particle_mass_min(params))
     x_max = FT(ice_mean_particle_mass_max(params))
     n_bounded = clamp(ρn_ice, ρq_ice / x_max, ρq_ice / x_min)
-    # Compare primal values, since a dual number with zero value and nonzero partials exceeds zero
-    present = (FD.value(ρq_ice) > 0) & (FD.value(ρn_ice) > 0)
-    return ifelse(present, n_bounded, zero(FT))
+    return ifelse(UT.is_absent(ρq_ice), zero(FT), n_bounded)
 end
 
 Base.show(io::IO, mime::MIME"text/plain", x::P3State) =

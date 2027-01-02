@@ -413,7 +413,7 @@ d = SD.SizeDistribution(ice, (; L = 3e-4, N = 2e4, L_rim = 1.5e-4, B_rim = 5e-7)
 ```
 
 The process rates of P3 use [`P3State`](@ref CloudMicrophysics.P3Scheme.P3State), which solves for the slope and gives the same distribution.
-One case differs: for ice mass without number, `P3State` has no particles, and `SizeDistribution` has particles of the largest mean mass.
+For ice mass without number, the particles have the largest mean mass, as for liquid.
 
 ## [Terminal Velocity](@id P3-terminal-velocity)
 

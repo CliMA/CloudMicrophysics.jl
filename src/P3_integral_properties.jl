@@ -89,8 +89,8 @@ end
 
 Compute the mass-weighted mean particle size [m] of a P3 size distribution.
 
-The size is `∫ D m(D) N′(D) dD / ∫ m(D) N′(D) dD` for the [`P3Distribution`](@ref) `dist` and the
-[`P3Particles`](@ref) `particles`, or zero without ice number.
+The size is `∫ D m(D) N′(D) dD / ∫ m(D) N′(D) dD`
+for the [`P3Distribution`](@ref) `dist` and the [`P3Particles`](@ref) `particles`, or zero without ice.
 
 # Arguments
 - `particles`: [`P3Particles`](@ref)

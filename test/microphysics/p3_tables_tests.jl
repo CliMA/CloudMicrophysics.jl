@@ -190,13 +190,14 @@ function test_inverse_slope(FT, ice, tables)
     end
 
     @testset "Inverse slope table against the solve" begin
+        N = FT(1e6)  # number of particles [1/m³], for an ice mass above `ϵ_numerics`
         states = sample_ice_states(params64, 2000)
         tabulated(logx̄, F_rim, ρ_rim) =
             P3.tabulated_distribution_logλ(
                 groups.slope,
                 P3.P3Particles(params, FT(F_rim), FT(ρ_rim)),
-                FT(exp(logx̄)),
-                FT(1),
+                N * FT(exp(logx̄)),
+                N,
             )
         errors = [abs(tabulated(s...) - reference_logλ(params64, s...)) for s in states]
         @test maximum(errors) < 3e-3
@@ -207,7 +208,7 @@ function test_inverse_slope(FT, ice, tables)
         for (k, j, l) in ((5, 1, 1), (40, 7, 3), (100, 16, 16), (127, 12, 9))
             particles = P3.P3Particles(params, FT(P3.rime_mass_fraction_at(ws[j])), FT(ρs[l]))
             target = groups.slope.data[1, k, j, l]
-            logλ = P3.tabulated_distribution_logλ(groups.slope, particles, exp(target), one(FT))
+            logλ = P3.tabulated_distribution_logλ(groups.slope, particles, N * exp(target), N)
             @test logλ ≈ logλs[k] atol = FT === Float64 ? 1e-6 : 1e-3
         end
     end
@@ -227,12 +228,16 @@ function test_inverse_slope(FT, ice, tables)
         sts = P3.P3State.(params, tables, [ρq_ice, 2ρq_ice], ρn_ice, FT(0), FT(0))
         @test sts[2].dist.logλ < sts[1].dist.logλ
 
-        for (q, n) in ((FT(0), ρn_ice), (ρq_ice, FT(0)), (FT(0), FT(0)))
+        for q in (FT(0), UT.ϵ_numerics(FT) / 2), n in (ρn_ice, FT(0))
             st₀ = P3.P3State(params, tables, q, n, FT(0), FT(0))
             sq₀ = P3.P3State(params, ice.integration, q, n, FT(0), FT(0))
             @test st₀.dist.ρn == 0 && st₀.dist.logλ == sq₀.dist.logλ
             @test st₀.dist.logN₀ == -Inf
         end
+        # Ice mass without ice number has particles of the largest mean mass
+        n_min = ρq_ice / P3.ice_mean_particle_mass_max(params)
+        @test P3.P3State(params, tables, ρq_ice, FT(0), ρq_rim, ρb_rim).dist ===
+              P3.P3State(params, tables, ρq_ice, n_min, ρq_rim, ρb_rim).dist
         @test isfinite(P3.P3State(params, tables, FT(NaN), ρn_ice, FT(0), FT(0)).dist.logλ)
 
         for rule in (tables, ice.integration)
@@ -284,7 +289,7 @@ function test_ice_tables(FT, ice, tables)
     end
 
     @testset "Absent ice gives zero under tables" begin
-        for (q, n) in ((FT(0), ρn_ice), (ρq_ice, FT(0)), (FT(0), FT(0)))
+        for q in (FT(0), UT.ϵ_numerics(FT) / 2), n in (ρn_ice, FT(0))
             st = P3.P3State(params, tables, q, n, FT(0), FT(0))
             @test P3.ice_terminal_velocities(vel, st, ρₐ) == (; v_n = 0, v_m = 0)
             @test P3.ice_self_collection(vel, st, ρₐ).dNdt == 0
@@ -433,8 +438,17 @@ function test_liquid_ice_tables(FT, ice, tables)
         @test P3.table_log_temperature(T_freeze - 3, T_freeze) ≈ log(FT(3))
     end
 
+    @testset "Ice mass without number collects liquid as particles of the largest mean mass" begin
+        for rule in (tables, ice.integration)
+            ice_state(n) = P3.P3State(params, rule, ρq_ice, n, ρq_rim, ρb_rim)
+            rates = collide(ice_state(FT(0)), FT(265))
+            @test rates == collide(ice_state(ρq_ice / P3.ice_mean_particle_mass_max(params)), FT(265))
+            @test !all(iszero, rates)
+        end
+    end
+
     @testset "Absent populations give zero" begin
-        for (q, n) in ((FT(0), ρn_ice), (ρq_ice, FT(0)), (FT(0), FT(0)))
+        for q in (FT(0), UT.ϵ_numerics(FT) / 2), n in (ρn_ice, FT(0))
             st₀ = P3.P3State(params, tables, q, n, FT(0), FT(0))
             @test all(iszero, collide(st₀, FT(265)))
             @test all(iszero, collide(st₀, FT(275)))

@@ -105,8 +105,9 @@ The velocities are
 - `v_n = ∫ n(D) v(D) dD / ∫ n(D) dD`, the number-weighted velocity [m/s],
 - `v_m = ∫ n(D) m(D) v(D) dD / ∫ n(D) m(D) dD`, the mass-weighted velocity [m/s].
 
-All four integrals come from one quadrature over the size distribution, so each velocity is a
-weighted mean of `v(D)` over the quadrature nodes. Both are zero without ice number.
+All four integrals come from one quadrature over the size distribution,
+so each velocity is a weighted mean of `v(D)` over the quadrature nodes.
+Both are zero without ice.
 
 # Arguments
 - `velocity_params`: [`CMP.Chen2022VelType`](@ref)
