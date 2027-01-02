@@ -6,16 +6,16 @@ Return the `SVector` of the logs of the bounds of the scaled diameter `ξ = D λ
 collision_bounds_point((μ,)) = SA.SVector(collision_logξ_lo(μ), collision_logξ_hi(μ))
 
 """
-    collected_point(params, vel, pdf, generator, (logD, w, ρ_rim, logρₐ, logx̄))
+    collected_point(params, vel, category, generator, (logD, w, ρ_rim, logρₐ, logm̄))
 
 Return the mass of one liquid species that one ice particle of diameter `exp(logD)` collects per unit liquid mass [m³/s], and the impact scale `log κ̄` of that mass.
 
 The rates are those of [`particle_collection`](@ref), and `log κ̄` is the mean of `log κ` over the
 collected mass, see [`impact_scale`](@ref). The table stores the log of the mass rate.
 """
-function collected_point(params, vel, pdf, generator, (logD, w, ρ_rim, logρₐ, logx̄))
+function collected_point(params, vel, category, generator, (logD, w, ρ_rim, logρₐ, logm̄))
     particles = P3Particles(params, rime_mass_fraction_at(w), ρ_rim)
-    liquid = table_liquid(vel, particles, pdf, exp(logρₐ), logx̄)
+    liquid = table_liquid(vel, particles, category, exp(logρₐ), logm̄)
     r = particle_collection(params, particles, liquid, (), generator)(exp(logD))
     return SA.SVector(r[2] / liquid.mass, r[3] / r[2])
 end
@@ -33,16 +33,16 @@ function capacity_point(params, vel, (logD, w, ρ_rim, logρₐ))
 end
 
 """
-    fraction_point(params, vel, pdf, generator, logits, (logλ, w, ρ_rim, logρₐ, logx̄))
+    fraction_point(params, vel, category, generator, logits, (logλ, w, ρ_rim, logρₐ, logm̄))
 
 Return the `SVector` of the logits of the fractions of the mass of one liquid species that the ice below the diameters of the number logits `logits` collects.
 
 The fractions are those of [`cumulative_logits`](@ref) of the mass rate of one particle of
 [`particle_collection`](@ref), for the state of [`table_state`](@ref).
 """
-function fraction_point(params, vel, pdf, generator, logits, (logλ, w, ρ_rim, logρₐ, logx̄))
+function fraction_point(params, vel, category, generator, logits, (logλ, w, ρ_rim, logρₐ, logm̄))
     (; particles, dist) = table_state(params, generator, logλ, w, ρ_rim)
-    liquid = table_liquid(vel, particles, pdf, exp(logρₐ), logx̄)
+    liquid = table_liquid(vel, particles, category, exp(logρₐ), logm̄)
     rates_at = particle_collection(params, particles, liquid, (), generator)
     return cumulative_logits(D -> rates_at(D)[2], particles, dist, liquid.v_i, logits, generator)
 end
@@ -79,7 +79,7 @@ logits are those of the fractions 0 and 1 at this floor.
 - `generator`: `QuadratureRule`
 """
 function cumulative_logits(k::FK, particles, dist, v_i::V, logits::NTuple{K}, generator) where {FK, V, K}
-    n_i = DT.size_distribution(dist)
+    N′_i = SD.size_distribution(dist)
     p = liquid_ice_collision_quantile(eltype(particles))
     bounds = velocity_integral_bounds(particles, dist, v_i; p)
     D_lo, D_hi = first(bounds), last(bounds)
@@ -88,7 +88,7 @@ function cumulative_logits(k::FK, particles, dist, v_i::V, logits::NTuple{K}, ge
         (F, Q) = logistic_fractions(logits[j])
         return clamp(UT.gamma_inc_inv(dist.μ + 1, F, Q) * exp(-dist.logλ), D_lo, D_hi)
     end
-    pieces = SA.SVector(ntuple(i -> interval_integral(k, n_i, cuts[i], cuts[i + 1], breaks, generator), Val(K - 1)))
+    pieces = SA.SVector(ntuple(i -> interval_integral(k, N′_i, cuts[i], cuts[i + 1], breaks, generator), Val(K - 1)))
     FT = eltype(pieces)
     smallest = max(FT(1e-30) * sum(pieces), floatmin(FT))
     return SA.SVector(ntuple(Val(K)) do j
@@ -99,12 +99,12 @@ function cumulative_logits(k::FK, particles, dist, v_i::V, logits::NTuple{K}, ge
 end
 
 """
-    interval_integral(k, n_i, a, b, breaks, generator)
+    interval_integral(k, N′_i, a, b, breaks, generator)
 
-Return `∫ k(D) n_i(D) dD` from `a` to `b` with the rule `generator`, split at the diameters of `breaks` between `a` and `b`, see [`cumulative_logits`](@ref).
+Return `∫ k(D) N′_i(D) dD` from `a` to `b` with the rule `generator`, split at the diameters of `breaks` between `a` and `b`, see [`cumulative_logits`](@ref).
 """
-@inline interval_integral(k::FK, n_i::FN, a, b, breaks, generator) where {FK, FN} =
-    integrate(D -> n_i(D) * k(D), (a, map(D -> clamp(D, a, b), Tuple(breaks))..., b), generator)
+@inline interval_integral(k::FK, N′_i::FN, a, b, breaks, generator) where {FK, FN} =
+    integrate(D -> N′_i(D) * k(D), (a, map(D -> clamp(D, a, b), Tuple(breaks))..., b), generator)
 
 """
     number_logit(μ, ξ)
@@ -176,8 +176,8 @@ cloud and rain, all per unit ice number, see [Wet-set tables](@ref).
     L_c_p, L_r_p, c₁_p, c₂_p = map(@inline(x -> oftype(μ, primal_value(x))), (cloud.mass, rain.mass, c₁, c₂))
 
     # The log ratio of the collected mass to the maximum freezing rate of a particle of diameter `exp(logD)`
-    cells_c_p = fixed_cells(t_c, 2, (w_p, ρ_rim_p, logρₐ_p, FT(primal_value(cloud.logx̄))))
-    cells_r_p = fixed_cells(t_r, 2, (w_p, ρ_rim_p, logρₐ_p, FT(primal_value(rain.logx̄))))
+    cells_c_p = fixed_cells(t_c, 2, (w_p, ρ_rim_p, logρₐ_p, FT(primal_value(cloud.logm̄))))
+    cells_r_p = fixed_cells(t_r, 2, (w_p, ρ_rim_p, logρₐ_p, FT(primal_value(rain.logm̄))))
     cells_cap_p = fixed_cells(t_cap, 2, (w_p, ρ_rim_p, logρₐ_p))
     smallest = floatmin(FT)
     @inline function log_ratio(logD)
@@ -190,8 +190,8 @@ cloud and rain, all per unit ice number, see [Wet-set tables](@ref).
     end
     # The integrands of the partition per unit log D at a particle of diameter `exp(logD)`, up to a
     # constant factor, with the local rime density at the impact scale of the mass it collects
-    cells_c = fixed_cells(t_c, 2, (w, ρ_rim, logρₐ, cloud.logx̄))
-    cells_r = fixed_cells(t_r, 2, (w, ρ_rim, logρₐ, rain.logx̄))
+    cells_c = fixed_cells(t_c, 2, (w, ρ_rim, logρₐ, cloud.logm̄))
+    cells_r = fixed_cells(t_r, 2, (w, ρ_rim, logρₐ, rain.logm̄))
     cells_cap = fixed_cells(t_cap, 2, (w, ρ_rim, logρₐ))
     @inline function scan_point(logD)
         cell_D = axis_cell(t_c, 1, logD)
@@ -243,8 +243,8 @@ cloud and rain, all per unit ice number, see [Wet-set tables](@ref).
             sum(ntuple(@inline(i -> ifelse(set[i], fraction_between(zs[i], zs[i + 1]), zero(F[1]))), Val(3)))
         return (; wet = on(wet), dry = on(map(!, wet)))
     end
-    cloud_fraction = fractions(groups.cloud_fraction, (key..., cloud.logx̄), cloud.present)
-    rain_fraction = fractions(groups.rain_fraction, (key..., rain.logx̄), rain.present)
+    cloud_fraction = fractions(groups.cloud_fraction, (key..., cloud.logm̄), cloud.present)
+    rain_fraction = fractions(groups.rain_fraction, (key..., rain.logm̄), rain.present)
     M_v = fractions(groups.capacity_fraction, key, true).wet * exp(lookup(groups.ice, key...)[1])
     # The first moment in closed form, (μ + 1) / λ times the regularized incomplete gamma function P(μ + 2, ξ)
     PQ = map(@inline(ξ -> UT.gamma_inc(μ + 2, ξ)), ξ)

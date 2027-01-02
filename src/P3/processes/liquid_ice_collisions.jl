@@ -257,7 +257,7 @@ end
 
 
 """
-    get_liquid_integrals(n, ∂ₜV, m_liq, ρ′_rim, liq_bounds, quad)
+    get_liquid_integrals(N′, ∂ₜV, m_liq, ρ′_rim, liq_bounds, quad)
 
 Return a function `liquid_integrals(Dᵢ)` of the liquid particle integrals at ice diameter `Dᵢ`.
 
@@ -265,7 +265,7 @@ For a [`VolumetricCollisionRate`](@ref) and a [`CollisionRimeDensity`](@ref), th
 fall-speed crossing, see [`crossing_integral_bounds`](@ref).
 
 # Arguments
-- `n`: liquid particle size distribution function `n(D)`
+- `N′`: liquid particle size distribution function `N′(D)`
 - `∂ₜV`: volumetric collision rate integrand function `∂ₜV(Dᵢ, D)`
 - `m_liq`: liquid particle mass function `m_liq(D)`
 - `ρ′_rim`: local rime density function `ρ′_rim(Dᵢ, D)`
@@ -279,10 +279,10 @@ The function `liquid_integrals(Dᵢ)` returns a tuple `(∂ₜN_col, ∂ₜM_col
 - `∂ₜM_col`: mass collision rate [kg/s]
 - `∂ₜB_col`: rime volume collision rate [m³/s]
 """
-@inline function get_liquid_integrals(n, ∂ₜV, m_liq, ρ′_rim, liq_bounds, quad)
+@inline function get_liquid_integrals(N′, ∂ₜV, m_liq, ρ′_rim, liq_bounds, quad)
     function liquid_integrals(Dᵢ)
         integrand = D -> begin
-            ∂ₜN = ∂ₜV(Dᵢ, D) * n(D)
+            ∂ₜN = ∂ₜV(Dᵢ, D) * N′(D)
             ∂ₜM = ∂ₜN * m_liq(D)
             ∂ₜB = ∂ₜM / ρ′_rim(Dᵢ, D)
             return SA.SVector((∂ₜN, ∂ₜM, ∂ₜB))
@@ -293,12 +293,12 @@ The function `liquid_integrals(Dᵢ)` returns a tuple `(∂ₜN_col, ∂ₜM_col
     return liquid_integrals
 end
 @inline function get_liquid_integrals(
-    n, ∂ₜV::VolumetricCollisionRate, m_liq, ρ′_rim::CollisionRimeDensity, liq_bounds, quad,
+    N′, ∂ₜV::VolumetricCollisionRate, m_liq, ρ′_rim::CollisionRimeDensity, liq_bounds, quad,
 )
     function liquid_integrals(Dᵢ)
         v_i_at_Dᵢ = ∂ₜV.v_i(Dᵢ)
         coeffs = collision_cross_section_ice_liquid_coeffs(∂ₜV.particles, Dᵢ)
-        integrand = liquid_collision_integrand(n, ∂ₜV.v_l, m_liq, ρ′_rim, v_i_at_Dᵢ, coeffs)
+        integrand = liquid_collision_integrand(N′, ∂ₜV.v_l, m_liq, ρ′_rim, v_i_at_Dᵢ, coeffs)
         bounds = crossing_integral_bounds(liq_bounds, ∂ₜV.v_l, v_i_at_Dᵢ)
         (∂ₜN_col, ∂ₜM_col, ∂ₜB_col) = integrate(integrand, bounds, quad)
         return ∂ₜN_col, ∂ₜM_col, ∂ₜB_col
@@ -307,23 +307,23 @@ end
 end
 
 """
-    liquid_collision_integrand(n, v_l, m_liq, ρ′_rim, v_i_at_Dᵢ, coeffs)
+    liquid_collision_integrand(N′, v_l, m_liq, ρ′_rim, v_i_at_Dᵢ, coeffs)
 
 Return the integrand `D -> (∂ₜN, ∂ₜM, ∂ₜB)` of [`get_liquid_integrals`](@ref) at one ice diameter.
 
 # Arguments
-- `n`: liquid particle size distribution function `n(D)`
+- `N′`: liquid particle size distribution function `N′(D)`
 - `v_l`: liquid terminal velocity function [m/s]
 - `m_liq`: liquid particle mass function `m_liq(D)`
 - `ρ′_rim`: local rime density, a [`CollisionRimeDensity`](@ref)
 - `v_i_at_Dᵢ`: terminal velocity of the ice particle [m/s]
 - `coeffs`: cross-section coefficients from [`collision_cross_section_ice_liquid_coeffs`](@ref)
 """
-@inline function liquid_collision_integrand(n, v_l, m_liq, ρ′_rim, v_i_at_Dᵢ, coeffs)
+@inline function liquid_collision_integrand(N′, v_l, m_liq, ρ′_rim, v_i_at_Dᵢ, coeffs)
     return D -> begin
         Δv = abs(v_i_at_Dᵢ - v_l(D))
         ∂ₜV = evalpoly(D, coeffs) * Δv  # E = 1, as in `VolumetricCollisionRate`
-        ∂ₜN = ∂ₜV * n(D)
+        ∂ₜN = ∂ₜV * N′(D)
         ∂ₜM = ∂ₜN * m_liq(D)
         ∂ₜB = ∂ₜM / rime_density_at(ρ′_rim, Δv, D)
         return SA.SVector((∂ₜN, ∂ₜM, ∂ₜB))
@@ -356,18 +356,18 @@ not smooth.
 """
 @inline function crossing_integral_bounds((D_min, D_max), v_l, v_i_at_Dᵢ)
     Dstar = crossover_diameter(v_i_at_Dᵢ, v_l, D_min, D_max)
-    return (D_min, clamp(Dstar, D_min, D_max), D_max)
+    return promote(D_min, clamp(Dstar, D_min, D_max), D_max)
 end
 
 """
     ∫liquid_ice_collisions(
-        n_i, ∂ₜM_max, cloud_integrals, rain_integrals, ice_bounds, quad,
+        N′_i, ∂ₜM_max, cloud_integrals, rain_integrals, ice_bounds, quad,
     )
 
 Computes the bulk collision rate integrands between ice and liquid particles.
 
 # Arguments
-- `n_i`: ice particle size distribution function n_i(D)
+- `N′_i`: ice particle size distribution function N′_i(D)
 - `∂ₜM_max`: maximum freezing rate function ∂ₜM_max(Dᵢ)
 - `cloud_integrals`: inner liquid integrals for cloud particles, e.g. from [`get_liquid_integrals`](@ref)
 - `rain_integrals`: inner liquid integrals for rain particles, e.g. from [`get_liquid_integrals`](@ref)
@@ -380,7 +380,7 @@ A 9-element vector of integrated rates,
 see the method below for the definition of each entry.
 """
 @inline function ∫liquid_ice_collisions(
-    n_i, ∂ₜM_max, cloud_integrals, rain_integrals, ice_bounds, quad,
+    N′_i, ∂ₜM_max, cloud_integrals, rain_integrals, ice_bounds, quad,
 )
     function liquid_ice_collisions_integrands(Dᵢ)
         # Inner integrals over liquid particle diameters
@@ -393,44 +393,36 @@ see the method below for the definition of each entry.
         ∂ₜM_frz = min(∂ₜM_col, ∂ₜM_max(Dᵢ))
         f_frz = ∂ₜM_col ≥ floatmin(typeof(∂ₜM_col)) ? ∂ₜM_frz / ∂ₜM_col : zero(∂ₜM_frz)
 
-        n = n_i(Dᵢ)
+        N′ = N′_i(Dᵢ)
         # Integrating over `Dᵢ` gives another unit of `[m]`, so `[X / s / m]` --> `[X / s]`
-        # ∂ₜX = ∫ ∂ₜX(Dᵢ) nᵢ(Dᵢ) dDᵢ
+        # ∂ₜX = ∫ ∂ₜX(Dᵢ) N′_i(Dᵢ) dDᵢ
         return SA.SVector((
-            n * ∂ₜM_c_col * f_frz,        # QCFRZ
-            n * ∂ₜM_c_col * (1 - f_frz),  # QCSHD
-            n * ∂ₜN_c_col,                # NCCOL
-            n * ∂ₜM_r_col * f_frz,        # QRFRZ
-            n * ∂ₜM_r_col * (1 - f_frz),  # QRSHD
-            n * ∂ₜN_r_col,                # NRCOL
-            n * ∂ₜM_col,                  # ∫M_col,      total collision rate
-            n * ∂ₜB_c_col * f_frz,        # BCCOL,       ∂ₜB_rim source
-            n * ∂ₜB_r_col * f_frz,        # BRCOL,       ∂ₜB_rim source
+            N′ * ∂ₜM_c_col * f_frz,        # QCFRZ
+            N′ * ∂ₜM_c_col * (1 - f_frz),  # QCSHD
+            N′ * ∂ₜN_c_col,                # NCCOL
+            N′ * ∂ₜM_r_col * f_frz,        # QRFRZ
+            N′ * ∂ₜM_r_col * (1 - f_frz),  # QRSHD
+            N′ * ∂ₜN_r_col,                # NRCOL
+            N′ * ∂ₜM_col,                  # ∫M_col,      total collision rate
+            N′ * ∂ₜB_c_col * f_frz,        # BCCOL,       ∂ₜB_rim source
+            N′ * ∂ₜB_r_col * f_frz,        # BRCOL,       ∂ₜB_rim source
         ))
     end
     return integrate(liquid_ice_collisions_integrands, ice_bounds, quad)
 end
 
 """
-    ∫liquid_ice_collisions(
-        psd_c, psd_r, aps, tps, vel, m_liq, state,
-        L_c, N_c, L_r, N_r, ρₐ, T,
-    )
+    ∫liquid_ice_collisions(d_c, d_r, aps, tps, vel, state, ρₐ, T)
 
 Compute key liquid-ice collision rates and quantities. Used by [`bulk_liquid_ice_collision_sources`](@ref).
 
 # Arguments
-- `psd_c`: [`CMP.CloudParticlePDF_SB2006`](@ref)
-- `psd_r`: [`CMP.RainParticlePDF_SB2006`](@ref)
+- `d_c`, `d_r`: size distributions of the cloud droplets and the raindrops,
+  [`SD.SizeDistribution`](@ref)
 - `aps`: [`CMP.AirProperties`](@ref)
 - `tps`: `TDP.ThermodynamicsParameters`
 - `vel`: velocity parameterization, e.g. [`CMP.Chen2022VelType`](@ref)
-- `m_liq`: liquid particle mass function `m_liq(D)`
 - `state`: [`P3State`](@ref)
-- `L_c`: cloud liquid water content [kg/m³]
-- `N_c`: cloud liquid water number concentration [1/m³]
-- `L_r`: rain water content [kg/m³]
-- `N_r`: rain number concentration [1/m³]
 - `ρₐ`: air density [kg/m³]
 - `T`: temperature [K]
 
@@ -446,22 +438,21 @@ A tuple `(QCFRZ, QCSHD, NCCOL, QRFRZ, QRSHD, NRCOL, ∫M_col, BCCOL, BRCOL)`, wh
 8. `BCCOL` - Cloud rime volume source [m³/m³/s]
 9. `BRCOL` - Rain rime volume source [m³/m³/s]
 """
-@inline function ∫liquid_ice_collisions(
-    psd_c, psd_r, aps, tps, vel, m_liq, state,
-    L_c, N_c, L_r, N_r, ρₐ, T,
-)
+@inline function ∫liquid_ice_collisions(d_c, d_r, aps, tps, vel, state, ρₐ, T)
     FT = eltype(state)
     (; particles, integration, dist) = state
+    (particle_c, particle_r) = (d_c.particle, d_r.particle)
 
-    # Particle size distributions
-    n_c = DT.size_distribution(psd_c, L_c / ρₐ, ρₐ, N_c)  # n_c(Dₗ)
-    n_r = DT.size_distribution(psd_r, L_r / ρₐ, ρₐ, N_r)  # n_r(Dₗ)
-    n_i = DT.size_distribution(dist)                      # n_i(Dᵢ)
+    N′_c = SD.size_distribution(d_c)  # N′_c(Dₗ)
+    N′_r = SD.size_distribution(d_r)  # N′_r(Dₗ)
+    N′_i = SD.size_distribution(dist) # N′_i(Dᵢ)
+    m_c(D) = SD.particle_mass(particle_c, D)
+    m_r(D) = SD.particle_mass(particle_r, D)
 
     p = liquid_ice_collision_quantile(FT)
     ice_bounds = velocity_integral_bounds(particles, dist, ice_particle_terminal_velocity(vel, particles, ρₐ); p)
-    bounds_c = CM2.get_size_distribution_bounds(psd_c, L_c / ρₐ, ρₐ, N_c, p)
-    bounds_r = CM2.get_size_distribution_bounds(psd_r, L_r / ρₐ, ρₐ, N_r, p)
+    bounds_c = SD.diameter_bounds(d_c, p)
+    bounds_r = SD.diameter_bounds(d_r, p)
 
     # Integrand components
     # NOTE: We assume collision efficiency, shape (spherical), and terminal velocity is the
@@ -470,14 +461,14 @@ A tuple `(QCFRZ, QCSHD, NCCOL, QRFRZ, QRSHD, NRCOL, ∫M_col, BCCOL, BRCOL)`, wh
     ρ′_rim = compute_local_rime_density(vel, particles, ρₐ, T)  # ρ′_rim(Dᵢ, Dₗ)
     ∂ₜM_max = compute_max_freeze_rate(aps, tps, vel, particles, ρₐ, T)  # ∂ₜM_max(Dᵢ)
 
-    cloud_integrals = get_liquid_integrals(n_c, ∂ₜV, m_liq, ρ′_rim, bounds_c, integration)  # (∂ₜN_c_col, ∂ₜM_c_col, ∂ₜB_c_col)
-    rain_integrals = get_liquid_integrals(n_r, ∂ₜV, m_liq, ρ′_rim, bounds_r, integration)  # (∂ₜN_r_col, ∂ₜM_r_col, ∂ₜB_r_col)
+    cloud_integrals = get_liquid_integrals(N′_c, ∂ₜV, m_c, ρ′_rim, bounds_c, integration)  # (∂ₜN_c_col, ∂ₜM_c_col, ∂ₜB_c_col)
+    rain_integrals = get_liquid_integrals(N′_r, ∂ₜV, m_r, ρ′_rim, bounds_r, integration)  # (∂ₜN_r_col, ∂ₜM_r_col, ∂ₜB_r_col)
 
     # Split the ice integral at the wet-growth onset diameters, where the freeze-shed partition is not smooth
     D_wet = wet_growth_onset_diameters(cloud_integrals, rain_integrals, ∂ₜM_max, first(ice_bounds), last(ice_bounds))
     ice_bounds = insert_breakpoints(ice_bounds, D_wet)
 
-    return ∫liquid_ice_collisions(n_i, ∂ₜM_max, cloud_integrals, rain_integrals, ice_bounds, integration)
+    return ∫liquid_ice_collisions(N′_i, ∂ₜM_max, cloud_integrals, rain_integrals, ice_bounds, integration)
 end
 
 """
@@ -514,15 +505,14 @@ end
 
 """
     bulk_liquid_ice_collision_sources(
-        psd_c, psd_r, aps, tps, vel, state,
+        cloud, rain, aps, tps, vel, state,
         L_c, N_c, L_r, N_r, ρₐ, T,
     )
 
 Computes the bulk rates for ice and liquid particle collisions.
 
 # Arguments
-- `psd_c`: a [`CMP.CloudParticlePDF_SB2006`](@ref)
-- `psd_r`: a [`CMP.RainParticlePDF_SB2006`](@ref)
+- `cloud`, `rain`: [`CMP.ParticleCategory`](@ref) of the cloud droplets and the raindrops
 - `aps`: [`CMP.AirProperties`](@ref)
 - `tps`: thermodynamics parameters
 - `vel`: the velocity parameterization, e.g. [`CMP.Chen2022VelType`](@ref)
@@ -545,20 +535,16 @@ A `NamedTuple` of `(; ∂ₜq_c, ∂ₜq_r, ∂ₜN_c, ∂ₜN_r, ∂ₜL_rim, �
 7. `∂ₜB_rim`: rime volume tendency [m³/m³/s]
 """
 @inline function bulk_liquid_ice_collision_sources(
-    psd_c, psd_r, aps, tps, vel, state,
+    cloud, rain, aps, tps, vel, state,
     L_c, N_c, L_r, N_r, ρₐ, T,
 )
     FT = promote_type(eltype(state), UT.promote_typeof(L_c, N_c, L_r, N_r, ρₐ, T))
     (; τ_wet, ρ_i) = state.particles.params
     D_shd = FT(1e-3) # 1mm  # TODO: Externalize this parameter
 
-    ρw = psd_c.ρw
-    m_liq(Dₗ) = ρw * CO.volume_sphere_D(Dₗ)
-
-    rates = ∫liquid_ice_collisions(
-        psd_c, psd_r, aps, tps, vel, m_liq, state,
-        L_c, N_c, L_r, N_r, ρₐ, T,
-    )
+    d_c = SD.SizeDistribution(cloud, (; L = L_c, N = N_c))
+    d_r = SD.SizeDistribution(rain, (; L = L_r, N = N_r))
+    rates = ∫liquid_ice_collisions(d_c, d_r, aps, tps, vel, state, ρₐ, T)
     (QCFRZ, QCSHD, NCCOL, QRFRZ, QRSHD, NRCOL, ∫∂ₜM_col, BCCOL, BRCOL) = rates
 
     freezing = T < TDI.T_freeze(tps)
@@ -568,7 +554,7 @@ A `NamedTuple` of `(; ∂ₜq_c, ∂ₜq_r, ∂ₜN_c, ∂ₜN_r, ∂ₜL_rim, �
 
     # Shed cloud water, and the rain that wet growth does not freeze, become drops of 1 mm.
     # Above freezing, the collected rain returns to rain unchanged: no drops are lost or added.
-    NRSHD = (QCSHD + ifelse(freezing, QRSHD, zero(QRSHD))) / m_liq(D_shd)
+    NRSHD = (QCSHD + ifelse(freezing, QRSHD, zero(QRSHD))) / SD.particle_mass(rain.particle, D_shd)
     NRCOL = ifelse(freezing, NRCOL, zero(NRCOL))
 
     # Densification of rime: relax the prognostic `(L_rim, ρb_rim)` toward `(ρq_ice, ρq_ice / ρ_i)`
@@ -582,9 +568,9 @@ A `NamedTuple` of `(; ∂ₜq_c, ∂ₜq_r, ∂ₜN_c, ∂ₜN_r, ∂ₜL_rim, �
     ∂ₜq_c = (-QCFRZ - QCSHD) / ρₐ
     ∂ₜq_r = (-QRFRZ + QCSHD) / ρₐ
     # The collected droplets and drops are losses of the bounded distributions,
-    # applied to the droplets and drops of the state: ∂N/∂t = -(N / N̄) * NCOL
-    ∂ₜN_c = -NCCOL * max(N_c, zero(N_c)) / CM2.bounded_number(psd_c, L_c / ρₐ, ρₐ, N_c)
-    ∂ₜN_r = -NRCOL * max(N_r, zero(N_r)) / CM2.bounded_number(psd_r, L_r / ρₐ, ρₐ, N_r) + NRSHD
+    # applied to the droplets and drops of the state: ∂N/∂t = -(N / Ñ) * NCOL
+    ∂ₜN_c = -NCCOL * SD.number_ratio(d_c)
+    ∂ₜN_r = -NRCOL * SD.number_ratio(d_r) + NRSHD
     ## Ice phase
     ∂ₜL_rim = QCFRZ + QRFRZ + QIWET
     ∂ₜL_ice = QCFRZ + QRFRZ

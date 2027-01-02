@@ -100,7 +100,6 @@ Microphysics2M
 Parameters.Microphysics2MParams
 Parameters.Microphysics2MProcesses
 Parameters.P3IceParams
-Parameters.check_integration
 ```
 
 ## Categories of particles
@@ -158,9 +157,9 @@ Microphysics2M.conv_q_lcl_to_q_rai
 Microphysics2M.number_bounded_by_mass_limits
 ```
 
-## Size distributions for the collisions with ice
+## Former size distributions
 
-The liquid-ice collisions of the P3 scheme describe the cloud droplets and the raindrops with these types and functions.
+No other function of the package uses these types and functions.
 
 ```@docs
 Parameters.CloudParticlePDF_SB2006
@@ -280,12 +279,19 @@ P3Scheme.IceParticle
 
 ### Limits of the ice moments
 
+The rime mass fraction and the rime density follow from the prognostic moments of a host.
+A host that limits these moments needs the bounds of the rime density.
+Where the rime density is outside them, the host replaces the rime volume by the nearest one that satisfies them.
+
 ```@docs
+Utilities.rime_mass_fraction
+Utilities.rime_density
 P3Scheme.bounded_ice_number
 P3Scheme.ice_mean_particle_mass_min
 P3Scheme.ice_mean_particle_mass_max
 P3Scheme.ice_moments_are_admissible
 P3Scheme.rime_density_bounds
+Utilities.nearest_admissible_b
 ```
 
 ## Particle properties
@@ -327,23 +333,22 @@ P3Scheme.ice_self_collection
 
 ```@docs
 Quadrature
-P3Scheme.ChebyshevGauss
+Quadrature.QuadratureRule
 Quadrature.GaussLegendre
+Quadrature.ChebyshevGauss
 ```
-
-The building blocks of these functions are listed on the [P3 internals](P3Internals.md) page.
 
 ## Lookup tables
 
-[`P3Scheme.with_tables`](@ref) returns parameters whose `integration` is a
-[`P3Scheme.P3Tables`](@ref), which replaces the slope solve and the size-distribution quadratures
-of the ice with table lookups, see [Lookup tables](@ref P3-lookup-tables).
+[`P3Scheme.with_tables`](@ref) returns a copy of the [`Parameters.Microphysics2MParams`](@ref) `mp`
+whose `mp.ice.integration` is a [`P3Scheme.P3Tables`](@ref).
+The tables replace the slope solve and the size-distribution quadratures of the ice,
+see [Lookup tables](@ref P3-lookup-tables).
 
 ```@docs
 P3Scheme.with_tables
 P3Scheme.P3Tables
 P3Scheme.P3TableGrid
-P3Scheme.tables_are_current
 ```
 
 # Aerosol model
@@ -494,12 +499,9 @@ Utilities.is_absent(::Real)
 Utilities.precomputed
 Utilities.gamma_inc
 Utilities.gamma_inc_inv
-Utilities.rime_mass_fraction
-Utilities.rime_density
 Utilities.unrolled_logsumexp
 Utilities.fac
 Utilities.guarded_quotient
-Utilities.nearest_admissible_b
 ```
 
 # Common utility functions

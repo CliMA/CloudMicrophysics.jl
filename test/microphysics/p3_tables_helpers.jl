@@ -4,6 +4,7 @@ import CloudMicrophysics.Utilities as UT
 import CloudMicrophysics.Parameters as CMP
 import CloudMicrophysics.ThermodynamicsInterface as TDI
 import CloudMicrophysics.Common as CO
+import CloudMicrophysics.SizeDistributions as SD
 import ClimaParams as CP
 import ForwardDiff as FD
 import BenchmarkTools as BT
@@ -18,11 +19,11 @@ Adapt.adapt_storage(::ViewAdaptor, a::Array) = view(a, axes(a)...)
 const TEST_ICE_AXES = (; logλ = 64, w = 9, ρ_rim = 5, logρₐ = 8)
 const TEST_GRID = (;
     ice = TEST_ICE_AXES,
-    cloud_collision = (; logλ = 48, w = 9, ρ_rim = 4, logρₐ = 5, cloud_logx̄ = 10),
-    rain_collision = (; logλ = 48, w = 9, ρ_rim = 4, logρₐ = 5, rain_logx̄ = 9),
-    rime_density = (; logλ = 12, w = 4, ρ_rim = 3, logρₐ = 3, cloud_logx̄ = 5, rain_logx̄ = 6, logR = 24),
+    cloud_collision = (; logλ = 48, w = 9, ρ_rim = 4, logρₐ = 5, cloud_logm̄ = 10),
+    rain_collision = (; logλ = 48, w = 9, ρ_rim = 4, logρₐ = 5, rain_logm̄ = 9),
+    rime_density = (; logλ = 12, w = 4, ρ_rim = 3, logρₐ = 3, cloud_logm̄ = 5, rain_logm̄ = 6, logR = 24),
     wet_set = (;
-        logλ = 16, w = 5, ρ_rim = 3, logρₐ = 3, cloud_logx̄ = 5, rain_logx̄ = 6,
+        logλ = 16, w = 5, ρ_rim = 3, logρₐ = 3, cloud_logm̄ = 5, rain_logm̄ = 6,
         logD = 48, number_logit = 17, μ = 32,
     ),
 )
@@ -31,16 +32,16 @@ const TEST_GRID = (;
 const TINY_GRID = (;
     slope = (; logλ = 16, w = 3, ρ_rim = 3),
     ice = (; logλ = 16, w = 5, ρ_rim = 3, logρₐ = 3),
-    cloud_collision = (; logλ = 8, w = 3, ρ_rim = 2, logρₐ = 2, cloud_logx̄ = 4),
-    rain_collision = (; logλ = 8, w = 3, ρ_rim = 2, logρₐ = 2, rain_logx̄ = 3),
-    rime_density = (; logλ = 4, w = 2, ρ_rim = 2, logρₐ = 2, cloud_logx̄ = 3, rain_logx̄ = 2, logR = 8),
+    cloud_collision = (; logλ = 8, w = 3, ρ_rim = 2, logρₐ = 2, cloud_logm̄ = 4),
+    rain_collision = (; logλ = 8, w = 3, ρ_rim = 2, logρₐ = 2, rain_logm̄ = 3),
+    rime_density = (; logλ = 4, w = 2, ρ_rim = 2, logρₐ = 2, cloud_logm̄ = 3, rain_logm̄ = 2, logR = 8),
     wet_set = (;
         logλ = 4,
         w = 3,
         ρ_rim = 2,
         logρₐ = 2,
-        cloud_logx̄ = 3,
-        rain_logx̄ = 2,
+        cloud_logm̄ = 3,
+        rain_logm̄ = 2,
         logD = 8,
         number_logit = 9,
         μ = 8,
@@ -54,21 +55,21 @@ end
 CO.particle_terminal_velocity(::ThrowingVelocity, ρₐ, ρ_i) = D -> error("a quadrature node was evaluated")
 CO.particle_terminal_velocity(::ThrowingVelocity, ρₐ) = D -> error("a quadrature node was evaluated")
 
-# Seeded states `(log x̄, F_rim, ρ_rim)` between the grid points: a fifth unrimed, a fifth with
-# `F_rim` log-uniform in [1e-8, 1e-2], two fifths with `F_rim` uniform in [0.01, 0.9], and a fifth
-# with `1 - F_rim` log-uniform in [1e-3, 1e-1]
+# Seeded states `(log m̄, F_rim, ρ_rim)` between the grid points:
+# a fifth is unrimed, a fifth has `F_rim` log-uniform in [1e-8, 1e-2],
+# two fifths have `F_rim` uniform in [0.01, 0.9], and a fifth has `1 - F_rim` log-uniform in [1e-3, 1e-1]
 function sample_ice_states(params, n)
     rng = Random.Xoshiro(1)
-    logx̄_lo, logx̄_hi = log(P3.ice_mean_particle_mass_min(params)), log(P3.ice_mean_particle_mass_max(params))
+    logm̄_lo, logm̄_hi = log(P3.ice_mean_particle_mass_min(params)), log(P3.ice_mean_particle_mass_max(params))
     ρ_rim_lo, ρ_rim_hi = P3.rime_density_bounds(params)
     return map(1:n) do i
-        logx̄ = logx̄_lo + (logx̄_hi - logx̄_lo) * rand(rng)
+        logm̄ = logm̄_lo + (logm̄_hi - logm̄_lo) * rand(rng)
         ρ_rim = ρ_rim_lo + (ρ_rim_hi - ρ_rim_lo) * rand(rng)
         F_rim =
             i % 5 == 0 ? 0.0 :
             i % 5 == 1 ? exp10(-8 + 6 * rand(rng)) :
             i % 5 == 4 ? 1 - exp10(-1 - 2 * rand(rng)) : 0.01 + 0.89 * rand(rng)
-        (logx̄, F_rim, ρ_rim)
+        (logm̄, F_rim, ρ_rim)
     end
 end
 
@@ -79,19 +80,19 @@ function sample_ice_states_in_air(params, n)
 end
 
 # `logλ` from a Float64 Brent solve to the rounding floor
-function reference_logλ(params, logx̄, F_rim, ρ_rim)
+function reference_logλ(params, logm̄, F_rim, ρ_rim)
     particles = P3.P3Particles(params, F_rim, ρ_rim)
     lo, hi = P3.logλ_bounds(params)
-    f(logλ) = P3.logLdivN(particles, logλ) - logx̄
+    f(logλ) = P3.logLdivN(particles, logλ) - logm̄
     method = P3.RS.BrentsMethod(lo, hi)
     return P3.RS.find_zero(f, method, P3.RS.CompactSolution(), P3.RS.SolutionTolerance(1e-14), 200).root
 end
 
 # The ice integrals of a state under the integration `rule`, at 2 °C for the melting
-function ice_integrals(ice, rule, (logx̄, F_rim, ρ_rim, ρₐ), aps, tps)
+function ice_integrals(ice, rule, (logm̄, F_rim, ρ_rim, ρₐ), aps, tps)
     FT = eltype(ice.scheme)
     ρn_ice = FT(1e4)
-    ρq_ice = FT(exp(logx̄)) * ρn_ice
+    ρq_ice = FT(exp(logm̄)) * ρn_ice
     ρq_rim = FT(F_rim) * ρq_ice
     st = P3.P3State(ice.scheme, rule, ρq_ice, ρn_ice, ρq_rim, ρq_rim / FT(ρ_rim))
     vel = ice.terminal_velocity
@@ -135,8 +136,8 @@ function ice_error_quantiles(ice, tables, n_states)
     tabulated = [ice_integrals(ice, tables, s, aps, tps) for s in states]
     names = keys(first(reference))
     integrals = map(name -> error_quantiles(getproperty.(reference, name), getproperty.(tabulated, name)), names)
-    tabulated_logλ(logx̄, F_rim, ρ_rim) = P3.tabulated_distribution_logλ(
-        tables.groups.slope, P3.P3Particles(ice.scheme, FT(F_rim), FT(ρ_rim)), FT(exp(logx̄)), FT(1),
+    tabulated_logλ(logm̄, F_rim, ρ_rim) = P3.tabulated_distribution_logλ(
+        tables.groups.slope, P3.P3Particles(ice.scheme, FT(F_rim), FT(ρ_rim)), FT(exp(logm̄)), FT(1),
     )
     slope_states = sample_ice_states(params64, n_states)
     logλ = quantiles(abs(tabulated_logλ(s...) - reference_logλ(params64, s...)) for s in slope_states)
@@ -158,13 +159,13 @@ end
 # 278 K
 function sample_collision_states(params, n)
     rng = Random.Xoshiro(3)
-    return map(sample_ice_states_in_air(params, n)) do (logx̄, F_rim, ρ_rim, ρₐ)
+    return map(sample_ice_states_in_air(params, n)) do (logm̄, F_rim, ρ_rim, ρₐ)
         ρn_ice = exp10(2 + 4 * rand(rng))
-        x̄_c = exp(log(5e-15) + log(5e4) * rand(rng))
+        m̄_c = exp(log(5e-15) + log(5e4) * rand(rng))
         N_c = exp10(7 + 2 * rand(rng))
         (;
-            ρq_ice = exp(logx̄) * ρn_ice, ρn_ice, F_rim, ρ_rim, ρₐ,
-            L_c = x̄_c * N_c, N_c, L_r = exp10(-6 + 3 * rand(rng)), N_r = exp10(2 + 4 * rand(rng)),
+            ρq_ice = exp(logm̄) * ρn_ice, ρn_ice, F_rim, ρ_rim, ρₐ,
+            L_c = m̄_c * N_c, N_c, L_r = exp10(-6 + 3 * rand(rng)), N_r = exp10(2 + 4 * rand(rng)),
             T = 235 + 43 * rand(rng),
         )
     end
@@ -172,56 +173,28 @@ end
 
 # The liquid-ice collision rates and the bulk tendencies of a state of `sample_collision_states`
 # under the integration `rule`
-function collision_rates(ice, rule, s)
+function collision_rates(mp, rule, s)
+    ice = mp.ice
     FT = eltype(ice.scheme)
     (; ρq_ice, ρn_ice, F_rim, ρ_rim, ρₐ, L_c, N_c, L_r, N_r, T) = map(FT, s)
     st = P3.P3State(ice.scheme, rule, ρq_ice, ρn_ice, F_rim * ρq_ice, F_rim * ρq_ice / ρ_rim)
     aps = CMP.AirProperties(FT)
     tps = TDI.TD.Parameters.ThermodynamicsParameters(FT)
-    ρw = ice.cloud_pdf.ρw
-    m_liq(D) = ρw * CO.volume_sphere_D(D)
-    (; cloud_pdf, rain_pdf, terminal_velocity) = ice
-    return (;
-        r = P3.∫liquid_ice_collisions(
-            cloud_pdf,
-            rain_pdf,
-            aps,
-            tps,
-            terminal_velocity,
-            m_liq,
-            st,
-            L_c,
-            N_c,
-            L_r,
-            N_r,
-            ρₐ,
-            T,
-        ),
-        b = P3.bulk_liquid_ice_collision_sources(
-            cloud_pdf,
-            rain_pdf,
-            aps,
-            tps,
-            terminal_velocity,
-            st,
-            L_c,
-            N_c,
-            L_r,
-            N_r,
-            ρₐ,
-            T,
-        ),
-    )
+    args = (mp.cloud, mp.rain, aps, tps, ice.terminal_velocity, st, L_c, N_c, L_r, N_r, ρₐ, T)
+    (d_c, d_r) =
+        (SD.SizeDistribution(mp.cloud, (; L = L_c, N = N_c)), SD.SizeDistribution(mp.rain, (; L = L_r, N = N_r)))
+    r = P3.∫liquid_ice_collisions(d_c, d_r, aps, tps, ice.terminal_velocity, st, ρₐ, T)
+    return (; r, b = P3.bulk_liquid_ice_collision_sources(args...))
 end
 
 # The quantiles of the collision rates of the tables against the quadrature: relative errors of the
 # collected masses and numbers, of the frozen mass, of the rime volumes and of the ice tendencies;
 # errors of the frozen and shed mass of each species relative to the mass the species gives to the
 # ice, on the states that partly freeze; and absolute errors of the shed fraction
-function collision_error_quantiles(ice, tables, n_states)
+function collision_error_quantiles(mp, tables, n_states)
     states = sample_collision_states(CMP.ParametersP3(CP.create_toml_dict(Float64)), n_states)
-    reference = [collision_rates(ice, ice.integration, s) for s in states]
-    tabulated = [collision_rates(ice, tables, s) for s in states]
+    reference = [collision_rates(mp, mp.ice.integration, s) for s in states]
+    tabulated = [collision_rates(mp, tables, s) for s in states]
     R, Tt = map(x -> x.r, reference), map(x -> x.r, tabulated)
     relative(f) = error_quantiles(map(f, R), map(f, Tt))
     partial = [i for i in eachindex(R) if R[i][2] + R[i][5] > 1e-3 * R[i][7] && R[i][1] + R[i][4] > 1e-3 * R[i][7]]

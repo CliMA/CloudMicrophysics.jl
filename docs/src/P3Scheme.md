@@ -1014,35 +1014,35 @@ The times behind these factors are in [Cost of the tables](@ref P3-cost-of-the-t
 
 ### What is tabulated
 
-Each table stores an integral over the ice size distribution ``N'(D)`` divided by the ice number ``N``, so that it depends only on the shape of the distribution.
+Each table stores an integral over the ice size distribution ``N'(D)`` divided by the number ``\tilde{N}`` of the distribution, so that it depends only on the shape of the distribution.
 The shape follows from the slope ``\textcolor{blue}{λ}`` and the rime state ``\textcolor{red}{F_{rim}}`` and ``\textcolor{red}{ρ_{rim}}``, and the fall speeds in the integrands depend on the air density ``\textcolor{orange}{ρ_a}``.
 The collision integrals depend also on the shape of the liquid size distribution, which follows from its mean mass ``\textcolor{green}{\bar{m}_l}`` for cloud or rain, ``l ∈ \{c, r\}``.
-At run time, the values are multiplied by the ice number, and by the liquid number ``N_l`` or mass ``L_l``.
+At run time, the values are multiplied by the number ``\tilde{N}`` of the ice, and by the number ``\tilde{N}_l`` or the mass ``L_l`` of the liquid.
 
 The [size distribution](@ref P3-shape-parameters) has the mean particle mass
 ```math
-\frac{L}{N}\big(\textcolor{blue}{λ}, \textcolor{red}{F_{rim}}, \textcolor{red}{ρ_{rim}}\big)
+\frac{L}{\tilde{N}}\big(\textcolor{blue}{λ}, \textcolor{red}{F_{rim}}, \textcolor{red}{ρ_{rim}}\big)
   = \frac{∫_0^∞ m(D) D^μ e^{-λD} \mathrm{d}D}{∫_0^∞ D^μ e^{-λD} \mathrm{d}D},
 ```
-and `P3State` finds the slope ``λ`` of a given ``L/N`` by inverting this table.
-The tables below use ``λ`` rather than ``L/N`` as their coordinate.
+and `P3State` finds the slope ``λ`` of a given mean mass ``\bar{m} = L/\tilde{N}`` by inverting this table.
+The tables below use ``λ`` rather than ``\bar{m}`` as their coordinate.
 
 The [fall speeds](@ref P3-terminal-velocity) ``v_n`` and ``v_m`` are tabulated as functions of ``\big(\textcolor{blue}{λ}, \textcolor{red}{F_{rim}}, \textcolor{red}{ρ_{rim}}, \textcolor{orange}{ρ_a}\big)``, and so are the moments of [melting](@ref P3-melting) and of self-collection ([`ice_self_collection`](@ref CloudMicrophysics.P3Scheme.ice_self_collection)):
 ```math
 \begin{aligned}
-M_v &= \frac{1}{N} ∫_0^∞ D^{3/2} v(D)^{1/2} N'(D) \mathrm{d}D,
+M_v &= \frac{1}{\tilde{N}} ∫_0^∞ D^{3/2} v(D)^{1/2} N'(D) \mathrm{d}D,
 \\
-K_{SLF} &= \frac{1}{N^2} ∫_0^∞ ∫_{D_1}^∞ π (r_1 + r_2)^2 |v(D_1) - v(D_2)| N'(D_2) N'(D_1) \mathrm{d}D_2 \mathrm{d}D_1.
+K_{SLF} &= \frac{1}{\tilde{N}^2} ∫_0^∞ ∫_{D_1}^∞ π (r_1 + r_2)^2 |v(D_1) - v(D_2)| N'(D_2) N'(D_1) \mathrm{d}D_2 \mathrm{d}D_1.
 \end{aligned}
 ```
-With the ventilation factor ``F_v(D) = a + b \sqrt{D v(D)}``, the melting integral is ``∫ D F_v(D) N'(D) \mathrm{d}D = a M_1 + b N M_v``, and the first moment ``M_1`` has a closed form.
+With the ventilation factor ``F_v(D) = a + b \sqrt{D v(D)}``, the melting integral is ``∫ D F_v(D) N'(D) \mathrm{d}D = a M_1 + b \tilde{N} M_v``, and the first moment ``M_1`` has a closed form.
 The coefficients ``a`` and ``b`` depend on the air, and enter at run time.
 
 The [collisions with liquid droplets](@ref P3-collisions) have tables of the collected number and mass of cloud and rain, which give ``\textcolor{brown}{\text{NCCOL}}``, ``\textcolor{brown}{\text{NRCOL}}`` and the collected mass:
 ```math
-\frac{1}{N N_l} ∫_0^∞ ∂_t\mathcal{N}_{\text{col},l}(D) N'(D) \mathrm{d}D,
+\frac{1}{\tilde{N} \tilde{N}_l} ∫_0^∞ ∂_t\mathcal{N}_{\text{col},l}(D) N'(D) \mathrm{d}D,
 \qquad
-\frac{1}{N L_l} ∫_0^∞ ∂_t\mathcal{M}_{\text{col},l}(D) N'(D) \mathrm{d}D,
+\frac{1}{\tilde{N} L_l} ∫_0^∞ ∂_t\mathcal{M}_{\text{col},l}(D) N'(D) \mathrm{d}D,
 ```
 as functions of ``\big(\textcolor{blue}{λ}, \textcolor{red}{F_{rim}}, \textcolor{red}{ρ_{rim}}, \textcolor{orange}{ρ_a}, \textcolor{green}{\bar{m}_l}\big)``.
 The local rime density depends on the temperature only through ``R_i ∝ 1 / |T - T_\text{freeze}|``, so a table of the mean local rime density of the collected mass on one more coordinate, the ratio ``\textcolor{purple}{R}`` of the mean impact scale to ``|T - T_\text{freeze}|``, covers every temperature below freezing.
@@ -1059,10 +1059,8 @@ The grids and the evaluation at run time are described in [the lookup tables of 
 
 The tables are valid only for the parameters they were built from: the mass, area and slope laws, the ice density, the nucleated crystal size, the largest mean particle mass, the terminal velocities, and the cloud and rain size distributions.
 After a change to any of these parameters, build new tables with `with_tables`.
-[`CloudMicrophysics.P3Scheme.tables_are_current`](@ref) returns `false` for parameters that differ from those of the tables, and the constructors of the parameters from a parameter dictionary throw an `ArgumentError` for tables built from other parameters.
-The tables support the cloud size distribution `CloudParticlePDF_SB2006`
-and the rain size distribution `RainParticlePDF_SB2006`,
-and `with_tables` throws an `ArgumentError` for any other.
+The constructors of [`Microphysics2MParams`](@ref CloudMicrophysics.Parameters.Microphysics2MParams) throw an `ArgumentError` for tables built from other parameters.
+The tables support the categories of cloud droplets and raindrops of the 2-moment scheme.
 The mean mass axis of each liquid species spans the bounds of its mean particle mass.
 
 ### Range and derivatives

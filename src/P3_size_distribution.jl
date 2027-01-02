@@ -1,4 +1,4 @@
-import CloudMicrophysics.DistributionTools: size_distribution
+import CloudMicrophysics.SizeDistributions: size_distribution
 
 # Callable returned by `logN′ice`: evaluates `log(N′(D))` for a fixed distribution.
 # We store `λ = exp(logλ)` (computed once when the functor is built) rather than `logλ`
@@ -32,7 +32,7 @@ function logN′ice((; μ, logλ, logN₀))
     return P3LogNumberFunctor(promote(logN₀, μ, exp(logλ))...)
 end
 
-# Callable returned by `size_distribution`: `n(D) = exp(logN′(D))`.
+# Callable returned by `size_distribution`: `N′(D) = exp(logN′(D))`.
 struct P3SizeDistributionFunctor{F} <: Function
     logN′::F
 end
@@ -41,9 +41,9 @@ end
 """
     size_distribution(dist::P3Distribution)
 
-Return `n(D)`, the ice size distribution of the [`P3Distribution`](@ref) `dist` at diameter `D`.
+Return `N′(D)`, the ice size distribution of the [`P3Distribution`](@ref) `dist` at diameter `D`.
 """
-DT.size_distribution(dist::P3Distribution) = P3SizeDistributionFunctor(logN′ice(dist))
+SD.size_distribution(dist::P3Distribution) = P3SizeDistributionFunctor(logN′ice(dist))
 
 ### ------------------------------------------------ ###
 ### ----- Obtaining P3 distribution parameters ----- ###
@@ -142,8 +142,8 @@ Compute the shape parameter μ.
 get_μ((; a, b, c, μ_max)::CMP.SlopePowerLaw, logλ) = clamp(a * exp(logλ)^b - c, 0, μ_max)
 function get_μ((; a, b, c, μ_max, κ)::CMP.SmoothSlopePowerLaw, logλ)
     p = a * exp(logλ)^b - c
-    M₀ = LogExpFunctions.log1pexp(κ * p) / κ
-    return μ_max - LogExpFunctions.log1pexp(κ * (μ_max - M₀)) / κ
+    μ_nonneg = LogExpFunctions.log1pexp(κ * p) / κ  # a smooth `max(p, 0)`
+    return μ_max - LogExpFunctions.log1pexp(κ * (μ_max - μ_nonneg)) / κ  # a smooth `min(μ_nonneg, μ_max)`
 end
 get_μ((; μ)::CMP.SlopeConstant, logλ...) = μ
 

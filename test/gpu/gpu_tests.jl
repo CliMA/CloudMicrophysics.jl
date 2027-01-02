@@ -1306,18 +1306,17 @@ function test_gpu(FT)
         grid = P3.P3TableGrid(
             mp_2m_p3;
             ice = (; logλ = 16, w = 5, ρ_rim = 3, logρₐ = 3),
-            cloud_collision = (; logλ = 8, w = 3, ρ_rim = 2, logρₐ = 2, cloud_logx̄ = 4),
-            rain_collision = (; logλ = 8, w = 3, ρ_rim = 2, logρₐ = 2, rain_logx̄ = 3),
-            rime_density = (; logλ = 4, w = 2, ρ_rim = 2, logρₐ = 2, cloud_logx̄ = 3, rain_logx̄ = 2, logR = 8),
+            cloud_collision = (; logλ = 8, w = 3, ρ_rim = 2, logρₐ = 2, cloud_logm̄ = 4),
+            rain_collision = (; logλ = 8, w = 3, ρ_rim = 2, logρₐ = 2, rain_logm̄ = 3),
+            rime_density = (; logλ = 4, w = 2, ρ_rim = 2, logρₐ = 2, cloud_logm̄ = 3, rain_logm̄ = 2, logR = 8),
             wet_set = (;
-                logλ = 4, w = 3, ρ_rim = 2, logρₐ = 2, cloud_logx̄ = 3, rain_logx̄ = 2,
+                logλ = 4, w = 3, ρ_rim = 2, logρₐ = 2, cloud_logm̄ = 3, rain_logm̄ = 2,
                 logD = 8, number_logit = 9, μ = 8,
             ),
         )
         mp_host = P3.with_tables(mp_2m_p3, Array; grid)
         mp_device = P3.with_tables(mp_2m_p3, ArrayType; grid)
         tables_host, tables_device = mp_host.ice.integration, mp_device.ice.integration
-        TT.@test P3.tables_are_current(mp_device)
         for name in keys(tables_host.groups)
             TT.@test tables_device.groups[name].data isa ArrayType
             TT.@test Array(tables_device.groups[name].data) ≈ tables_host.groups[name].data rtol = sqrt(eps(FT))
