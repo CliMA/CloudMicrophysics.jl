@@ -426,6 +426,7 @@ ExponentialIntegrators.phi2_neg
 ExponentialIntegrators.exp_phi1_phi2_neg
 ExponentialIntegrators.psi1_psi2_neg
 ExponentialIntegrators.dd_exp_phi1_phi2_neg
+ExponentialIntegrators.dd_phi1_neg
 ExponentialIntegrators.metzler_det
 ExponentialIntegrators.metzler_2x2_exp_phi1_phi2
 ```

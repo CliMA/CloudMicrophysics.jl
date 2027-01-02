@@ -267,6 +267,40 @@ in the last place in `Float32`, and below 3, 12 and 76 in `Float64`.
     return (f_u, f_v, (dd_e, dd_p1, dd_p2))
 end
 
+"""
+    dd_phi1_neg(u, v, p1_u, p1_v)
+
+Compute the divided difference `(φ₁(-u) - φ₁(-v)) / (v - u)` for `u, v ≥ 0`, given `p1_u = φ₁(-u)` and `p1_v = φ₁(-v)`.
+
+This function needs no exponential, but it is accurate only in a product with `u` or `v`:
+
+- The products of the difference with `u` and `v` have an absolute error below 3 `eps` in `Float32` and 8 in `Float64`.
+- The difference alone has a large relative error for small arguments.
+  Where it must be accurate, use [`dd_exp_phi1_phi2_neg`](@ref).
+
+With `lo ≤ hi` the sorted arguments and `h = hi - lo`, the difference is `(φ₁(-lo) - exp(-lo) φ₁(-h)) / hi`.
+For `ForwardDiff.Dual` arguments, the value is that of `dd_exp_phi1_phi2_neg`,
+because the derivative of the closed form cancels for small `hi`.
+"""
+@inline function dd_phi1_neg(u, v, p1_u, p1_v)
+    (u, v, p1_u, p1_v) = promote(u, v, p1_u, p1_v)
+    T = typeof(u)
+    T <: FD.Dual && return dd_exp_phi1_phi2_neg(u, v)[3][2]
+    is_sorted = u <= v
+    (lo, hi) = ifelse(is_sorted, (u, v), (v, u))
+    (p1_lo, p1_hi) = ifelse(is_sorted, (p1_u, p1_v), (p1_v, p1_u))
+    (e_lo, e_hi) = (1 - lo * p1_lo, 1 - hi * p1_hi)  # exp(-x) = 1 - x φ₁(-x)
+    # exp(-lo) φ₁(-h): the series of φ₁ for small h, and (exp(-lo) - exp(-hi)) / h otherwise
+    h = hi - lo
+    cutoff = _series_cutoff(T)
+    is_near = h <= cutoff
+    near = e_lo * @inline(evalpoly(ifelse(is_near, h, cutoff), _phi1_series(T)))
+    far = (e_lo - e_hi) / ifelse(is_near, cutoff, h)
+    is_small = hi <= eps(T)
+    dd = _nonneg(p1_lo - ifelse(is_near, near, far)) / ifelse(is_small, one(hi), hi)
+    return ifelse(is_small, one(hi) / 2, dd)
+end
+
 #####
 ##### 2 × 2 Metzler matrix functions
 #####

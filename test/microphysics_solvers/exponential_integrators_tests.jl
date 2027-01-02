@@ -262,6 +262,25 @@ function test_divided_differences(FT)
         end
     end
 
+    @testset "divided difference of φ₁ alone ($FT)" begin
+        dd_phi1(u, v) = EI.dd_phi1_neg(u, v, EI.phi1_neg(u), EI.phi1_neg(v))
+        bound = FT === Float32 ? 3 : 8
+        for (u, v) in divided_difference_arguments(FT)
+            @test abs(dd_phi1(u, v) - big_dd(big_phi1, big_psi1, u, v)) * max(u, v) <= bound * eps(FT)
+        end
+        tiny = nextfloat(zero(FT))
+        for (u, v) in ((FT(0), FT(0)), (FT(0), tiny), (tiny, tiny), (FT(0), eps(FT)))
+            @test dd_phi1(u, v) === FT(1 // 2)
+        end
+        @test dd_phi1(FT(800), FT(900)) ≈ 1 / (FT(800) * FT(900))
+        # the values and derivatives of a `Dual` are those of `dd_exp_phi1_phi2_neg`, also if only one argument is a `Dual`
+        for (u, v) in ((FT(0), FT(0)), (FT(1e-6), FT(1.2e-6)), (FT(0.3), FT(2)))
+            dual = FD.Dual(u, one(FT))
+            @test dd_phi1(dual, v) === EI.dd_exp_phi1_phi2_neg(dual, v)[3][2]
+            @test dd_phi1(v, dual) === EI.dd_exp_phi1_phi2_neg(v, dual)[3][2]
+        end
+    end
+
     @testset "divided differences: symmetry, values and limits ($FT)" begin
         for (u, v) in ((FT(0.3), FT(2)), (FT(0), FT(0.1)), (FT(40), FT(41)), (FT(1e-8), FT(1e-8)))
             (f_u, f_v, dd) = EI.dd_exp_phi1_phi2_neg(u, v)
@@ -521,6 +540,7 @@ function test_inference(FT)
             @test @inferred(EI.exp_phi1_phi2_neg(y)) isa NTuple{3, Y}
             @test @inferred(EI.psi1_psi2_neg(y)) isa NTuple{2, Y}
             @test @inferred(EI.dd_exp_phi1_phi2_neg(y, 2y)) isa NTuple{3, NTuple{3, Y}}
+            @test @inferred(EI.dd_phi1_neg(y, 2y, EI.phi1_neg(y), EI.phi1_neg(2y))) isa Y
             @test @inferred(EI.metzler_det(y, y, y / 2, y / 3)) isa Y
             @test @inferred(EI.metzler_2x2_exp_phi1_phi2(y, 2y, y / 2, y, FT(10))) isa
                   NTuple{3, SA.SMatrix{2, 2, Y, 4}}
