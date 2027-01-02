@@ -219,12 +219,9 @@ derivative of the interpolation along its axis.
 
 Return [`lookup`](@ref)`(t, x...)` if `present`, and otherwise, without reading the table, the `SVector` of the same type with every component `default`.
 """
-@inline lookup_or(present, default, t::UniformTable{FT, N}, x::Vararg{Real, N}) where {FT, N} =
-    interpolate_or(present, default, t, map(@inline((d, x_d) -> axis_cell(t, d, x_d)), ntuple(identity, Val(N)), x))
-
-@inline function interpolate_or(present, default, t::UniformTable{FT, N, K}, cells) where {FT, N, K}
-    T = Base.promote_typeof(zero(FT), map(last, cells)...)
-    return present ? interpolate(t, cells) : SA.SVector(ntuple(@inline(_ -> T(default)), Val(K)))
+@inline function lookup_or(present, default, t::UniformTable{FT, N, K}, x::Vararg{Real, N}) where {FT, N, K}
+    T = Base.promote_typeof(zero(FT), x...)
+    return present ? lookup(t, x...) : SA.SVector(ntuple(@inline(_ -> T(default)), Val(K)))
 end
 
 """

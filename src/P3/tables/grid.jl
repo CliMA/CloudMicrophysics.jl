@@ -32,13 +32,9 @@ in one pass has that axis first. The coordinates are
 - `ρ_rim` [kg/m³]: within [`rime_density_bounds`](@ref),
 - `logρₐ` [log(kg/m³)]: within the log of `ρₐ_bounds`,
 - `cloud_logm̄`, `rain_logm̄` [log(kg)]: within [`liquid_mass_bounds`](@ref),
-- `logR`: the log of the ratio of the impact scale to the temperature below freezing, see
-  [`rime_density_point`](@ref), from 6 below to 6 above the range from 1 to 12 of
-  [`rime_density_at`](@ref),
-- `logD` [log(m)] and `μ`: the ice diameters and shape parameters of the collision integrals, see
-  `collision_diameter_bounds`,
-- `number_logit`: the logit of the number fraction of the ice below a diameter, see
-  `number_logit`, within the quantiles of [`liquid_ice_collision_quantile`](@ref).
+- `logR`: the log of the ratio of the impact scale to the temperature below freezing,
+  see [`rime_density_point`](@ref),
+  from 6 below to 6 above the range from 1 to 12 of [`rime_density_at`](@ref).
 
 A coordinate outside an axis reads the table at the nearest end of the axis.
 
@@ -76,17 +72,6 @@ const TABLE_POINTS = (;
     cloud_collision = (; logλ = 96, w = 17, ρ_rim = 8, logρₐ = 10, cloud_logm̄ = 24),
     rain_collision = (; logλ = 64, w = 33, ρ_rim = 12, logρₐ = 10, rain_logm̄ = 12),
     rime_density = (; logλ = 32, w = 9, cloud_logm̄ = 12, rain_logm̄ = 16, logR = 32),
-    wet_set = (;
-        logλ = 32,
-        w = 9,
-        ρ_rim = 4,
-        logρₐ = 5,
-        cloud_logm̄ = 8,
-        rain_logm̄ = 8,
-        logD = 96,
-        number_logit = 25,
-        μ = 64,
-    ),
 )
 
 function P3TableGrid(
@@ -95,12 +80,10 @@ function P3TableGrid(
 )
     issubset(keys(points), keys(TABLE_POINTS)) ||
         throw(ArgumentError("the table families are $(keys(TABLE_POINTS)), got $(keys(points))"))
-    (; slope, ice, cloud_collision, rain_collision, rime_density, wet_set) = merge(TABLE_POINTS, values(points))
+    (; slope, ice, cloud_collision, rain_collision, rime_density) = merge(TABLE_POINTS, values(points))
     params = ice_parameters(mp).scheme
     FT = eltype(params)
     λ_bounds = integral_logλ_bounds(params)
-    (; logD_bounds, μ_bounds) = collision_diameter_bounds(params, λ_bounds)
-    p = liquid_ice_collision_quantile(FT)
     bounds = (;
         logλ = λ_bounds,
         w = (zero(FT), one(FT)),
@@ -109,13 +92,9 @@ function P3TableGrid(
         cloud_logm̄ = log.(liquid_mass_bounds(mp.cloud)),
         rain_logm̄ = log.(liquid_mass_bounds(mp.rain)),
         logR = (FT(-6), log(FT(12)) + 6),
-        logD = logD_bounds,
-        number_logit = (log(p) - log(1 - p), log(1 - p) - log(p)),
-        μ = μ_bounds,
     )
     axes(family, names...) = map(name -> TableAxis(bounds[name]..., family[name]), names)
     ice_axes = (:logλ, :w, :ρ_rim, :logρₐ)
-    particle_axes = (:logD, :w, :ρ_rim, :logρₐ)
     groups = (;
         slope = (TableAxis(logλ_bounds(params)..., slope.logλ), axes(slope, :w, :ρ_rim)...),
         ice = axes(ice, ice_axes...),
@@ -123,13 +102,6 @@ function P3TableGrid(
         rain_collision = axes(rain_collision, ice_axes..., :rain_logm̄),
         cloud_rime_density = axes(rime_density, :logR, :logλ, :w, :cloud_logm̄),
         rain_rime_density = axes(rime_density, :logR, :logλ, :w, :rain_logm̄),
-        collision_bounds = axes(wet_set, :μ),
-        cloud_collected = axes(wet_set, particle_axes..., :cloud_logm̄),
-        rain_collected = axes(wet_set, particle_axes..., :rain_logm̄),
-        capacity = axes(wet_set, particle_axes...),
-        cloud_fraction = axes(wet_set, :number_logit, ice_axes..., :cloud_logm̄),
-        rain_fraction = axes(wet_set, :number_logit, ice_axes..., :rain_logm̄),
-        capacity_fraction = axes(wet_set, :number_logit, ice_axes...),
     )
     return P3TableGrid(groups, map(FT, rime_table_densities))
 end
@@ -152,50 +124,6 @@ end
 ice_parameters(mp::CMP.Microphysics2MParams) = ice_parameters(mp.ice)
 ice_parameters(ice_params::CMP.P3IceParams) = ice_params
 ice_parameters(::Nothing) = throw(ArgumentError("the P3 tables need parameters with P3 ice"))
-
-"""
-    collision_diameter_bounds(params, (logλ_lo, logλ_hi); n = 257)
-
-Return the bounds of the ice diameters of the liquid-ice collisions over the slopes from `logλ_lo` to `logλ_hi`.
-
-The collision integrals extend between the quantiles of [`liquid_ice_collision_quantile`](@ref)
-of the size distribution, see [`integral_bounds`](@ref). The result is a `NamedTuple` of the
-bounds of the log diameter `logD_bounds` [log(m)] and of the shape parameter `μ_bounds` over `n`
-uniform values of `logλ`. A constant shape parameter gives the bounds `(μ, μ + 1)`.
-
-# Arguments
-- `params`: [`CMP.ParametersP3`](@ref)
-- `(logλ_lo, logλ_hi)`: bounds of `logλ` [log(1/m)]
-"""
-function collision_diameter_bounds(params, (logλ_lo, logλ_hi); n = 257)
-    logλs = range(logλ_lo, logλ_hi; length = n)
-    μs = map(logλ -> get_μ(params.slope, logλ), logλs)
-    logξ_lo = map(collision_logξ_lo, μs)
-    logξ_hi = map(collision_logξ_hi, μs)
-    μ_lo, μ_hi = extrema(μs)
-    return (;
-        logD_bounds = (minimum(logξ_lo .- logλs), maximum(logξ_hi .- logλs)),
-        μ_bounds = μ_lo < μ_hi ? (μ_lo, μ_hi) : (μ_lo, μ_lo + 1),
-    )
-end
-
-"""
-    collision_logξ_lo(μ)
-    collision_logξ_hi(μ)
-
-Return the log of the lower or upper bound of the scaled diameter `ξ = D λ` of the liquid-ice collisions.
-
-The bounds are the quantiles `p` and `1 - p` of the gamma distribution of shape `μ + 1`, with
-`p` from [`liquid_ice_collision_quantile`](@ref), as in [`integral_bounds`](@ref).
-"""
-function collision_logξ_lo(μ)
-    p = liquid_ice_collision_quantile(typeof(μ))
-    return log(UT.gamma_inc_inv(μ + 1, p, 1 - p))
-end
-function collision_logξ_hi(μ)
-    p = liquid_ice_collision_quantile(typeof(μ))
-    return log(UT.gamma_inc_inv(μ + 1, 1 - p, p))
-end
 
 """
     liquid_mass_bounds(category)
