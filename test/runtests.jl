@@ -39,7 +39,6 @@ TT.@testset "All tests" begin
     include("common/common_functions_tests.jl")
     include("common/common_types_tests.jl")
     include("common/parameter_name_maps_tests.jl")
-    include("common/distribution_tools_tests.jl")
     include("common/size_distributions_tests.jl")
     include("common/gamma_inc_tests.jl")
     include("common/unrolled_logsumexp_tests.jl")

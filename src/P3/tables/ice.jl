@@ -48,7 +48,7 @@ values at the nodes of the subintervals after the one of the outer diameter reus
 node_self_collection(vel, generator, state, ρₐ) = ice_self_collection(vel, state, ρₐ).dNdt
 function node_self_collection(vel, generator::GaussLegendre{<:Any, N}, state, ρₐ) where {N}
     (; particles, dist) = state
-    n_i = DT.size_distribution(dist)
+    N′_i = SD.size_distribution(dist)
     v_ice = ice_particle_terminal_velocity(vel, particles, ρₐ)
     bounds = velocity_integral_bounds(particles, dist, v_ice; p = eps(one(ρₐ)))
     M = length(bounds) - 1
@@ -60,7 +60,7 @@ function node_self_collection(vel, generator::GaussLegendre{<:Any, N}, state, ρ
         D = map(y -> h * y + c, generator.nodes)
         return (;
             D,
-            wn = map((w, D) -> h * w * n_i(D), generator.weights, D),
+            wn = map((w, D) -> h * w * N′_i(D), generator.weights, D),
             r = map(D -> r_eff_ice(particles, D), D),
             v = map(v_ice, D),
         )
@@ -71,7 +71,7 @@ function node_self_collection(vel, generator::GaussLegendre{<:Any, N}, state, ρ
         (; D, r, v) = nodes[i]
         D₁, r₁, v₁ = D[a], r[a], v[a]
         inner =
-            integrate(D₂ -> pair(r₁, v₁, r_eff_ice(particles, D₂), v_ice(D₂)) * n_i(D₂), D₁, bounds[i + 1], generator)
+            integrate(D₂ -> pair(r₁, v₁, r_eff_ice(particles, D₂), v_ice(D₂)) * N′_i(D₂), D₁, bounds[i + 1], generator)
         for j in (i + 1):M, b in 1:N
             node = nodes[j]
             inner += node.wn[b] * pair(r₁, v₁, node.r[b], node.v[b])
@@ -90,8 +90,8 @@ function table_state(params, generator, logλ, w, ρ_rim)
     F_rim = rime_mass_fraction_at(w)
     particles = P3Particles(params, F_rim, ρ_rim)
     dist = P3Distribution(params.slope, one(logλ), logλ)
-    x̄ = exp(logLdivN(particles, logλ))
-    return P3State(particles, generator, x̄, one(x̄), F_rim * x̄ / ρ_rim, dist)
+    m̄ = exp(logLdivN(particles, logλ))
+    return P3State(particles, generator, m̄, one(m̄), F_rim * m̄ / ρ_rim, dist)
 end
 
 """

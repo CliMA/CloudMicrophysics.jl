@@ -7,7 +7,6 @@ import CloudMicrophysics.MicrophysicsSolvers as MS
 import CloudMicrophysics.Microphysics2M as CM2
 import CloudMicrophysics.Microphysics1M as CM1
 import CloudMicrophysics.MicrophysicsNonEq as CMNonEq
-import CloudMicrophysics.DistributionTools as DT
 import CloudMicrophysics.SizeDistributions as SD
 import CloudMicrophysics.TerminalVelocities as TV
 import CloudMicrophysics.P3Scheme as P3
@@ -42,14 +41,6 @@ end
     aps = mp.air_properties
 
     P = typeof
-    (pdf_c, pdf_r) = (CMP.CloudParticlePDF_SB2006(FT64), CMP.RainParticlePDF_SB2006(FT64))
-    @test concrete_for_all_mixes(CM2.pdf_rain_parameters, (P(pdf_r),), 3)
-    @test concrete_for_all_mixes(CM2.pdf_rain_parameters_mass, (P(pdf_r),), 3)
-    @test concrete_for_all_mixes(CM2.log_pdf_cloud_parameters_mass, (P(pdf_c),), 3)
-    @test concrete_for_all_mixes(CM2.pdf_cloud_parameters_mass, (P(pdf_c),), 3)
-    @test concrete_for_all_mixes(CM2.pdf_cloud_parameters, (P(pdf_c),), 3)
-    @test concrete_for_all_mixes(CM2.get_size_distribution_bounds, (P(pdf_r),), 3)
-    @test concrete_for_all_mixes(CM2.get_size_distribution_bounds, (P(pdf_c),), 3)
     (cloud, rain) = (mp.cloud, mp.rain)
     rain_sb = CMP.ParticleCategory(CMP.Rain, FT64; terminal_velocity = CMP.SB2006VelType(FT64))
     distribution(category, L, N) = SD.SizeDistribution(category, (; L, N))
@@ -111,16 +102,6 @@ end
         @test isconcretetype(only(Base.return_types(N′_dual, Tuple{FT64})))
         N′_zero = SD.size_distribution(SD.SizeDistribution(category, (; L = zero(FT64), N = zero(FT64))))
         @test N′_zero(D8(1e-4)) isa D8  # zero branch, Dual node
-    end
-
-    # the same for the size distributions in the collisions with ice
-    for (pdf, q) in ((pdf_r, FT64(1e-4)), (pdf_c, FT64(1e-3)))
-        n_plain = DT.size_distribution(pdf, q, FT64(1.1), FT64(1e7))
-        @test isconcretetype(only(Base.return_types(n_plain, Tuple{D8})))
-        n_dual = DT.size_distribution(pdf, D8(q), FT64(1.1), D8(1e7))
-        @test isconcretetype(only(Base.return_types(n_dual, Tuple{FT64})))
-        n_zero = DT.size_distribution(pdf, zero(FT64), FT64(1.1), zero(FT64))
-        @test n_zero(D8(1e-4)) isa D8  # zero branch, Dual node
     end
 
     # MicrophysicsSolvers 1M and 2M coupled_step across vapor/limiter configs and constraints

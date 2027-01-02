@@ -3,16 +3,16 @@
 # `julia --project=test test/microphysics/p3_tables_accuracy.jl`. To measure a proposed grid, build tables on it
 # and print their errors:
 #
-#     ice = CMP.P3IceParams(CP.create_toml_dict(Float64))
-#     grid = P3.P3TableGrid(ice; slope = (; logλ = 256, w = 16, ρ_rim = 16))
-#     print_table_accuracy(table_accuracy(ice, P3.with_tables(ice; grid).integration))
+#     mp = CMP.Microphysics2MParams(CP.create_toml_dict(Float64); with_ice = true)
+#     grid = P3.P3TableGrid(mp; slope = (; logλ = 256, w = 16, ρ_rim = 16))
+#     print_table_accuracy(table_accuracy(mp, P3.with_tables(mp; grid).ice.integration))
 include("p3_tables_helpers.jl")
 
-# The quantiles of the errors of `tables` against the quadrature of `ice` on `n_states` seeded
-# states, relative errors except the absolute errors of `logλ` and the shed fraction
-function table_accuracy(ice, tables; n_states = 2000)
-    collisions = collision_error_quantiles(ice, tables, n_states)
-    return (; ice_error_quantiles(ice, tables, n_states)..., Base.structdiff(collisions, (; n_partial = 0))...)
+# The quantiles of the errors of `tables` against the quadrature of `mp` on `n_states` seeded states.
+# The errors are relative, except the absolute errors of `logλ` and the shed fraction
+function table_accuracy(mp, tables; n_states = 2000)
+    collisions = collision_error_quantiles(mp, tables, n_states)
+    return (; ice_error_quantiles(mp.ice, tables, n_states)..., Base.structdiff(collisions, (; n_partial = 0))...)
 end
 
 function print_table_accuracy(q)
@@ -24,8 +24,8 @@ function print_table_accuracy(q)
 end
 
 @testset "P3 tables on the default grid ($FT)" for FT in (Float64, Float32)
-    ice = CMP.P3IceParams(CP.create_toml_dict(FT))
-    q = table_accuracy(ice, P3.with_tables(ice).integration)
+    mp = CMP.Microphysics2MParams(CP.create_toml_dict(FT); with_ice = true)
+    q = table_accuracy(mp, P3.with_tables(mp).ice.integration)
     println("Errors of the P3 tables on the default grid in $FT")
     print_table_accuracy(q)
     @test q.logλ.p99 < 1e-3

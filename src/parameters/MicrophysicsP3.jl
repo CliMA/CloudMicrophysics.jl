@@ -119,17 +119,18 @@ end
 
 Slope parameter μ as a power law in slope λ, with smooth limiters.
 
-It is identical to [`SlopePowerLaw`](@ref) but with the `0 ≤ μ ≤ μ_max` limiters applied as smooth
-transitions of sharpness `κ`:
+It is identical to [`SlopePowerLaw`](@ref), but applies the limits `0 ≤ μ ≤ μ_max`
+as smooth transitions of sharpness `κ`, first the lower limit and then the upper one:
 
 ```math
-μ(λ) = M_{μ_{max}}\\big(M_0(a λ^b - c)\\big)
+\\begin{align*}
+μ_{≥0} &= \\frac{1}{κ} \\log\\left(1 + e^{κ (a λ^b - c)}\\right), \\\\
+μ(λ) &= μ_{max} - \\frac{1}{κ} \\log\\left(1 + e^{κ (μ_{max} - μ_{≥0})}\\right).
+\\end{align*}
 ```
 
-where `M_0(x) = κ^{-1} \\log(1 + e^{κ x})` is a smooth `max(x, 0)` and
-`M_{μ_{max}}(x) = μ_{max} - κ^{-1} \\log(1 + e^{κ (μ_{max} - x)})` is a smooth
-`min(x, μ_{max})`. The corner width in μ is of order `1/κ`; as `κ → ∞`, `μ(λ)`
-converges to the hard-clamped [`SlopePowerLaw`](@ref).
+The width of each transition in `μ` is of order `1/κ`.
+As `κ → ∞`, `μ(λ)` converges to the [`SlopePowerLaw`](@ref) with its sharp limits.
 
 A part of the [`ParametersP3`](@ref) parameter set.
 

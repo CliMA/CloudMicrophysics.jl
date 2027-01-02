@@ -413,8 +413,7 @@ function benchmark_test(FT)
         bench_press(@NamedTuple{∂ₜq_c::FT, ∂ₜq_r::FT, ∂ₜN_c::FT, ∂ₜN_r::FT, ∂ₜL_rim::FT, ∂ₜL_ice::FT, ∂ₜB_rim::FT},
             P3.bulk_liquid_ice_collision_sources,
             (
-                CMP.CloudParticlePDF_SB2006(toml_dict), CMP.RainParticlePDF_SB2006(toml_dict), aps, tps, ch2022,
-                state_coll,
+                cloud_2m, rain_2m, aps, tps, ch2022, state_coll,
                 ρ_air * q_liq, N_liq, ρ_air * q_rai, N_rai, ρ_air, T_air,
             ), 1e7)
     end

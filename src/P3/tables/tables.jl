@@ -6,12 +6,11 @@ Lookup tables that evaluate the P3 size-distribution integrals and the slope sol
 A [`P3State`](@ref) whose `integration` is a `P3Tables` reads every ice integral group from the
 tables, and its [`P3Distribution`](@ref) takes the slope from the inverse slope table.
 
-[`with_tables`](@ref) builds the tables and returns parameters that use them, and
-[`tables_are_current`](@ref) detects tables built from other parameters.
+[`with_tables`](@ref) builds the tables and returns parameters that use them.
+[`CMP.Microphysics2MParams`](@ref) throws an `ArgumentError` for tables built from other parameters.
 
-The tables hold the integrals for the terminal velocities and the liquid size distributions they
-were built with, so the table methods ignore the velocity and liquid mass arguments of the process
-functions.
+The tables hold the integrals for the terminal velocities and the categories of drops that they were built with,
+so the table methods ignore the velocity argument of the process functions.
 
 # Fields
 $(FIELDS)
@@ -33,7 +32,7 @@ A [`P3State`](@ref) whose size-distribution integrals evaluate from [`P3Tables`]
 const TabulatedP3State = P3State{<:Any, <:Any, <:P3Tables}
 
 """
-    table_groups(ice_params, grid, generator)
+    table_groups(mp, grid, generator)
 
 Return the point function and the storage of each table group, a `NamedTuple` with the keys of `grid.groups`.
 
@@ -41,8 +40,9 @@ Each entry is a `NamedTuple` `(; point, logs, inner)` of the point function, whi
 coordinates of a grid point to the values of the group there by quadrature with the rule
 `generator`, and the keyword arguments `logs` and `inner` of [`UniformTable`](@ref).
 """
-function table_groups(ice_params, grid, generator)
-    (; scheme, terminal_velocity, cloud_pdf, rain_pdf) = ice_params
+function table_groups(mp, grid, generator)
+    (; scheme, terminal_velocity) = ice_parameters(mp)
+    (cloud, rain) = (mp.cloud, mp.rain)
     vel = terminal_velocity
     logR = Tuple(axis_points(first(grid.groups.cloud_rime_density)))
     logits = Tuple(axis_points(first(grid.groups.cloud_fraction)))
@@ -50,16 +50,16 @@ function table_groups(ice_params, grid, generator)
     return (;
         slope = group(x -> slope_point(scheme, x)),
         ice = group(x -> ice_point(scheme, vel, generator, x); logs = (true, true, true, true)),
-        cloud_collision = group(x -> collision_point(scheme, vel, cloud_pdf, generator, x); logs = (true, true, false)),
-        rain_collision = group(x -> collision_point(scheme, vel, rain_pdf, generator, x); logs = (true, true, false)),
-        cloud_rime_density = group(x -> rime_density_point(scheme, vel, cloud_pdf, generator, logR, x); inner = true),
-        rain_rime_density = group(x -> rime_density_point(scheme, vel, rain_pdf, generator, logR, x); inner = true),
+        cloud_collision = group(x -> collision_point(scheme, vel, cloud, generator, x); logs = (true, true, false)),
+        rain_collision = group(x -> collision_point(scheme, vel, rain, generator, x); logs = (true, true, false)),
+        cloud_rime_density = group(x -> rime_density_point(scheme, vel, cloud, generator, logR, x); inner = true),
+        rain_rime_density = group(x -> rime_density_point(scheme, vel, rain, generator, logR, x); inner = true),
         collision_bounds = group(collision_bounds_point),
-        cloud_collected = group(x -> collected_point(scheme, vel, cloud_pdf, generator, x); logs = (true, false)),
-        rain_collected = group(x -> collected_point(scheme, vel, rain_pdf, generator, x); logs = (true, false)),
+        cloud_collected = group(x -> collected_point(scheme, vel, cloud, generator, x); logs = (true, false)),
+        rain_collected = group(x -> collected_point(scheme, vel, rain, generator, x); logs = (true, false)),
         capacity = group(x -> capacity_point(scheme, vel, x); logs = (true,)),
-        cloud_fraction = group(x -> fraction_point(scheme, vel, cloud_pdf, generator, logits, x); inner = true),
-        rain_fraction = group(x -> fraction_point(scheme, vel, rain_pdf, generator, logits, x); inner = true),
+        cloud_fraction = group(x -> fraction_point(scheme, vel, cloud, generator, logits, x); inner = true),
+        rain_fraction = group(x -> fraction_point(scheme, vel, rain, generator, logits, x); inner = true),
         capacity_fraction = group(x -> capacity_fraction_point(scheme, vel, generator, logits, x); inner = true),
     )
 end
@@ -67,17 +67,16 @@ end
 """
     with_tables(mp, ArrayType = Array; grid = P3TableGrid(mp), generator = GaussLegendre(FT, 16))
 
-Return a copy of the parameters `mp` whose size-distribution integrals evaluate from [`P3Tables`](@ref) built for them.
+Return a copy of the parameters `mp` whose size-distribution integrals of the ice evaluate from [`P3Tables`](@ref) built for them.
 
-The point function of each group of [`table_groups`](@ref) is evaluated at the points of `grid`
-by [`tabulate`](@ref) in arrays of type `ArrayType`, so the tables are built where `ArrayType`
-places its elements, and each group is stored before the next one is evaluated. The values are
-computed and stored in the float type `FT` of `mp`, with the rule `generator`. The constructors of
-[`CMP.P3IceParams`](@ref) and [`CMP.Microphysics2MParams`](@ref) from a parameter dictionary
-throw an `ArgumentError` for tables built from other parameters.
+[`tabulate`](@ref) evaluates the point function of each group of [`table_groups`](@ref) at the points of `grid`
+in arrays of type `ArrayType`, so the tables are built where `ArrayType` places its elements.
+Each group is stored before the next one is evaluated.
+The values are computed and stored in the float type `FT` of `mp`, with the rule `generator`.
+[`CMP.Microphysics2MParams`](@ref) throws an `ArgumentError` for tables built from other parameters.
 
 # Arguments
-- `mp`: [`CMP.Microphysics2MParams`](@ref) with P3 ice, or [`CMP.P3IceParams`](@ref)
+- `mp`: [`CMP.Microphysics2MParams`](@ref) with P3 ice
 - `ArrayType`: the array type of the tables, such as `Array`
 
 # Keyword arguments
@@ -85,47 +84,33 @@ throw an `ArgumentError` for tables built from other parameters.
 - `generator`: the `QuadratureRule` that evaluates the integrals
 """
 function with_tables(
-    ice_params::CMP.P3IceParams,
+    mp::CMP.Microphysics2MParams,
     ArrayType = Array;
-    grid = P3TableGrid(ice_params),
-    generator = GaussLegendre(eltype(ice_params.scheme), 16),
+    grid = P3TableGrid(mp),
+    generator = GaussLegendre(eltype(ice_parameters(mp).scheme), 16),
 )
-    check_liquid_pdfs(ice_params)
+    ice_params = ice_parameters(mp)
     FT = eltype(ice_params.scheme)
-    groups = map(table_groups(ice_params, grid, generator), grid.groups) do (; point, logs, inner), axes
+    groups = map(table_groups(mp, grid, generator), grid.groups) do (; point, logs, inner), axes
         UniformTable(tabulate(point, inner ? Base.tail(axes) : axes, ArrayType), axes, FT; logs, inner)
     end
-    return with_integration(ice_params, P3Tables(groups, table_fingerprint(ice_params)))
+    ice = with_integration(ice_params, P3Tables(groups, table_fingerprint(mp)))
+    return CMP.Microphysics2MParams(mp.cloud, mp.rain, mp.processes, mp.air_properties, ice)
 end
-with_tables(mp::CMP.Microphysics2MParams, args...; kwargs...) =
-    CMP.Microphysics2MParams(
-        mp.cloud, mp.rain, mp.processes, mp.air_properties, with_tables(ice_parameters(mp), args...; kwargs...),
-    )
 
 function with_integration(ice_params, integration)
     fields = map(name -> name === :integration ? integration : getproperty(ice_params, name), propertynames(ice_params))
     return CMP.P3IceParams(fields...)
 end
 
-table_fingerprint((; scheme, terminal_velocity, cloud_pdf, rain_pdf)) =
-    hash((scheme, terminal_velocity, cloud_pdf, rain_pdf))
+table_fingerprint((; cloud, rain, ice)) = hash((ice.scheme, ice.terminal_velocity, cloud, rain))
 
-"""
-    tables_are_current(ice_params)
-
-Return whether the size-distribution integrals of `ice_params` evaluate with its own parameters, `false` only for [`P3Tables`](@ref) built from other parameters.
-
-`ice_params` is a [`CMP.P3IceParams`](@ref), or a [`CMP.Microphysics2MParams`](@ref), which is
-current without ice.
-"""
-tables_are_current(mp::CMP.Microphysics2MParams) = isnothing(mp.ice) || tables_are_current(mp.ice)
-tables_are_current(ice_params::CMP.P3IceParams) =
-    !(ice_params.integration isa P3Tables) || ice_params.integration.fingerprint == table_fingerprint(ice_params)
-
-CMP.check_integration(tables::P3Tables, ice_params) =
-    tables.fingerprint == table_fingerprint(ice_params) ? nothing :
+CMP.check_integration(tables::P3Tables, mp) =
+    tables.fingerprint == table_fingerprint(mp) ? nothing :
     throw(
-        ArgumentError("the P3 tables were built from other parameters, build the parameters with P3Scheme.with_tables"),
+        ArgumentError(
+            "the P3 tables were built from other parameters, build the parameters with P3Scheme.with_tables",
+        ),
     )
 
 Base.broadcastable(tables::P3Tables) = tuple(tables)

@@ -55,28 +55,23 @@ P3IceParams(toml_dict::CP.ParamDict; quadrature_order = 16,
 which constructs the parameterization with components:
 - `scheme` = [`ParametersP3`](@ref)
 - `terminal_velocity`
-- `cloud_pdf` = [`CloudParticlePDF_SB2006`](@ref)
-- `rain_pdf` = [`RainParticlePDF_SB2006`](@ref)
 
 # Keyword arguments
 - `quadrature_order`: order of the default `Quadrature.GaussLegendre` rule (default: 16)
 - `terminal_velocity`: the ice and rain terminal velocities, [`Chen2022VelType`](@ref) (default) or
   [`MitchellHeymsfield2005VelType`](@ref)
-- `integration`: how the size-distribution integrals are evaluated, a `Quadrature.QuadratureRule`
-  (default: `Quadrature.GaussLegendre(FT, quadrature_order)`). Pass a quadrature rule to use a rule
-  other than Gauss-Legendre; for lookup tables, build the parameters with `P3Scheme.with_tables`.
-  Tables built from other parameters throw an `ArgumentError`, see [`check_integration`](@ref).
+- `integration`: how the size-distribution integrals are evaluated,
+  a `Quadrature.QuadratureRule` (default: `Quadrature.GaussLegendre(FT, quadrature_order)`).
+  For lookup tables, build the parameters with `P3Scheme.with_tables`.
+  Tables built from other parameters throw an `ArgumentError` in [`Microphysics2MParams`](@ref),
+  see `check_integration`.
 
 """
-@kwdef struct P3IceParams{P3, VL, PDc, PDr, Q} <: ParametersType
+@kwdef struct P3IceParams{P3, VL, Q} <: ParametersType
     "The core P3 scheme parameters"
     scheme::P3
     "The terminal velocity parameterization"
     terminal_velocity::VL
-    "The cloud droplet size distribution"
-    cloud_pdf::PDc
-    "The rain drop size distribution"
-    rain_pdf::PDr
     "How the size-distribution integrals are evaluated, a quadrature rule such as [`Quadrature.GaussLegendre`](@ref), or lookup tables, [`P3Scheme.P3Tables`](@ref CloudMicrophysics.P3Scheme.P3Tables)"
     integration::Q = QUAD.GaussLegendre(Float64, 16)
 end
@@ -89,34 +84,26 @@ function P3IceParams(toml_dict::CP.ParamDict;
     integration = QUAD.GaussLegendre(CP.float_type(toml_dict), quadrature_order),
     terminal_velocity = Chen2022VelType(toml_dict),
 )
-    ice_params = P3IceParams(;
-        scheme = ParametersP3(toml_dict),
-        terminal_velocity,
-        cloud_pdf = CloudParticlePDF_SB2006(toml_dict),
-        rain_pdf = RainParticlePDF_SB2006(toml_dict),
-        integration,
-    )
-    check_integration(integration, ice_params)
-    return ice_params
+    return P3IceParams(; scheme = ParametersP3(toml_dict), terminal_velocity, integration)
 end
 
 """
-    check_integration(integration, ice_params)
+    check_integration(integration, mp)
 
-Throw an `ArgumentError` if `integration` cannot evaluate the size-distribution integrals of the [`P3IceParams`](@ref) `ice_params`.
+Throw an `ArgumentError` if `integration` cannot evaluate the size-distribution integrals of the [`Microphysics2MParams`](@ref) `mp`.
 
-A quadrature rule evaluates them for any parameters. Lookup tables evaluate them only for the
-parameters they were built from, see `P3Scheme.with_tables`.
+A quadrature rule evaluates them for any parameters.
+Lookup tables evaluate them only for the parameters they were built from, see `P3Scheme.with_tables`.
 """
-check_integration(integration, ice_params) = nothing
+check_integration(integration, mp) = nothing
 
 """
     Microphysics2MParams{CL, RA, PR, AP, ICE}
 
 Parameters of the 2-moment microphysics: its categories of particles, its warm rain and its ice.
 
-With `ice = nothing` the scheme is warm rain only, and with [`P3IceParams`](@ref) it includes P3 ice.
-The liquid-ice collisions describe the drops with `cloud_pdf` and `rain_pdf` of the `P3IceParams`, not with `cloud` and `rain`.
+With `ice = nothing` the scheme is warm rain only, and with [`P3IceParams`](@ref) it includes P3 ice,
+whose processes act on the same cloud droplets and raindrops.
 
 # Fields
 $(DocStringExtensions.FIELDS)
@@ -142,6 +129,17 @@ mp_p3 = CMP.Microphysics2MParams(toml_dict; with_ice = true)   # warm rain and P
     air_properties::AP
     "P3 ice, [`P3IceParams`](@ref), or `nothing`"
     ice::ICE
+    function Microphysics2MParams(
+        cloud::CL,
+        rain::RA,
+        processes::PR,
+        air_properties::AP,
+        ice::ICE,
+    ) where {CL, RA, PR, AP, ICE}
+        mp = new{CL, RA, PR, AP, ICE}(cloud, rain, processes, air_properties, ice)
+        isnothing(ice) || check_integration(ice.integration, mp)
+        return mp
+    end
 end
 Base.show(io::IO, mime::MIME"text/plain", x::Microphysics2MParams) =
     ShowMethods.verbose_show_type_and_fields(io, mime, x)

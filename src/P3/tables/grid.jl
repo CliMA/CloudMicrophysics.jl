@@ -31,7 +31,7 @@ in one pass has that axis first. The coordinates are
 - `w`: the rime coordinate of [`rime_coordinate`](@ref), from 0 to 1,
 - `ρ_rim` [kg/m³]: within [`rime_density_bounds`](@ref),
 - `logρₐ` [log(kg/m³)]: within the log of `ρₐ_bounds`,
-- `cloud_logx̄`, `rain_logx̄` [log(kg)]: within [`liquid_mass_bounds`](@ref),
+- `cloud_logm̄`, `rain_logm̄` [log(kg)]: within [`liquid_mass_bounds`](@ref),
 - `logR`: the log of the ratio of the impact scale to the temperature below freezing, see
   [`rime_density_point`](@ref), from 6 below to 6 above the range from 1 to 12 of
   [`rime_density_at`](@ref),
@@ -44,15 +44,12 @@ A coordinate outside an axis reads the table at the nearest end of the axis.
 
 # Construction
 
-    P3TableGrid(ice_params; ρₐ_bounds = (0.005, 1.7), points...)
+    P3TableGrid(mp; ρₐ_bounds = (0.005, 1.7), points...)
 
-The keyword arguments `points` replace the numbers of points of the families of
-[`TABLE_POINTS`](@ref). `P3TableGrid(mp; kwargs...)` takes the ice parameters of a
-[`CMP.Microphysics2MParams`](@ref).
+The keyword arguments `points` replace the numbers of points of the families of [`TABLE_POINTS`](@ref).
 
 # Arguments
-- `ice_params`: [`CMP.P3IceParams`](@ref)
-  with a [`CMP.CloudParticlePDF_SB2006`](@ref) and a [`CMP.RainParticlePDF_SB2006`](@ref)
+- `mp`: [`CMP.Microphysics2MParams`](@ref) with P3 ice, whose cloud and rain categories set the limits of `cloud_logm̄` and `rain_logm̄`
 
 # Fields
 $(FIELDS)
@@ -70,28 +67,27 @@ The default numbers of points of the axes of the [`P3TableGrid`](@ref), for each
 const TABLE_POINTS = (;
     slope = (; logλ = 128, w = 16, ρ_rim = 16),
     ice = (; logλ = 128, w = 33, ρ_rim = 12, logρₐ = 18),
-    cloud_collision = (; logλ = 96, w = 17, ρ_rim = 8, logρₐ = 10, cloud_logx̄ = 24),
-    rain_collision = (; logλ = 64, w = 33, ρ_rim = 12, logρₐ = 10, rain_logx̄ = 12),
-    rime_density = (; logλ = 16, w = 5, ρ_rim = 4, logρₐ = 5, cloud_logx̄ = 8, rain_logx̄ = 6, logR = 32),
+    cloud_collision = (; logλ = 96, w = 17, ρ_rim = 8, logρₐ = 10, cloud_logm̄ = 24),
+    rain_collision = (; logλ = 64, w = 33, ρ_rim = 12, logρₐ = 10, rain_logm̄ = 12),
+    rime_density = (; logλ = 16, w = 5, ρ_rim = 4, logρₐ = 5, cloud_logm̄ = 8, rain_logm̄ = 6, logR = 32),
     wet_set = (;
         logλ = 32,
         w = 9,
         ρ_rim = 4,
         logρₐ = 5,
-        cloud_logx̄ = 8,
-        rain_logx̄ = 8,
+        cloud_logm̄ = 8,
+        rain_logm̄ = 8,
         logD = 96,
         number_logit = 25,
         μ = 64,
     ),
 )
 
-function P3TableGrid(ice_params::CMP.P3IceParams; ρₐ_bounds = (0.005, 1.7), points...)
-    check_liquid_pdfs(ice_params)
+function P3TableGrid(mp::CMP.Microphysics2MParams; ρₐ_bounds = (0.005, 1.7), points...)
     issubset(keys(points), keys(TABLE_POINTS)) ||
         throw(ArgumentError("the table families are $(keys(TABLE_POINTS)), got $(keys(points))"))
     (; slope, ice, cloud_collision, rain_collision, rime_density, wet_set) = merge(TABLE_POINTS, values(points))
-    params = ice_params.scheme
+    params = ice_parameters(mp).scheme
     FT = eltype(params)
     λ_bounds = integral_logλ_bounds(params)
     (; logD_bounds, μ_bounds) = collision_diameter_bounds(params, λ_bounds)
@@ -101,8 +97,8 @@ function P3TableGrid(ice_params::CMP.P3IceParams; ρₐ_bounds = (0.005, 1.7), p
         w = (zero(FT), one(FT)),
         ρ_rim = rime_density_bounds(params),
         logρₐ = log.(FT.(ρₐ_bounds)),
-        cloud_logx̄ = log.(liquid_mass_bounds(ice_params.cloud_pdf)),
-        rain_logx̄ = log.(liquid_mass_bounds(ice_params.rain_pdf)),
+        cloud_logm̄ = log.(liquid_mass_bounds(mp.cloud)),
+        rain_logm̄ = log.(liquid_mass_bounds(mp.rain)),
         logR = (FT(-6), log(FT(12)) + 6),
         logD = logD_bounds,
         number_logit = (log(p) - log(1 - p), log(1 - p) - log(p)),
@@ -114,21 +110,20 @@ function P3TableGrid(ice_params::CMP.P3IceParams; ρₐ_bounds = (0.005, 1.7), p
     return P3TableGrid((;
         slope = (TableAxis(logλ_bounds(params)..., slope.logλ), axes(slope, :w, :ρ_rim)...),
         ice = axes(ice, ice_axes...),
-        cloud_collision = axes(cloud_collision, ice_axes..., :cloud_logx̄),
-        rain_collision = axes(rain_collision, ice_axes..., :rain_logx̄),
-        cloud_rime_density = axes(rime_density, :logR, ice_axes..., :cloud_logx̄),
-        rain_rime_density = axes(rime_density, :logR, ice_axes..., :rain_logx̄),
+        cloud_collision = axes(cloud_collision, ice_axes..., :cloud_logm̄),
+        rain_collision = axes(rain_collision, ice_axes..., :rain_logm̄),
+        cloud_rime_density = axes(rime_density, :logR, ice_axes..., :cloud_logm̄),
+        rain_rime_density = axes(rime_density, :logR, ice_axes..., :rain_logm̄),
         collision_bounds = axes(wet_set, :μ),
-        cloud_collected = axes(wet_set, particle_axes..., :cloud_logx̄),
-        rain_collected = axes(wet_set, particle_axes..., :rain_logx̄),
+        cloud_collected = axes(wet_set, particle_axes..., :cloud_logm̄),
+        rain_collected = axes(wet_set, particle_axes..., :rain_logm̄),
         capacity = axes(wet_set, particle_axes...),
-        cloud_fraction = axes(wet_set, :number_logit, ice_axes..., :cloud_logx̄),
-        rain_fraction = axes(wet_set, :number_logit, ice_axes..., :rain_logx̄),
+        cloud_fraction = axes(wet_set, :number_logit, ice_axes..., :cloud_logm̄),
+        rain_fraction = axes(wet_set, :number_logit, ice_axes..., :rain_logm̄),
         capacity_fraction = axes(wet_set, :number_logit, ice_axes...),
     ))
 end
 
-P3TableGrid(mp::CMP.Microphysics2MParams; kwargs...) = P3TableGrid(ice_parameters(mp); kwargs...)
 
 """
     integral_logλ_bounds(params)
@@ -147,11 +142,6 @@ end
 ice_parameters(mp::CMP.Microphysics2MParams) = ice_parameters(mp.ice)
 ice_parameters(ice_params::CMP.P3IceParams) = ice_params
 ice_parameters(::Nothing) = throw(ArgumentError("the P3 tables need parameters with P3 ice"))
-
-function check_liquid_pdfs((; cloud_pdf, rain_pdf))
-    foreach(liquid_mass_bounds, (cloud_pdf, rain_pdf))
-    return nothing
-end
 
 """
     collision_diameter_bounds(params, (logλ_lo, logλ_hi); n = 257)
@@ -198,15 +188,13 @@ function collision_logξ_hi(μ)
 end
 
 """
-    liquid_mass_bounds(pdf)
+    liquid_mass_bounds(category)
 
-Return the smallest and largest mean particle mass [kg] of a liquid size distribution the tables support.
+Return the smallest and largest mean particle mass [kg] of a liquid category that the tables support.
 
-For [`CMP.CloudParticlePDF_SB2006`](@ref) and [`CMP.RainParticlePDF_SB2006`](@ref),
-these are the bounds of the mean particle mass of the distribution.
-Any other distribution throws an `ArgumentError`.
+For a [`CMP.ParticleCategory`](@ref), these are the limits of the mean particle mass of its field `limits`.
+Any other argument throws an `ArgumentError`.
 """
-liquid_mass_bounds(pdf::Union{CMP.CloudParticlePDF_SB2006, CMP.RainParticlePDF_SB2006}) =
-    CM2.mean_mass_bounds(pdf)
-liquid_mass_bounds(pdf) =
-    throw(ArgumentError("the P3 tables do not support the liquid size distribution $(nameof(typeof(pdf)))"))
+liquid_mass_bounds((; limits)::CMP.ParticleCategory) = (limits.m_min, limits.m_max)
+liquid_mass_bounds(category) =
+    throw(ArgumentError("the P3 tables do not support the liquid category $(nameof(typeof(category)))"))

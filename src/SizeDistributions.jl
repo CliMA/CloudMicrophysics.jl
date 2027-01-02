@@ -12,7 +12,6 @@ import SpecialFunctions as SF
 import ..Utilities as UT
 import ..Parameters as CMP
 import ..Common as CO
-import ..DistributionTools: size_distribution
 
 export SizeDistribution, size_distribution
 

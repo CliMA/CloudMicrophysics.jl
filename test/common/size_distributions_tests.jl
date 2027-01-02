@@ -4,20 +4,16 @@ import ForwardDiff as FD
 import QuadGK as QGK
 
 import CloudMicrophysics.Common as CO
-import CloudMicrophysics.DistributionTools as DT
-import CloudMicrophysics.Microphysics2M as CM2
 import CloudMicrophysics.Parameters as CMP
 import CloudMicrophysics.SizeDistributions as SD
 import CloudMicrophysics.TerminalVelocities as TV
 import CloudMicrophysics.Utilities as UT
 
-# The moments of the size distributions against integrals over the diameter,
-# and the distributions against those of `Microphysics2M`
+# The moments and the mean fall speeds of the size distributions against integrals over the diameter
 function test_size_distributions(::Type{FT}) where {FT}
     toml_dict = CP.create_toml_dict(FT)
     cloud = CMP.ParticleCategory(CMP.CloudLiquid, toml_dict)
     rain = CMP.ParticleCategory(CMP.Rain, toml_dict)
-    (pdf_c, pdf_r) = (CMP.CloudParticlePDF_SB2006(toml_dict), CMP.RainParticlePDF_SB2006(toml_dict))
     ρₐ = FT(1.2)
     k_m = FT(π) / 6 * rain.particle.ρ
     function integral(f, d)
@@ -62,22 +58,6 @@ function test_size_distributions(::Type{FT}) where {FT}
             for D in D_eq .* FT[0.3, 1, 1.5]
                 TT.@test N′(D) ≈ d.Ñ / D_eq * N̂′(D / D_eq) rtol = 100eps(FT)
             end
-        end
-    end
-
-    TT.@testset "size distributions against Microphysics2M ($FT)" begin
-        for ((category, qs, Ns), pdf) in zip(cases, (pdf_c, pdf_r)), q in qs, N in Ns
-            d = SD.SizeDistribution(category, (; L = ρₐ * q, N))
-            TT.@test d.Ñ ≈ CM2.bounded_number(pdf, q, ρₐ, N) rtol = 16eps(FT)
-            (N′, N′_ref) = (SD.size_distribution(d), DT.size_distribution(pdf, q, ρₐ, N))
-            for D in SD.equivalent_diameter(d) .* FT[0.3, 1, 1.5]
-                TT.@test N′(D) ≈ N′_ref(D) rtol = 1000eps(FT)
-            end
-            p = FT(1e-6)
-            bounds = CM2.get_size_distribution_bounds(pdf, q, ρₐ, N, p)
-            # for the cloud droplets, the upper bound takes the fraction `p`,
-            # where `Microphysics2M` takes the rounded `1 - (1 - p)`
-            TT.@test all(isapprox.(SD.diameter_bounds(d, p), bounds; rtol = 1e-3))
         end
     end
 

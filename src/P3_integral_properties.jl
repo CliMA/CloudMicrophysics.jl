@@ -37,9 +37,9 @@ The moments are
     # Get reduced lower and upper bounds from quantiles
     k = μ + moment_order
     λ = exp(logλ)
-    # μ == 1 here, so use the unit-μ quantile (avoids a `(z/λ)^1` runtime pow per bound)
-    D_min = DT.generalized_gamma_quantile_unit_μ(k, λ, FT(p))
-    D_max = DT.generalized_gamma_quantile_unit_μ(k, λ, FT(1 - p))
+    # quantiles of the gamma distribution `D^k exp(-λ D)`
+    D_min = UT.gamma_inc_inv(k + 1, FT(p), 1 - FT(p)) / λ
+    D_max = UT.gamma_inc_inv(k + 1, FT(1 - p), 1 - FT(1 - p)) / λ
 
     # Only integrate up to the maximum diameter, `D_max`, including intermediate thresholds
     # If `F_rim` is very close to 1, `D_cr` may be greater than `D_max`, in which case it is disregarded.
