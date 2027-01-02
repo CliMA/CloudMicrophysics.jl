@@ -52,6 +52,8 @@ const _PHI2 = _series(Float64, 2, 0, _N_TERMS)
 const _PSI1 = _series(Float64, 2, 1, _N_TERMS)
 const _PSI2 = _series(Float64, 3, 1, _N_TERMS)
 
+# The coefficients of a series are evaluated with `@inline evalpoly`.
+# Without `@inline` at the call, `evalpoly` is a function call on a GPU, which loads the coefficients from memory.
 @inline _phi1_series(::Type{Float32}) = _PHI1_FLOAT32
 @inline _phi2_series(::Type{Float32}) = _PHI2_FLOAT32
 @inline _psi1_series(::Type{Float32}) = _PSI1_FLOAT32
@@ -134,8 +136,8 @@ end
     inv_x_far = inv(x_far)
     p1_far = _one_minus_exp_neg(FT, x_far, e) * inv_x_far  # `e` is `exp(-x_far)` where this is selected
     p2_far = (one(x) - p1_far) * inv_x_far
-    p1 = ifelse(is_near, evalpoly(x_near, _phi1_series(FT)), p1_far)
-    p2 = ifelse(is_near, evalpoly(x_near, _phi2_series(FT)), p2_far)
+    p1 = ifelse(is_near, @inline(evalpoly(x_near, _phi1_series(FT))), p1_far)
+    p2 = ifelse(is_near, @inline(evalpoly(x_near, _phi2_series(FT))), p2_far)
     return (p1, p2)
 end
 
@@ -175,8 +177,8 @@ below 10 and 200 in `Float64`.
     p2_far = (one(x) - p1_far) * inv_x_far
     psi1_far = _nonneg(p1_far - e_far) * inv_x_far
     psi2_far = _nonneg(p2_far - psi1_far) * inv_x_far
-    psi1 = ifelse(is_near, evalpoly(x_near, _psi1_series(FT)), psi1_far)
-    psi2 = ifelse(is_near, evalpoly(x_near, _psi2_series(FT)), psi2_far)
+    psi1 = ifelse(is_near, @inline(evalpoly(x_near, _psi1_series(FT))), psi1_far)
+    psi2 = ifelse(is_near, @inline(evalpoly(x_near, _psi2_series(FT))), psi2_far)
     return (psi1, psi2)
 end
 
