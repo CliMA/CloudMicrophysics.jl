@@ -5,19 +5,23 @@
 """
     _relaxation_coefficient(S, τ, Γ, δ, tol)
 
-Coefficient `c` of a vapor ↔ cloud-condensate phase change written as `rate = c δ`, with `δ`
-the vapor excess over the saturation of that phase: `c = 1/(τ Γ)`, the non-equilibrium
-scheme's rate per unit excess when its pool is not limiting (`_joint_vapor_transfers` lowers it
-to the scheme's pool-bounded rate for a phase that stays a sink over the step), or `0` when
-the process is disabled (`τ = Inf`) or its rate was zeroed by a switch or limiter
-(`S = 0` at `|δ| > tol`).
+Return the coefficient `c` [1/s] of a cloud phase change with the rate `c δ`.
+
+- Disabled process (`τ = Inf`): `0`.
+- Formation that the scheme blocks (`S = 0` at `δ > tol`): `0`.
+- Otherwise: `1/(τ Γ)`, also without condensate in subsaturated air (`S = 0` at `δ < -tol`),
+  because the condensate can form later in the step.
+
+`S` is the rate of the scheme [kg/kg/s], `τ` its relaxation timescale [s] and `Γ` its latent-heat factor.
+`δ` is the vapor excess over the saturation of the phase [kg/kg], which counts as zero where `|δ| ≤ tol`.
+The coefficient does not include the limit of the rate by the content (`_coefficient_limited_by_content`).
 """
 @inline function _relaxation_coefficient(S, τ, Γ, δ, tol)
     FT = typeof(S)
     τ_c = clamp(τ, eps(FT), floatmax(FT))
     c = ifelse(τ < floatmax(FT), one(FT) / (τ_c * Γ), zero(FT))
-    off = (S == zero(FT)) & (abs(δ) > tol)
-    return ifelse(off, zero(FT), c)
+    blocked = (S == zero(FT)) & (δ > tol)
+    return ifelse(blocked, zero(FT), c)
 end
 
 """
@@ -34,29 +38,90 @@ only (`conv_q_rai_to_q_vap` returns `min(0, ⋅)`).
     return ifelse(excess, max(S / ifelse(excess, δ, one(FT)), zero(FT)), zero(FT))
 end
 
-"""
-    _averaged_excess(δ₀, A, invτ, Δt)
+# Coefficient of a cloud phase change: `S/δ` in subsaturated air, and `c` otherwise.
+# `S/δ` is less than `c` where the content limits the rate.
+@inline _coefficient_limited_by_content(c, S, δ, tol) = ifelse(δ < -tol, min(c, _ratio_coefficient(S, δ, tol)), c)
 
-Time average over `Δt` of the exact solution of `dδ/dt = A - δ/τ` (Morrison &
-Milbrandt 2015, eq. C5): `δ̄ = A τ + (δ₀ - A τ) φ(Δt/τ)` with the factor `φ` of
-[`_relaxation_average_factor`](@ref). Reduces to `δ₀` when
-`invτ = 1/τ = 0` (no active process).
-"""
-@inline function _averaged_excess(δ₀, A, invτ, Δt)
-    FT = typeof(δ₀)
-    x = invτ * Δt                       # Δt/τ
-    active = x > eps(FT)                # for x ≤ eps the average is δ₀ to round-off
-    τ = Δt / max(x, eps(FT))
-    return ifelse(active, A * τ + (δ₀ - A * τ) * _relaxation_average_factor(x), δ₀)
+# Coefficient of cloud ice at the averaged excess `δ̄ᵢ`, given its coefficient `c` at the initial excess `δᵢ`.
+# Where the two excesses have opposite signs, the cloud ice takes the timescale of the other direction:
+# where cloud liquid evaporates into air that is subsaturated over ice, the vapor ends above ice saturation,
+# and the ice grows with its deposition timescale.
+# A coefficient of zero stays zero.
+@inline function _coefficient_in_direction(c, ice::VaporRelaxation, Γ, δᵢ, δ̄ᵢ, tol)
+    changes_sign = ((δᵢ < 0) & (δ̄ᵢ > 0)) | ((δᵢ > 0) & (δ̄ᵢ < 0))
+    reverses = changes_sign & (c > 0) & (ice.τ_reverse != ice.τ)
+    return ifelse(reverses, _relaxation_coefficient(one(c), ice.τ_reverse, Γ, δ̄ᵢ, tol), c)
 end
 
 """
-    _joint_averaged_excesses(c_l, c_r, c_i, c_s, Γₗ, Γᵢ, κ_il, κ_li, δₗ, δᵢ, Δs, Δt)
+    _averaged_excess(δ₀, A, x, φ, Δt)
 
-Step-averaged vapor excesses over liquid and over ice saturation of the joint
-relaxation (see `_joint_vapor_transfers`), written in the excess of the primary phase.
+Return the average over the step of the solution of `dδ/dt = A - δ/τ` (Morrison & Milbrandt 2015, eq. C5),
+
+    A τ + (δ₀ - A τ) φ,    φ = φ₁(-x),    x = Δt/τ,
+
+which is `δ₀` if no process is active (`x = 0`).
 """
-@inline function _joint_averaged_excesses(c_l, c_r, c_i, c_s, Γₗ, Γᵢ, κ_il, κ_li, δₗ, δᵢ, Δs, Δt)
+@inline function _averaged_excess(δ₀, A, x, φ, Δt)
+    FT = typeof(δ₀)
+    is_active = x > eps(FT)  # below, the average is δ₀ to rounding
+    τ = Δt / max(x, eps(FT))
+    return ifelse(is_active, A * τ + (δ₀ - A * τ) * φ, δ₀)
+end
+
+# Cloud liquid or cloud ice whose mass `q` [kg/kg] decays as `q exp(-x t/Δt)` over the step, with `φ = φ₁(-x)`
+@inline _decaying_cloud(q, x) = (; q, x, φ = EI.phi1_neg(x))
+# Mass that a decaying cloud loses to the vapor over the step [kg/kg]: `q (1 - exp(-x)) = q x φ₁(-x)`
+@inline _mass_lost_to_vapor((; q, x, φ)) = q * x * φ
+# The decaying cloud if `condition` is true, and one without mass otherwise
+@inline _keep_if(condition, (; q, x, φ)) = (; q = ifelse(condition, q, zero(q)), x, φ)
+
+"""
+    _averaged_vapor_from(cloud, x, φ)
+
+Return the vapor `v` [kg/kg] that a decaying cloud (`_decaying_cloud`) adds to the air, averaged over the step.
+
+The cloud has the mass `q` and the decay `x_cloud` over the step.
+The other phase changes remove its vapor with the decay `x` over the step, at which `φ = φ₁(-x)`:
+
+    dv/ds = q x_cloud exp(-x_cloud s) - x v,    v(0) = 0,    s = t/Δt.
+
+The average of `v` is a divided difference of `φ₁` ([`ExponentialIntegrators.dd_phi1_neg`](@ref)):
+
+    q x_cloud (φ₁(-x_cloud) - φ₁(-x)) / (x - x_cloud).
+
+It is zero without a decaying cloud (`nothing`).
+"""
+@inline _averaged_vapor_from(::Nothing, x, φ) = zero(x)
+@inline _averaged_vapor_from(cloud, x, φ) = cloud.q * cloud.x * EI.dd_phi1_neg(cloud.x, x, cloud.φ, φ)
+
+"""
+    _joint_averaged_excesses(
+        c_l, c_r, c_i, c_s, Γₗ, Γᵢ, κ_il, κ_li, δₗ, δᵢ, Δs, Δt,
+        decaying_cloud_l = nothing, decaying_cloud_i = nothing,
+    )
+
+Return the vapor excesses over liquid and over ice saturation, averaged over the step.
+
+The excess `δp` over the primary phase, which is the phase with the larger `Γ c`, follows
+
+    dδp/dt = A - δp/τ + sources,    1/τ = Γp Cp + κ Cs,    A = -σ Δs κ Cs.
+
+- `Cp`, `Cs`: summed coefficients `c` [1/s] of the primary phase and of the other phase.
+- `Γp`, `κ`: factors of the latent heat of the primary phase and of the other phase,
+  both for the saturation over the primary phase.
+- `Δs`: saturation over liquid minus saturation over ice [kg/kg].
+- `σ`: 1 if liquid is the primary phase, and -1 if ice is. The excess over the other phase is `δp + σ Δs`.
+- sources: vapor from the decaying cloud liquid and cloud ice, `Γp` or `κ` times `q x_cloud exp(-x_cloud t/Δt) / Δt`.
+  They add `Γp` or `κ` times `_averaged_vapor_from` to the average.
+
+With this choice of the primary phase, the average is exact if only one phase exchanges vapor.
+Cloud ice that decays alone is an exception, because all coefficients are then zero and liquid is the primary phase.
+"""
+@inline function _joint_averaged_excesses(
+    c_l, c_r, c_i, c_s, Γₗ, Γᵢ, κ_il, κ_li, δₗ, δᵢ, Δs, Δt,
+    decaying_cloud_l = nothing, decaying_cloud_i = nothing,
+)
     FT = typeof(δₗ)
     a = c_l + c_r
     b = c_i + c_s
@@ -67,9 +132,13 @@ relaxation (see `_joint_vapor_transfers`), written in the excess of the primary 
     Cs = ifelse(liquid_primary, b, a)
     δp = ifelse(liquid_primary, δₗ, δᵢ)
     σ = ifelse(liquid_primary, one(FT), -one(FT))
-    invτ = Γp * Cp + κ * Cs
     A = -σ * Δs * κ * Cs
-    δ̄p = _averaged_excess(δp, A, invτ, Δt)
+    x = (Γp * Cp + κ * Cs) * Δt  # Δt/τ
+    φ = EI.phi1_neg(x)
+    δ̄p =
+        _averaged_excess(δp, A, x, φ, Δt) +
+        ifelse(liquid_primary, Γₗ, κ_li) * _averaged_vapor_from(decaying_cloud_l, x, φ) +
+        ifelse(liquid_primary, κ_il, Γᵢ) * _averaged_vapor_from(decaying_cloud_i, x, φ)
     δ̄s = δ̄p + σ * Δs
     return (ifelse(liquid_primary, δ̄p, δ̄s), ifelse(liquid_primary, δ̄s, δ̄p))
 end
@@ -125,50 +194,46 @@ end
 
 """
     _joint_vapor_transfers(
-        src, constraint, tps, ρ, T, q_tot, q_lcl, q_icl, q_rai, q_sno, Δt, thermo, pool,
+        src, constraint, tps, ρ, T, q_tot, q_lcl, q_icl, q_rai, q_sno, Δt, thermo, pool;
+        max_decay_ratio = 5 // 4,
     )
 
-Transfers over the step of the four vapor-driven phase changes (cloud liquid
-condensation/evaporation, rain evaporation, cloud ice deposition/sublimation, snow
-deposition/sublimation), treated as one relaxation of the shared vapor excess with the
-latent-heat feedback of all of them (Morrison & Milbrandt 2015, Appendix C, eqs. C1-C7,
-extended to snow and rain).
+Return the transfers between the vapor and the four condensate species over the step.
 
-Each process has an instantaneous rate `c_k δ_k`, where `δ_k` is the excess over the
-saturation of its phase and `c_k` its rate per unit excess (`_relaxation_coefficient`,
-`_ratio_coefficient`). Written in the excess `δ_p` of the primary phase (the phase with the
-larger excess-decay rate, so that the single-process limits are exact), with
-`δ_s = δ_p + σ (q*_liq - q*_ice)` for the other phase,
+The transfer of the species `k` is
 
-    dδ_p/dt = A - δ_p/τ,   1/τ = Γ_p C_p + κ_sp C_s,   A = -σ (q*_liq - q*_ice) κ_sp C_s,
+    Δq_k = max(c_k δ̄_k Δt, -pool_k).
 
-where `C_p`, `C_s` sum the coefficients of the processes of each phase,
-`Γ_p = 1 + (L_p/c_p) dq*_p/dT`, and `κ_sp = 1 + (L_s/c_p) dq*_p/dT` is the effect of the
-secondary phase's latent heat on the primary saturation. `A` is the Wegener-Bergeron-Findeisen
-drive (liquid evaporating while ice deposits). `δ_p` is time-averaged exactly over the step
-(`_averaged_excess`) and the transfers are `Δq_k = c_k δ̄_k Δt`, with sinks clamped to their
-pools `pool`: the species, or for a cell with a sedimentation inflow the mass of each species
-that the step can remove. For a phase that is a sink at the start of the step, the coefficient
-is lowered to the scheme's pool-bounded rate per unit excess, `min(c_k, S_k/δ_k)`, so a thin
-cloud in dry air evaporates at the scheme's rate `S_k` for `Δt ≪ τ` instead of at
-`|δ_k|/(τ Γ)`, and the effect of this evaporation on the other phase vanishes with the pool.
-Where the averaged excess over the phase turns positive, the phase keeps the full coefficient
-`c_k`, and the averages are evaluated again. Where the cloud ice or snow term is `sink_only`,
-its coefficient is set to zero when the averaged excess over ice is positive, so it only
-sublimates. Where the timescales of deposition and of sublimation of cloud ice differ
-(`τ_reverse` of its [`VaporRelaxation`](@ref)) and the averaged excess over ice has the other
-sign than the initial one, the coefficient is that of the direction of the averaged excess. The
-saturation difference and the `Γ`, `κ` factors are held at their start-of-step values (as in
-MM15); as in P3, pools are not tracked within the step: the exponential solve shares each pool
-among its sinks and a Γ-consistent vapor check on the solved state (`_vapor_limiter_α`) removes
-any deposition that an exhausted pool could not feed.
+- `c_k`: rate per unit excess [1/s] (`_relaxation_coefficient`, `_ratio_coefficient`).
+- `δ̄_k`: vapor excess over the saturation of the phase of `k`, averaged over the step [kg/kg],
+  with the latent heat of all four phase changes (`_joint_averaged_excesses`).
+- `pool_k`: mass of the species that the step can remove, which includes the inflow [kg/kg].
 
-Returns the transfers `(; Δq_lcl, Δq_rai, Δq_icl, Δq_sno)` [kg/kg over the step,
-positive = vapor → condensate], the largest decays `(; D_lcl, D_rai, D_icl, D_sno)` [1/s] of
-the sinks in the exponential step ([`JointVaporTransfer`](@ref)), of rain and snow `max_decay_ratio`
-times their rate per unit mass, and, for the vapor check, the
-lower saturation `q_smin = min(q*_liq, q*_ice)`, its temperature derivative `λ_min`, the
-corresponding `Γ_min`, and the round-off tolerance `q_tol` used for the excesses.
+If the content `q` of a cloud limits its rate at the start, `S = -q/τ`, the smaller of two losses applies:
+
+- Decay: `pool (1 - exp(-x))` with `x = |S| Δt / pool`, which is `Δt/τ` without sedimentation.
+  The lost mass is a source of vapor for the other species.
+- Relaxation: `(S/δ) |δ̄| Δt`, with the excess `δ` at the start.
+
+Further cases:
+
+- `δ̄ > 0`: cloud liquid or cloud ice gains `c δ̄ Δt` with `c = 1/(τ Γ)`, also where it has no mass at the start.
+  A decaying cloud still has the loss above.
+- `δ` and `δ̄` of opposite sign: cloud ice takes the timescale `τ_reverse` of its [`VaporRelaxation`](@ref).
+  Cloud ice with the timescale of sublimation does not gain mass.
+- `δ̄ > 0` and `sink_only`: cloud ice or snow gains nothing. The flag of cloud liquid and rain is not read.
+- The two species of a phase together gain at most the initial excess and the mass that the other phase loses:
+  `Γₗ Δq_liq ≤ max(δₗ, 0) + κ_il max(-Δq_ice, 0)`, and likewise for ice.
+
+`q_lcl`, `q_icl`, `q_rai` and `q_sno` are the contents at which the rates `src` are evaluated [kg/kg].
+The equations are in [Joint relaxation of the vapor-driven phase changes](@ref).
+
+# Returns
+- `Δq_lcl`, `Δq_rai`, `Δq_icl`, `Δq_sno`: transfers [kg/kg], positive from the vapor to the species.
+- `D_max_lcl`, `D_max_rai`, `D_max_icl`, `D_max_sno`: largest decay rates by the loss to the vapor [1/s]
+  ([`JointVaporTransfer`](@ref)), `1/τ` for cloud liquid and cloud ice,
+  and `max_decay_ratio` times the rate per unit mass for rain and snow.
+- `q_smin`, `λ_min`, `Γ_min`, `q_tol`: quantities of the vapor limiter (`_saturation_state`).
 """
 @inline function _joint_vapor_transfers(
     src, constraint::ThermodynamicConstraint, tps::TDI.PS, ρ, T, q_tot, q_lcl, q_icl, q_rai, q_sno, Δt, thermo, pool;
@@ -187,46 +252,70 @@ corresponding `Γ_min`, and the round-off tolerance `q_tol` used for the excesse
     c_i = _relaxation_coefficient(S_i, src.S_phase_change_vap_icl.τ, Γᵢ_rate, δᵢ, q_tol)
     c_r = _ratio_coefficient(S_r, δₗ, q_tol)
     c_s = _ratio_coefficient(S_s, δᵢ, q_tol)
-    # Pool-bounded evaporation and sublimation: where the scheme bounds the rate of a sink by the pool (S = -q/τ
-    # instead of δ/(τΓ)), the phase has the scheme's rate per unit excess, min(c, S/δ). The first averages include
-    # the bound, so that a cloud too thin to supply the vapor does not reverse the averaged excess over the other
-    # phase. A phase whose averaged excess turns positive (pool exhausted, deposition starting) is not bounded.
     FT = typeof(δₗ)
-    c_bounded_l = ifelse(δₗ < -q_tol, min(c_l, max(S_l / min(δₗ, -q_tol), zero(FT))), c_l)
-    c_bounded_i = ifelse(δᵢ < -q_tol, min(c_i, max(S_i / min(δᵢ, -q_tol), zero(FT))), c_i)
-    (δ̄ₗ, δ̄ᵢ) = _joint_averaged_excesses(c_bounded_l, c_r, c_bounded_i, c_s, Γₗ, Γᵢ, κ_il, κ_li, δₗ, δᵢ, Δs, Δt)
-    sink_l = (δₗ < -q_tol) & (δ̄ₗ < zero(FT))
-    sink_i = (δᵢ < -q_tol) & (δ̄ᵢ < zero(FT))
-    # Where the scheme does not bound the rate by the pool, `S/δ = c` to rounding. The relative margin `√eps`
-    # keeps such a sink, and a `ForwardDiff.Dual` that compares its partials at equal values, out of the bound.
-    margin = one(FT) - sqrt(eps(FT))
-    bounded_l = sink_l & (c_bounded_l < margin * c_l)
-    bounded_i = sink_i & (c_bounded_i < margin * c_i)
-    c_l = ifelse(sink_l, c_bounded_l, c_l)
-    c_i = ifelse(sink_i, c_bounded_i, c_i)
-    # A cloud ice relaxation whose averaged excess has the other sign than its initial excess takes the timescale
-    # of the other direction: where cloud liquid evaporates into air that is subsaturated over ice, the vapor ends
-    # above ice saturation, and the ice grows with its deposition timescale.
+    # Largest decay rates 1/τ of cloud liquid and cloud ice in the exponential step.
+    # `_bounded_decay` and the second pass of `_cell_pass_2m` assume that a cloud with the rate -q/τ decays at 1/τ.
+    (D_max_lcl, D_max_icl) = (c_l * Γₗ_rate, c_i * Γᵢ_rate)
+    # The content q of a cloud limits its loss at the start of the step where S = -q/τ, so that S/δ < c.
+    # Elsewhere, S/δ equals c to rounding, and the relative margin √eps keeps `limited_at_start` false.
+    margin = 1 - sqrt(eps(FT))
+    c_limited_l = _coefficient_limited_by_content(c_l, S_l, δₗ, q_tol)
+    c_limited_i = _coefficient_limited_by_content(c_i, S_i, δᵢ, q_tol)
+    limited_at_start_l = c_limited_l < margin * c_l
+    limited_at_start_i = c_limited_i < margin * c_i
+    # A cloud whose content limits its loss at the start decays as q exp(-t/τ)
+    # if this loss is smaller than that of a relaxation with the coefficient S/δ.
+    decaying_cloud_l = _decaying_cloud(pool.q_lcl, _ratio_to_content(max(-S_l, 0), pool.q_lcl) * Δt)
+    decaying_cloud_i = _decaying_cloud(pool.q_icl, _ratio_to_content(max(-S_i, 0), pool.q_icl) * Δt)
+    decays(limited_at_start, c_limited, δ̄, cloud) =
+        limited_at_start & (_mass_lost_to_vapor(cloud) <= -c_limited * δ̄ * Δt)
+    common_args = (Γₗ, Γᵢ, κ_il, κ_li, δₗ, δᵢ, Δs, Δt)  # the same in each evaluation of the averages
+    (δ̄ₗ, δ̄ᵢ) = _joint_averaged_excesses(c_limited_l, c_r, c_limited_i, c_s, common_args...)
+    decays_l = decays(limited_at_start_l, c_limited_l, δ̄ₗ, decaying_cloud_l)
+    decays_i = decays(limited_at_start_i, c_limited_i, δ̄ᵢ, decaying_cloud_i)
+    # A decaying cloud supplies less vapor than one that relaxes, which leaves a larger deficit for the other cloud.
+    # The decay can then be the smaller loss of the other cloud as well. No cloud changes back.
     ice = src.S_phase_change_vap_icl
-    changes_sign_i = ((δᵢ < zero(FT)) & (δ̄ᵢ > zero(FT))) | ((δᵢ > zero(FT)) & (δ̄ᵢ < zero(FT)))
-    reverses_i = changes_sign_i & (c_i > zero(FT)) & (ice.τ_reverse != ice.τ)
-    c_i = ifelse(reverses_i, _relaxation_coefficient(one(FT), ice.τ_reverse, Γᵢ_rate, δ̄ᵢ, q_tol), c_i)
-    c_i = ifelse(src.S_phase_change_vap_icl.sink_only & (δ̄ᵢ > zero(FT)), zero(FT), c_i)
+    c_second_l = ifelse(decays_l, zero(FT), c_limited_l)
+    c_second_i = ifelse(decays_i, zero(FT), c_limited_i)
+    c_second_i = _coefficient_in_direction(c_second_i, ice, Γᵢ_rate, δᵢ, δ̄ᵢ, q_tol)
+    has_two_timescales = ice.τ_reverse != ice.τ
+    deposits_i = has_two_timescales & (δᵢ < 0) & (δ̄ᵢ > 0)
+    (δ̄ₗ, δ̄ᵢ) = _joint_averaged_excesses(
+        c_second_l, c_r, c_second_i, c_s,
+        common_args..., _keep_if(decays_l, decaying_cloud_l), _keep_if(decays_i, decaying_cloud_i),
+    )
+    decays_l |= decays(limited_at_start_l, c_limited_l, δ̄ₗ, decaying_cloud_l)
+    # Cloud ice does not decay where the first averages bring the vapor above ice saturation.
+    # With its deposition timescale, the second averages include little of its vapor and do not show this.
+    decays_i |= decays(limited_at_start_i, c_limited_i, δ̄ᵢ, decaying_cloud_i) & !deposits_i
+    decaying_cloud_l = _keep_if(decays_l, decaying_cloud_l)
+    decaying_cloud_i = _keep_if(decays_i, decaying_cloud_i)
+    # Where the averaged excess is positive, condensate forms with the full coefficient, also where the cloud decays.
+    c_l = ifelse(limited_at_start_l & (δ̄ₗ <= 0), ifelse(decays_l, zero(FT), c_limited_l), c_l)
+    c_i = ifelse(limited_at_start_i & (δ̄ᵢ <= 0), ifelse(decays_i, zero(FT), c_limited_i), c_i)
+    c_i = _coefficient_in_direction(c_i, ice, Γᵢ_rate, δᵢ, δ̄ᵢ, q_tol)
+    c_i = ifelse(ice.sink_only & (δ̄ᵢ > zero(FT)), zero(FT), c_i)
     c_s = ifelse(src.S_phase_change_vap_sno.sink_only & (δ̄ᵢ > zero(FT)), zero(FT), c_s)
-    (δ̄ₗ, δ̄ᵢ) = _joint_averaged_excesses(c_l, c_r, c_i, c_s, Γₗ, Γᵢ, κ_il, κ_li, δₗ, δᵢ, Δs, Δt)
-    Δq_lcl = max(c_l * δ̄ₗ * Δt, -pool.q_lcl)
+    sublimates_i = has_two_timescales & (δᵢ < 0) & (δ̄ᵢ <= 0)
+    (δ̄ₗ, δ̄ᵢ) = _joint_averaged_excesses(c_l, c_r, c_i, c_s, common_args..., decaying_cloud_l, decaying_cloud_i)
+    c_i = ifelse(sublimates_i & (δ̄ᵢ > 0), zero(FT), c_i)  # no gain with the timescale of sublimation
+    Δq_lcl = max(c_l * δ̄ₗ * Δt - _mass_lost_to_vapor(decaying_cloud_l), -pool.q_lcl)
     Δq_rai = max(c_r * δ̄ₗ * Δt, -pool.q_rai)
-    Δq_icl = max(c_i * δ̄ᵢ * Δt, -pool.q_icl)
+    Δq_icl = max(c_i * δ̄ᵢ * Δt - _mass_lost_to_vapor(decaying_cloud_i), -pool.q_icl)
     Δq_sno = max(c_s * δ̄ᵢ * Δt, -pool.q_sno)
-    # Largest decays of the sinks in the exponential step, from their rates per unit mass at `q_lcl`, `q_icl`,
-    # `q_rai` and `q_sno`. The pool-bounded rate `S = -q/τ` held at `S δ̄/δ` is the decay `(δ̄/δ)/τ`; a cloud sink
-    # that the scheme does not bound by the pool has none. The decay matched to the transfer of rain and snow is
-    # large where the transfer is the whole pool; `max_decay_ratio` times the rate per unit mass bounds it.
-    # The 1-moment rates of rain and snow fall more slowly than their mass, and the matched decay exceeds the rate per
-    # unit mass by up to 16% in a cell of a steady rain shaft (steps of up to 40 times the residence time).
-    D_lcl = ifelse(bounded_l, _ratio_to_content(max(-c_l * δ̄ₗ, 0), q_lcl), zero(FT))
-    D_icl = ifelse(bounded_i, _ratio_to_content(max(-c_i * δ̄ᵢ, 0), q_icl), zero(FT))
-    D_rai = _ratio_to_content(FT(max_decay_ratio) * max(-c_r * δ̄ₗ, 0), q_rai)
-    D_sno = _ratio_to_content(FT(max_decay_ratio) * max(-c_s * δ̄ᵢ, 0), q_sno)
-    return (; Δq_lcl, Δq_rai, Δq_icl, Δq_sno, D_lcl, D_rai, D_icl, D_sno, q_smin, λ_min, Γ_min, q_tol)
+    # Liquid gains at most the excess at the start and the mass that ice loses, with the latent heat of both:
+    # Γₗ Δq_liq ≤ max(δₗ, 0) + κ_il max(-Δq_ice, 0), and likewise for ice.
+    Δq_liq, Δq_ice = Δq_lcl + Δq_rai, Δq_icl + Δq_sno
+    f_gain_liq = _bounded_fraction(Γₗ * Δq_liq, max(δₗ, 0) + κ_il * max(-Δq_ice, 0))
+    f_gain_ice = _bounded_fraction(Γᵢ * Δq_ice, max(δᵢ, 0) + κ_li * max(-Δq_liq, 0))
+    Δq_lcl, Δq_rai = f_gain_liq * Δq_lcl, f_gain_liq * Δq_rai
+    Δq_icl, Δq_sno = f_gain_ice * Δq_icl, f_gain_ice * Δq_sno
+    # Largest decay rates of rain and snow: `max_decay_ratio` times their rates per unit mass.
+    # A ratio above 1 allows for the 1-moment rates, which fall more slowly than the mass.
+    D_max_rai = _ratio_to_content(FT(max_decay_ratio) * max(-c_r * δ̄ₗ, 0), q_rai)
+    D_max_sno = _ratio_to_content(FT(max_decay_ratio) * max(-c_s * δ̄ᵢ, 0), q_sno)
+    return (;
+        Δq_lcl, Δq_rai, Δq_icl, Δq_sno, D_max_lcl, D_max_rai, D_max_icl, D_max_sno, q_smin, λ_min, Γ_min, q_tol,
+    )
 end

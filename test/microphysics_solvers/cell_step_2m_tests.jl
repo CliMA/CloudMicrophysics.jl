@@ -6,6 +6,7 @@ import StaticArrays as SA
 
 import CloudMicrophysics.Parameters as CMP
 import CloudMicrophysics.Microphysics2M as CM2
+import CloudMicrophysics.MicrophysicsNonEq as CMNonEq
 import CloudMicrophysics.MicrophysicsSolvers as MS
 import CloudMicrophysics.ThermodynamicsInterface as TDI
 
@@ -24,10 +25,12 @@ q_sat_liq_2m(tps, T, ρ) = TDI.saturation_vapor_specific_content_over_liquid(tps
 "Instantaneous 2-moment warm-rain tendencies `(; dq_lcl_dt, dn_lcl_dt, dq_rai_dt, dn_rai_dt)` for ODE reference integration"
 function warm_rain_ode_tendencies_2m(mp, tps, ρ, T, q_tot, x::MS.WarmRain2M)
     r = MS._warm_rain_rates_2m(mp.warm_rain, tps, T, q_tot, x.q_lcl, x.q_rai, ρ, x.n_lcl, x.n_rai)
-    dq_lcl_dt = r.∂ₜq_lcl_cond + r.acnv.dq_lcl_dt + r.accr.dq_lcl_dt
+    micro = (; q_tot, x.q_lcl, q_icl = zero(T), x.q_rai, q_sno = zero(T))
+    dq_cond_dt = CMNonEq.conv_q_vap_to_q_lcl(mp.warm_rain.condevap, tps, micro, (; ρ, T))
+    dq_lcl_dt = dq_cond_dt + r.acnv.dq_lcl_dt + r.accr.dq_lcl_dt
     dq_rai_dt = r.evap.∂ₜq_rai + r.acnv.dq_rai_dt + r.accr.dq_rai_dt
     # cloud evaporation removes droplets at the mean mass of the state
-    dn_cond_dt = ifelse((r.∂ₜq_lcl_cond < 0) & (x.q_lcl > 0), x.n_lcl / x.q_lcl * r.∂ₜq_lcl_cond, zero(T))
+    dn_cond_dt = ifelse((dq_cond_dt < 0) & (x.q_lcl > 0), x.n_lcl / x.q_lcl * dq_cond_dt, zero(T))
     dn_lcl_dt = r.acnv.dN_lcl_dt / ρ + r.∂ₜN_lcl_sc / ρ + r.accr.dN_lcl_dt / ρ + dn_cond_dt
     dn_rai_dt =
         r.evap.∂ₜρn_rai / ρ + r.acnv.dN_rai_dt / ρ + r.∂ₜN_rai_sc / ρ + r.∂ₜN_rai_br / ρ
@@ -230,11 +233,11 @@ end
         for RH in (FT(0.9999), FT(0.9))
             drying = step(constraint, activated, RH, Δt)
             @test drying.x_bound == zero(X)
-            @test drying.rates.cond < 0 && drying.x_new.n_lcl < activated.n_lcl
+            # The content limits the evaporation at both humidities, so the cloud decays at the rate 1/τ.
+            @test drying.rates.cond < 0
+            @test drying.x_new.n_lcl ≈ activated.n_lcl * exp(-Δt / mp.warm_rain.condevap.τ_relax)
             @test drying.x_new.q_lcl / drying.x_new.n_lcl ≈ activated.q_lcl / activated.n_lcl rtol = 1e-3
         end
-        @test step(constraint, activated, FT(0.9999), Δt).x_new.n_lcl >
-              step(constraint, activated, FT(0.9), Δt).x_new.n_lcl
         # Too many raindrops are bounded also in supersaturated air.
         drops = X(0, 0, 1e-6, 1e6)
         moist_rain = step(constraint, drops, FT(1.02), FT(10))
@@ -501,6 +504,17 @@ end
             two_pass = MS.coupled_step(sm, constraint, mp, tps, ρ, T, q_sat, zero(X), S_in, D_sed, Δt, 2)
             @test two_pass.x_new.q_rai == one_pass.x_new.q_rai && two_pass.x_out.q_rai == one_pass.x_out.q_rai
             @test isapprox(two_pass.x_new.n_rai, one_pass.x_new.n_rai; rtol = FT(1e-3))
+            # A thin cloud in dry air evaporates completely, alone and beside rain that evaporates into the same air.
+            for RH in FT[0.5, 0.8], q_rai in FT[0, 2e-4]
+                x = X(2e-4, 1e8, q_rai, q_rai * FT(1.5e7))
+                cell = (; ρ, T, q_tot = RH * q_sat + x.q_lcl + x.q_rai, x, S_in = zero(X), D_sed = zero(X))
+                (one, two) = map(passes -> cell_steps_2m(constraint, mp, tps, cell, Δt, 1, passes).x, (1, 2))
+                many = cell_steps_2m(constraint, mp, tps, cell, Δt, 1000).x
+                for few in (one, two)
+                    errors = abs.(few - many)
+                    @test max(errors.q_lcl, errors.q_rai) < FT(0.02) * (x.q_lcl + x.q_rai)  # measured: at most 0.0101
+                end
+            end
         end
     end
 end
@@ -878,7 +892,7 @@ cell_2m_statistics(errors) = (;
 
 # Statistics of the errors over the 30 cells and 4 step widths,
 # for n = 1 and n = 4 steps with one pass and with two,
-# measured with this file for the default `Microphysics2MParams` (ClimaParams 1.3.15).
+# measured with this file for the default `Microphysics2MParams` (ClimaParams 1.3.16).
 # Each statistic is the larger of `Float64` and `Float32`,
 # whose median errors of the masses are up to 20% larger in `Float32`.
 # The test allows 10% above them.
@@ -899,22 +913,22 @@ cell_2m_statistics(errors) = (;
 const CELL_2M_ERRORS = (
     (;
         FixedDensityEnergy = (;
-            masses = (; median = (0.0115, 0.00159), mean = (0.0703, 0.0196), max = (0.854, 0.628)),
-            numbers = (; median = (0.043, 0.00846), mean = (0.251, 0.0518), max = (5.67, 0.82)),
+            masses = (; median = (0.00456, 0.00065), mean = (0.0421, 0.0175), max = (0.854, 0.628)),
+            numbers = (; median = (0.0217, 0.00414), mean = (0.219, 0.0493), max = (5.67, 0.82)),
         ),
         FixedPressureEnthalpy = (;
-            masses = (; median = (0.0165, 0.002), mean = (0.071, 0.0196), max = (0.854, 0.628)),
-            numbers = (; median = (0.0443, 0.00866), mean = (0.235, 0.049), max = (5.67, 0.561)),
+            masses = (; median = (0.00526, 0.000815), mean = (0.0447, 0.0178), max = (0.854, 0.628)),
+            numbers = (; median = (0.0249, 0.00386), mean = (0.204, 0.0467), max = (5.67, 0.561)),
         ),
     ),
     (;
         FixedDensityEnergy = (;
-            masses = (; median = (0.00416, 0.000381), mean = (0.0224, 0.00394), max = (0.676, 0.219)),
-            numbers = (; median = (0.00979, 0.00108), mean = (0.0748, 0.00958), max = (1.4, 0.257)),
+            masses = (; median = (0.00311, 0.000353), mean = (0.0188, 0.00412), max = (0.676, 0.219)),
+            numbers = (; median = (0.00773, 0.000998), mean = (0.0703, 0.0096), max = (1.4, 0.257)),
         ),
         FixedPressureEnthalpy = (;
-            masses = (; median = (0.00503, 0.000589), mean = (0.0245, 0.00406), max = (0.676, 0.219)),
-            numbers = (; median = (0.00869, 0.00119), mean = (0.0681, 0.00862), max = (1.08, 0.16)),
+            masses = (; median = (0.00331, 0.000597), mean = (0.0212, 0.0043), max = (0.676, 0.219)),
+            numbers = (; median = (0.00786, 0.00116), mean = (0.063, 0.00868), max = (1.08, 0.16)),
         ),
     ),
 )

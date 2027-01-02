@@ -52,6 +52,8 @@ const _PHI2 = _series(Float64, 2, 0, _N_TERMS)
 const _PSI1 = _series(Float64, 2, 1, _N_TERMS)
 const _PSI2 = _series(Float64, 3, 1, _N_TERMS)
 
+# The coefficients of a series are evaluated with `@inline evalpoly`.
+# Without `@inline` at the call, `evalpoly` is a function call on a GPU, which loads the coefficients from memory.
 @inline _phi1_series(::Type{Float32}) = _PHI1_FLOAT32
 @inline _phi2_series(::Type{Float32}) = _PHI2_FLOAT32
 @inline _psi1_series(::Type{Float32}) = _PSI1_FLOAT32
@@ -134,8 +136,8 @@ end
     inv_x_far = inv(x_far)
     p1_far = _one_minus_exp_neg(FT, x_far, e) * inv_x_far  # `e` is `exp(-x_far)` where this is selected
     p2_far = (one(x) - p1_far) * inv_x_far
-    p1 = ifelse(is_near, evalpoly(x_near, _phi1_series(FT)), p1_far)
-    p2 = ifelse(is_near, evalpoly(x_near, _phi2_series(FT)), p2_far)
+    p1 = ifelse(is_near, @inline(evalpoly(x_near, _phi1_series(FT))), p1_far)
+    p2 = ifelse(is_near, @inline(evalpoly(x_near, _phi2_series(FT))), p2_far)
     return (p1, p2)
 end
 
@@ -175,8 +177,8 @@ below 10 and 200 in `Float64`.
     p2_far = (one(x) - p1_far) * inv_x_far
     psi1_far = _nonneg(p1_far - e_far) * inv_x_far
     psi2_far = _nonneg(p2_far - psi1_far) * inv_x_far
-    psi1 = ifelse(is_near, evalpoly(x_near, _psi1_series(FT)), psi1_far)
-    psi2 = ifelse(is_near, evalpoly(x_near, _psi2_series(FT)), psi2_far)
+    psi1 = ifelse(is_near, @inline(evalpoly(x_near, _psi1_series(FT))), psi1_far)
+    psi2 = ifelse(is_near, @inline(evalpoly(x_near, _psi2_series(FT))), psi2_far)
     return (psi1, psi2)
 end
 
@@ -263,6 +265,40 @@ in the last place in `Float32`, and below 3, 12 and 76 in `Float64`.
     dd_p2 = ifelse(2 * _value(hi) <= 1, _dd_phi2_series(lo, hi), dd_p2_far)
 
     return (f_u, f_v, (dd_e, dd_p1, dd_p2))
+end
+
+"""
+    dd_phi1_neg(u, v, p1_u, p1_v)
+
+Compute the divided difference `(φ₁(-u) - φ₁(-v)) / (v - u)` for `u, v ≥ 0`, given `p1_u = φ₁(-u)` and `p1_v = φ₁(-v)`.
+
+This function needs no exponential, but it is accurate only in a product with `u` or `v`:
+
+- The products of the difference with `u` and `v` have an absolute error below 3 `eps` in `Float32` and 8 in `Float64`.
+- The difference alone has a large relative error for small arguments.
+  Where it must be accurate, use [`dd_exp_phi1_phi2_neg`](@ref).
+
+With `lo ≤ hi` the sorted arguments and `h = hi - lo`, the difference is `(φ₁(-lo) - exp(-lo) φ₁(-h)) / hi`.
+For `ForwardDiff.Dual` arguments, the value is that of `dd_exp_phi1_phi2_neg`,
+because the derivative of the closed form cancels for small `hi`.
+"""
+@inline function dd_phi1_neg(u, v, p1_u, p1_v)
+    (u, v, p1_u, p1_v) = promote(u, v, p1_u, p1_v)
+    T = typeof(u)
+    T <: FD.Dual && return dd_exp_phi1_phi2_neg(u, v)[3][2]
+    is_sorted = u <= v
+    (lo, hi) = ifelse(is_sorted, (u, v), (v, u))
+    (p1_lo, p1_hi) = ifelse(is_sorted, (p1_u, p1_v), (p1_v, p1_u))
+    (e_lo, e_hi) = (1 - lo * p1_lo, 1 - hi * p1_hi)  # exp(-x) = 1 - x φ₁(-x)
+    # exp(-lo) φ₁(-h): the series of φ₁ for small h, and (exp(-lo) - exp(-hi)) / h otherwise
+    h = hi - lo
+    cutoff = _series_cutoff(T)
+    is_near = h <= cutoff
+    near = e_lo * @inline(evalpoly(ifelse(is_near, h, cutoff), _phi1_series(T)))
+    far = (e_lo - e_hi) / ifelse(is_near, cutoff, h)
+    is_small = hi <= eps(T)
+    dd = _nonneg(p1_lo - ifelse(is_near, near, far)) / ifelse(is_small, one(hi), hi)
+    return ifelse(is_small, one(hi) / 2, dd)
 end
 
 #####

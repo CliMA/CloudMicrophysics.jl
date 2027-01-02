@@ -179,17 +179,10 @@ total water and the inflow between them.
   with the vapor content `q_tot - sum(q)` of the start of the step. A species that enters an
   empty cell takes part in the processes of the step: rain that falls into subsaturated air
   evaporates in the step in which it arrives.
-- Vapor relaxation and sinks: the four vapor-driven phase changes relax the shared vapor
-  excess jointly (`_joint_vapor_transfers`), and the transfer of a species to the vapor is
-  bounded by the pool `q + S_in Δt`. The decay matched to the transfer is that of a box that
-  holds the pool, times the ratio of the pool to the mean of the species under sedimentation
-  alone (`_matched_decay` of a `SedimentingPool`): a cell of a steady rain shaft evaporates
-  at the rate of the scheme also where `D_sed Δt` is large. The decay is bounded by the rate
-  per unit of the mean content at which the rate is evaluated: by 5/4 of it for rain and
-  snow, and by the decay of an evaporation that the scheme bounds by the pool
-  (`JointVaporTransfer`). The mass that a species loses to the vapor is bounded by its
-  transfer, also where other species feed the species within the step (`_vapor_sink_limits`,
-  `_bounded_sinks`); the mass beyond the bound stays in the species.
+- Exchange with the vapor: cloud liquid, rain, cloud ice and snow relax the shared vapor excess together
+  ([Joint relaxation of the vapor-driven phase changes](@ref)).
+  A species loses at most the mass `q + S_in Δt` to the vapor.
+  A cell of a steady rain shaft evaporates at the rate of the scheme also where `D_sed Δt` is large.
 - Thermodynamics: `constraint` is [`FixedDensityEnergy`](@ref) for a grid cell of a model
   with density and energy as prognostic variables, or [`FixedPressureEnthalpy`](@ref) for a
   subdomain at the pressure of its environment. It sets the latent-heat feedback of the
@@ -416,10 +409,10 @@ of the joint transfers.
     end
     jv = _joint_vapor_transfers(terms, constraint, tps, ρ, T, q_tot, q..., Δt, thermo, pool)
     joint_terms = (;
-        S_phase_change_vap_lcl = JointVaporTransfer(:q_lcl, jv.Δq_lcl, jv.D_lcl),
-        S_phase_change_vap_icl = JointVaporTransfer(:q_icl, jv.Δq_icl, jv.D_icl),
-        S_phase_change_vap_rai = JointVaporTransfer(:q_rai, jv.Δq_rai, jv.D_rai),
-        S_phase_change_vap_sno = JointVaporTransfer(:q_sno, jv.Δq_sno, jv.D_sno),
+        S_phase_change_vap_lcl = JointVaporTransfer(:q_lcl, jv.Δq_lcl, jv.D_max_lcl),
+        S_phase_change_vap_icl = JointVaporTransfer(:q_icl, jv.Δq_icl, jv.D_max_icl),
+        S_phase_change_vap_rai = JointVaporTransfer(:q_rai, jv.Δq_rai, jv.D_max_rai),
+        S_phase_change_vap_sno = JointVaporTransfer(:q_sno, jv.Δq_sno, jv.D_max_sno),
     )
     return (joint_terms, (; jv.q_smin, jv.λ_min, jv.Γ_min, jv.q_tol))
 end

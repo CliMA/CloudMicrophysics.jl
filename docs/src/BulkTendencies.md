@@ -86,7 +86,7 @@ The 1-moment processes are of three kinds.
 
 In the linearized substep the four exchanges with the vapor (the two relaxations, rain evaporation and snow deposition or sublimation) are replaced by their transfers over the substep, computed together by the joint relaxation of the section after next, or one process at a time with the option described there.
 
-A donor with a content below `floatmin / eps` of its number type has $D = 0$, which keeps the division in the range of the numbers: the smallest quantity that the step derives from a content is the fraction $\epsilon$ of it, so above this limit no mean, transfer or residue of the step is a subnormal number. $D$ is at most the largest finite number.
+A donor with a content below `floatmin / eps` of its number type has $D = 0$, which keeps the division in the range of the numbers. $D$ is at most the largest finite number.
 
 ### Relaxation of the cloud condensate
 
@@ -109,7 +109,7 @@ A loss ($\Delta q < 0$) adds $-D$ to $M_{\text{cond},\text{cond}}$, with
 D\,\Delta t = -\ln\left(1 - \min\left(\frac{|\Delta q|}{q_{\text{cond}}},\ 1 - \epsilon\right)\right),
 ```
 
-with the machine epsilon $\epsilon$. This decay removes exactly $|\Delta q|$ when acting alone (a transfer of the whole pool leaves the fraction $\epsilon$ of it), keeps $q \ge 0$ when combined with the other sinks, and, unlike a plain $S/q$ decay, does not remove all the condensate when $\tau \ll \Delta t$.
+with the machine epsilon $\epsilon$. This decay removes exactly $|\Delta q|$ when acting alone (for a transfer of the whole pool, the [Exponential substep](@ref) limits it), keeps $q \ge 0$ when combined with the other sinks, and, unlike a plain $S/q$ decay, does not remove all the condensate when $\tau \ll \Delta t$.
 This matters when $\tau$ is a few seconds (e.g. `PrescribedIceNumber` with a large prescribed ice number concentration), where treating the instantaneous rate as a constant over the substep produced a deposition/sublimation flip-flop.
 
 ---
@@ -182,14 +182,59 @@ The average excesses over the substep and the transfers are
 ```
 
 with $\bar\delta_l$ for cloud liquid and rain and $\bar\delta_i$ for cloud ice and snow; sinks are clamped to their pools.
-For a phase that is a sink at the start of the substep, $c$ is lowered to the scheme's pool-bounded rate per unit excess, $\min(c, S/\delta)$, so the effect of an evaporating or sublimating thin cloud on the other phase vanishes with its pool.
-Where the average excess of the phase turns positive within the substep (its pool exhausted, deposition starting), the phase keeps the full $c$, and the averages are evaluated again.
-So a small cloud in air much drier than its water content evaporates at the scheme's rate $S$ for $\Delta t \ll \tau$, and a residue left by complete evaporation cannot hold the air below ice saturation.
 With `TemperatureDependent` cloud ice formation, deposition and sublimation have different timescales; where the average excess over ice has the other sign than the initial one (cloud liquid evaporating into air that is subsaturated over ice), the cloud ice coefficient is that of the direction of the average excess, and the averages are evaluated again.
 With a single liquid process $c_i = 0$ gives $A = 0$ and $1/\tau = \Gamma_l c_l$, the single-process result.
 The code integrates the equation for the phase with the larger $\Gamma c$, which makes a single active process of either phase exact, and recovers the other excess from $\Delta s$.
-The average never crosses the equilibrium $A\tau$, so the transfers cannot overshoot the joint saturation for any $\Delta t/\tau$.
+The average never crosses the equilibrium $A\tau$, so the transfers cannot overshoot the joint saturation for any $\Delta t/\tau$, except with the vapor from a cloud that decays (see *Evaporation of a cloud*).
 $\Delta s$, the $\Gamma$ factors and the coefficients are held at their start-of-substep values.
+
+**Evaporation of a cloud.** The scheme evaporates cloud liquid, or sublimates cloud ice, at the rate
+
+```math
+S = -\frac{1}{\tau_p}\,\min\!\left(\frac{|\delta|}{\Gamma},\ q\right).
+```
+
+If the content $q$ limits this rate at the start of the substep, the cloud loses the smaller of two masses:
+
+| | Loss over the substep |
+|:--- |:--- |
+| decay of the cloud as $e^{-t/\tau_p}$ | $q\,(1 - e^{-x_c})$, with $x_c = \Delta t/\tau_p$ |
+| relaxation with the coefficient $S/\delta_0$ | $q\,x_c\,\bar\delta/\delta_0$, with the average excess $\bar\delta$ for this coefficient |
+
+For a cloud without other condensate, this is the decay, except where the content is just enough to saturate the air.
+The relaxation gives the smaller loss mainly where the vapor from other condensate helps to saturate the air.
+A cloud that decays has the coefficient $c = 0$ in $A$ and $\tau$, and its vapor is a source for the other species.
+For cloud liquid,
+
+```math
+\frac{d\delta_l}{dt} = A - \frac{\delta_l}{\tau} + \Gamma_l\,\frac{q}{\tau_p}\,e^{-t/\tau_p} ,
+```
+
+which adds to $\bar\delta_l$ the term
+
+```math
+\Gamma_l\,q\,x_c\,\frac{\varphi(x_c) - \varphi(x)}{x - x_c}, \qquad x = \frac{\Delta t}{\tau} .
+```
+
+For cloud ice, the factor is $\Gamma_{il}$ instead of $\Gamma_l$.
+In the cell step with sedimentation, the rate $S$ is that of the mean content under sedimentation alone.
+In the two losses, $q$ is then the mass that is in the cell at the start of the step or enters it, and $x_c = |S|\,\Delta t/q$.
+
+**Growth of a cloud.** Where the average excess over the saturation of its phase is positive,
+a cloud grows with the coefficient $c = 1/(\tau_p\,\Gamma)$, unless the scheme blocks its growth.
+A cloud that decays then also has this coefficient in $A$ and $\tau$, and it keeps its loss.
+Cloud ice or cloud liquid that is absent at the start forms in the same way.
+For example, cloud liquid evaporates into air that is subsaturated over ice, and brings the vapor above ice saturation.
+
+**Limit on the gain.** Except for a cloud that decays, the averages assume that a species supplies vapor during the whole substep,
+also if its content does not last that long.
+The excess at the start and the mass that the other phase loses therefore limit the gain $\Delta q_l$ of cloud liquid and rain together,
+and the gain $\Delta q_i$ of cloud ice and snow together:
+
+```math
+\Gamma_l\,\Delta q_l \le \max(\delta_{l,0}, 0) + \Gamma_{il}\,\max(-\Delta q_i, 0), \qquad
+\Gamma_i\,\Delta q_i \le \max(\delta_{i,0}, 0) + \Gamma_{li}\,\max(-\Delta q_l, 0).
+```
 
 The four transfers solved this way enter the linearization as `JointVaporTransfer` terms: a positive $\Delta q$ is a source $\Delta q/\Delta t$ in $e$, a negative one the matched decay of the previous section.
 
@@ -218,17 +263,20 @@ pool while the liquid holds the vapor at liquid saturation) the error is that of
 holding it at its initial value, about 10 % of the step's deposition per 60 s substep
 in the test case.
 
-Pools are not tracked within the substep, as in P3, and the coefficients are held at
-their start-of-substep values. Three differences from a finely resolved integration
-follow: a pool that depletes within the substep keeps supplying vapor at its initial
-rate, since the pool bound above acts only when it is active at the start (in the test
-case of an evaporating liquid pool feeding stiff deposition the ice gain is 7 % high);
-the rain and snow coefficients likewise do not see the depletion of their pools (a
-300 s substep that evaporates half of 2 g/kg of rain at 50 % relative humidity leaves
-0.75 g/kg against 0.90 g/kg resolved, and within 2 % of the resolved value at 60-180 s);
-and the split of a deposition between cloud ice and snow follows the initial coefficient
-ratio, while the total vapor uptake and heating agree. The vapor limiter of the section
-after next removes the deposition that a pool exhausted within the substep could not feed.
+Except for the decay of a cloud, pools are not tracked within the substep, as in P3,
+and the coefficients are held at their start-of-substep values.
+These differences from a finely resolved integration follow:
+
+- Rain and snow evaporate too much in one long substep, because their coefficients do not decrease with the content.
+  In a very long substep, they evaporate too little, because their decay has an upper limit ([Exponential substep](@ref)).
+  Example: 2 g/kg of rain at 50 % relative humidity, 288 K and 1 kg/m³.
+  After 120 s, one substep leaves 1.32 g/kg (resolved: 1.36 g/kg). After 300 s, it leaves 0.91 g/kg (resolved: 0.87 g/kg).
+- Cloud ice forms from zero content only if the average excess over ice is positive,
+  and it is not converted to snow within the substep.
+- The split of a deposition between cloud ice and snow follows the initial coefficient ratio,
+  while the total vapor uptake and heating agree.
+- The temperature change can jump between two nearly equal states, where the choices of this section change.
+  The jumps are mostly below 0.2 K. The largest ones found are about 1 K for 60 s and 3 K for 600 s.
 
 ---
 
@@ -300,10 +348,11 @@ In other words, the phase changes can bring the vapor down, at most,
 The solved vapor can end below this limit when the vapor sources
   were computed assuming more vapor than the substep provides:
   the joint relaxation sizes a deposition on the evaporation or sublimation of the other phase
-  (liquid evaporating while ice deposits), and that supply is then
-  (i) clamped to its condensate pool,
-  (ii) or shared with the other sinks of that pool in the implicit step
-  (liquid taken by freezing instead of evaporating), while the deposition is not reduced.
+  (liquid evaporating while ice deposits), and it can overestimate that supply:
+  (i) in air that is subsaturated at the start, a part of the evaporated mass only brings the air to saturation,
+  (ii) the evaporating pool is shared with its other sinks in the implicit step
+  (liquid taken by freezing instead of evaporating),
+  (iii) or the largest decay of the evaporating species limits its loss ([Exponential substep](@ref)).
 With $q_{\mathrm{sat},\min}$ the lower of the two saturation specific contents, and
   $\Delta T_1$, $q^1_v$ the temperature change and the vapor after the first backward Euler step,
   the vapor shortfall is
@@ -420,14 +469,15 @@ and all species stay non-negative.
 The decay matched to a negative vapor transfer $\Delta q$ of a pool $q$ is the one that removes
 $|\Delta q|$ under exponential decay when acting alone,
 $D = \ln\!\big(q / (q + \Delta q)\big)/\Delta t$. It exceeds the rate per unit mass,
-$-\Delta q/(q\,\Delta t)$, by the depletion of the pool within the substep, and a transfer that
-is the whole pool has the decay $-\ln(\epsilon)/\Delta t$, which leaves the fraction $\epsilon$ of
-the pool. The decays of the sinks of the joint relaxation are therefore bounded. The evaporation of cloud liquid or cloud ice that the scheme bounds by the pool,
-$S = -q/\tau$, decays at most at $(\bar\delta/\delta)/\tau$, the decay of the rate
-$S\,\bar\delta/\delta$ that the joint relaxation holds. Rain evaporation and snow sublimation,
-whose rates fall more slowly than their mass, decay at most at 5/4 of their rate per unit mass,
-$-\tfrac54\,c\,\bar\delta/q$, with the coefficient $c$ and the averaged excess $\bar\delta$ of
-the joint relaxation.
+$-\Delta q/(q\,\Delta t)$, by the depletion of the pool within the substep,
+and it is not finite for a transfer of the whole pool.
+The decay of a loss to the vapor therefore has an upper limit,
+which is also the decay of a transfer of the whole pool:
+
+- Cloud liquid and cloud ice decay at most at $1/\tau_p$, because their rate is at most $q/\tau_p$.
+- Rain and snow decay at most at 5/4 of their rate per unit mass, $-\tfrac54\,c\,\bar\delta/q$,
+  because their rates fall more slowly than their mass.
+  The factor is 1 in the 2-moment step, where evaporation keeps the mean drop mass.
 
 The limiters use that the solution is linear in the sources and in the initial species:
 
@@ -514,7 +564,7 @@ thermodynamics of `constraint`. The step is taken once per call.
   ```
   with $\bar q_{\mathrm{sed}}$ the mean of the species under sedimentation alone, at which the
   rates are evaluated, and the machine epsilon $\epsilon$. The logarithm is the decay that removes the
-  transfer from the pool in a box; a transfer of the whole pool leaves the fraction $\epsilon$ of it. The factor in front accounts for the sedimentation: on average over the step, the cell
+  transfer from the pool in a box; a transfer of the whole pool has the largest decay of the last section. The factor in front accounts for the sedimentation: on average over the step, the cell
   holds $\bar q_{\mathrm{sed}}$ of the pool. For a transfer that is small against the pool, the
   decay is $-\Delta q / (\bar q_{\mathrm{sed}}\,\Delta t)$, the rate of the transfer per unit of the
   mean content, so a cell of a steady rain shaft evaporates at the rate of the scheme also
@@ -576,7 +626,7 @@ thermodynamics of `constraint`. The step is taken once per call.
     |:--- |:--- |:--- |
     | 1 | 0.054, 0.101, 0.919 | 0.033, 0.089, 0.855 |
     | 2 | 0.018, 0.033, 0.226 | 0.018, 0.029, 0.171 |
-    | 4 | 0.009, 0.016, 0.090 | 0.009, 0.014, 0.090 |
+    | 4 | 0.009, 0.014, 0.090 | 0.008, 0.012, 0.090 |
 
     The largest errors are those of the snow that melts at 70% relative humidity 0.5 K above
     freezing in a step of 60 s or more: the evaporation cools the cell below freezing within the
@@ -590,17 +640,16 @@ thermodynamics of `constraint`. The step is taken once per call.
 
     | $n$ | `FixedDensityEnergy` | `FixedPressureEnthalpy` |
     |:--- |:--- |:--- |
-    | 1 | 0.144, 0.244, 3.19 | 0.128, 0.244, 3.39 |
-    | 2 | 0.045, 0.112, 2.33 | 0.044, 0.112, 2.16 |
-    | 4 | 0.019, 0.058, 1.00 | 0.019, 0.055, 0.98 |
+    | 1 | 0.079, 0.172, 1.69 | 0.074, 0.170, 1.69 |
+    | 2 | 0.026, 0.062, 0.69 | 0.026, 0.062, 0.69 |
+    | 4 | 0.013, 0.029, 0.38 | 0.013, 0.028, 0.38 |
 
-    The errors above 1 are those of two kinds of cells. In subsaturated cells with precipitation
-    and a little cloud condensate, the joint relaxation lets the cloud condensate relax the
-    vapor beyond its pool, and one step of about 100 s or more evaporates a fraction of the
-    precipitation that the reference evaporates (in the cell with the largest error, a fifteenth
-    of the snow that sublimates in the reference). In cold supersaturated cells without cloud ice,
-    the deposition of one step goes to the cloud ice, most of which the reference converts to
-    snow within the step.
+    The errors above 1 are those of two kinds of cells:
+
+    - Snow that falls into a subsaturated cell above freezing melts,
+      and its melt water does not evaporate within the step in which it forms.
+    - In cold supersaturated cells with little cloud ice, the deposition of one step goes to the cloud ice,
+      most of which the reference converts to snow within the step.
 
     Melt: for 1 g/kg of snow and 0.1 g/kg of rain at 0.1 K, 0.5 K and 2 K above freezing, relative
     humidities of 70%, 90% and 100%, steps of 60 s and 300 s, and four settings of the sedimentation
@@ -771,6 +820,8 @@ With `passes = 2`, the step is taken a second time from the same start,
 with the rates evaluated at the means of the masses and numbers over the first pass.
 These means include the processes:
 where evaporation lowers the mass and the number of the rain within the step, the second pass evaporates at the lower rate.
+Cloud condensation and evaporation are the exception: every pass evaluates them at the content under sedimentation alone,
+because the solve itself includes the loss of the cloud by evaporation.
 Each further pass uses the means of the pass before it.
 Two passes take twice the time of one.
 
@@ -845,14 +896,14 @@ A decay in $\lambda$ is the sink of the process relative to the number at which 
 
     | passes | $n$ |  | `FixedDensityEnergy` | `FixedPressureEnthalpy` |
     |:--- |:--- |:--- |:--- |:--- |
-    | 1 | 1 | masses | 0.012, 0.070, 0.854 | 0.017, 0.071, 0.854 |
-    | 1 | 4 | masses | 0.002, 0.020, 0.628 | 0.002, 0.020, 0.628 |
-    | 2 | 1 | masses | 0.004, 0.022, 0.676 | 0.005, 0.025, 0.676 |
+    | 1 | 1 | masses | 0.005, 0.042, 0.854 | 0.005, 0.045, 0.854 |
+    | 1 | 4 | masses | 0.0007, 0.018, 0.628 | 0.0008, 0.018, 0.628 |
+    | 2 | 1 | masses | 0.003, 0.019, 0.676 | 0.003, 0.021, 0.676 |
     | 2 | 4 | masses | 0.0004, 0.004, 0.219 | 0.0006, 0.004, 0.219 |
-    | 1 | 1 | numbers | 0.043, 0.251, 5.67 | 0.044, 0.235, 5.67 |
-    | 1 | 4 | numbers | 0.008, 0.052, 0.820 | 0.009, 0.049, 0.561 |
-    | 2 | 1 | numbers | 0.010, 0.075, 1.40 | 0.009, 0.068, 1.08 |
-    | 2 | 4 | numbers | 0.0011, 0.010, 0.257 | 0.0012, 0.009, 0.160 |
+    | 1 | 1 | numbers | 0.022, 0.219, 5.67 | 0.025, 0.204, 5.67 |
+    | 1 | 4 | numbers | 0.004, 0.049, 0.820 | 0.004, 0.047, 0.561 |
+    | 2 | 1 | numbers | 0.008, 0.070, 1.40 | 0.008, 0.063, 1.08 |
+    | 2 | 4 | numbers | 0.0010, 0.010, 0.257 | 0.0012, 0.009, 0.160 |
 
     The largest errors of the masses are those of a cloud without rain in steps of 600 s without sedimentation,
     in which autoconversion forms rain of $2 \times 10^{-6}$ kg/kg in the reference.
@@ -869,7 +920,7 @@ A decay in $\lambda$ is the sink of the process relative to the number at which 
     from 2000 to 1954 1/kg only, and the error is relative to that change.
 
     One step with two passes has about the mean errors of the masses of four steps with one pass, in half their time,
-    and four steps with two passes have a fifth of the mean errors of the masses of four steps with one pass.
+    and four steps with two passes have a quarter of the mean errors of the masses of four steps with one pass.
 
     Steady rain shaft: rain in drops of $6.5 \times 10^{-8}$ kg falls through a cell
     at $D_{\mathrm{sed}} = 1/15$ 1/s (its number at 3/4 of that)
@@ -954,7 +1005,7 @@ Here ``L_v`` and ``L_s`` are the constant reference latent heats
 | Transfer                | `Transfer(:Donor => :Receiver, S)`       | `Transfer(:q_lcl => :q_rai, S)`, autoconversion |
 | Exchange with the vapor | `VaporExchange(:Condensate, S)`          | `VaporExchange(:q_sno, S)`, deposition on snow  |
 | Relaxation              | `VaporRelaxation(:Condensate, S, τ)`     | `VaporRelaxation(:q_lcl, S, τ)`, condensation   |
-| Joint relaxation        | `JointVaporTransfer(:Condensate, Δq, D)` | the transfer solved by the joint relaxation, and the decay of a sink at its rate |
+| Joint relaxation        | `JointVaporTransfer(:Condensate, Δq, D_max)` | the transfer solved by the joint relaxation, and the largest decay of a loss |
 
 To add a process to the 1-moment scheme, compute its rate in `Microphysics1M` and add its term to `_microphysics_source_terms`.
 The instantaneous tendencies, the entries of $M$ and $e$, the rate of the process in the verbose modes and its treatment by the latent-heating limiter follow from the term: a transfer between a liquid and an ice species (`:q_lcl`, `:q_rai` versus `:q_icl`, `:q_sno`) and every exchange with the vapor change phase.

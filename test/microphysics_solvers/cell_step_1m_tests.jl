@@ -129,7 +129,7 @@ function test_cell_step(FT)
 
     @testset "budgets and bounds over random cells ($FT)" begin
         rng = Random.MersenneTwister(6)
-        n_limited, n_arrested = 0, 0
+        n_limited, n_vapor_limited, n_arrested = 0, 0, 0
         below_floor, above_saturation = Float64[], Float64[]
         q_sat_ice(T, ρ) = TDI.saturation_vapor_specific_content_over_ice(tps, T, ρ)
         for constraint in CELL_CONSTRAINTS, _ in 1:1200
@@ -184,11 +184,13 @@ function test_cell_step(FT)
                 push!(above_saturation, max(q_vap_new - max(q_vap, q_sat_new), 0) / q_sat_new)
             end
             n_limited += f_lim < 1
+            n_vapor_limited += α_cap < 1
             n_arrested += f_melt < 1
         end
-        @test n_limited > 100 && n_arrested > 20
+        @test n_limited > 100 && n_vapor_limited > 100 && n_arrested > 20
         @test length(below_floor) > 300
-        @test maximum(below_floor) < 0.1 && sort(below_floor)[round(Int, 0.99 * end)] < 0.02
+        # measured: at most 0.0108, and 0.0046 for the 99% quantile
+        @test maximum(below_floor) < 0.02 && sort(below_floor)[round(Int, 0.99 * end)] < 0.006
         @test maximum(above_saturation) < 0.01
     end
 
@@ -304,11 +306,10 @@ function test_cell_step(FT)
             total = q + I
             Δq = -u * total
             pool = MS.SedimentingPool(total, MS._residence_mean(z, q, I))
-            (s, D) = MS._transfer_coefficients(Δq, pool, Δt)
-            @test s == 0 && D > 0
-            # in a box that holds the pool, the decay equals `_box_matched_decay`, to rounding
-            z == 0 && I == 0 &&
-                @test D ≈ MS._box_matched_decay(Δq, total, Δt) rtol = 4 * eps(FT)
+            D = MS._matched_decay(Δq, pool, Δt)
+            @test D > 0
+            # without sedimentation, the decay leaves the fraction `1 - u` of the pool, and at least `eps` of it
+            z == 0 && I == 0 && @test D * Δt ≈ -log1p(-min(u, 1 - eps(FT))) rtol = 4 * eps(FT)
             # the decay removes at most the transfer (to the rounding of the mean of the species)
             ratio = removed(D * Δt, z, q, I) / -Δq
             @test ratio <= 1 + 8 * eps(FT)
@@ -316,11 +317,23 @@ function test_cell_step(FT)
             u <= FT(0.3) && @test ratio > FT(0.87)  # measured 0.876 at least
         end
         @test FT(0.77) < lowest < FT(0.8)  # measured 0.775: sedimentation of 40 per step, 0.9 of the pool
-        # a source has no decay, and an empty pool a finite one
+        # a source has no decay, and neither has an empty pool, also with a largest decay
         pool = MS.SedimentingPool(FT(1e-3), FT(2e-4))
-        @test MS._transfer_coefficients(FT(1e-4), pool, Δt) == (FT(1e-4) / Δt, FT(0))
-        @test MS._transfer_coefficients(FT(0), pool, Δt) == (FT(0), FT(0))
-        @test MS._transfer_coefficients(FT(0), MS.SedimentingPool(FT(0), FT(0)), Δt) == (FT(0), FT(0))
+        empty_pool = MS.SedimentingPool(FT(0), FT(0))
+        for D_max in (FT(0), FT(0.1))
+            decay(Δq, pool) = MS._bounded_decay(MS.JointVaporTransfer(:q_rai, FT(Δq), D_max), pool, Δt)
+            @test decay(1e-4, pool) == decay(0, pool) == decay(0, empty_pool) == 0
+        end
+        # the partials of a `ForwardDiff.Dual` do not make a transfer out of an empty pool
+        dual(value, partial) = FD.Dual(FT(value), FT(partial))
+        dual_transfer = MS.JointVaporTransfer(:q_lcl, dual(-0.0, -1), dual(0.1, 0))
+        @test MS._bounded_decay(dual_transfer, MS.SedimentingPool(dual(0, 0), dual(0, 0)), Δt) == 0
+        # a cloud that decays at the largest decay takes it exactly, also where it leaves less than a rounding unit
+        for q in FT[3e-4, 1e-15], x in FT[1e-3, 0.5, 6, 14, 16, 30, 40, 300]
+            cloud = MS._decaying_cloud(q, x)
+            transfer = MS.JointVaporTransfer(:q_lcl, -MS._mass_lost_to_vapor(cloud), x / Δt)
+            @test MS._bounded_decay(transfer, MS.SedimentingPool(q, q), Δt) == x / Δt
+        end
     end
 
     @testset "steady rain shaft ($FT)" begin
@@ -625,6 +638,11 @@ function test_cell_step(FT)
             mp_tdin, ρ_c, FT(240), zero(FT), FT(1.15) * q_sat_ice(FT(240), ρ_c) + sum(q_ice_only), q_ice_only,
         ).rates.S_phase_change_vap_icl > 0
 
+        # Below the homogeneous freezing temperature, no cloud liquid condenses from supersaturated air.
+        @test check_step_invariants(
+            mp, ρ_c, FT(228), zero(FT), FT(1.2) * q_sat_liq(tps, FT(228), ρ_c), zero(Q), zero(Q), zero(Q), FT(5),
+        ).rates.S_phase_change_vap_lcl == 0
+
         # 5. All four vapor exchanges disabled (`!_has_vapor_exchange`): condensed water is conserved
         mp_no_vap = CMP.Microphysics1MParams(
             FT;
@@ -871,44 +889,42 @@ cell_statistics(errors) =
         max = map(maximum, eachcol(errors)),
     )
 
-# Statistics of the error over the 27 cells and 3 step widths, per number of
-# steps n = 1, 2, 4, measured with this file in `Float64` for the default
-# `Microphysics1MParams` (ClimaParams 1.3.14). The test allows 10% above them.
-# The largest errors are those of the snow that melts at 70% relative humidity
-# 0.5 K above freezing: the evaporation cools the cell below freezing within a
-# step of 60 s or 300 s, where the collected rain freezes, and one step holds the
-# rates of its start.
+# Statistics of the error over the 27 cells and 3 step widths, per number of steps n = 1, 2, 4,
+# measured with this file in `Float64` for the default `Microphysics1MParams` (ClimaParams 1.3.16).
+# The test allows 10% above them.
+# The largest errors are those of the snow that melts at 70% relative humidity 0.5 K above freezing:
+# the evaporation cools the cell below freezing within a step of 60 s or 300 s,
+# where the collected rain freezes, and one step holds the rates of its start.
 const CELL_ERRORS = (;
     FixedDensityEnergy = (;
         median = (0.0537, 0.0181, 0.00854),
-        mean = (0.101, 0.0328, 0.0164),
+        mean = (0.101, 0.0328, 0.0144),
         max = (0.919, 0.226, 0.0897),
     ),
     FixedPressureEnthalpy = (;
-        median = (0.0328, 0.0176, 0.00866),
-        mean = (0.0885, 0.0290, 0.0142),
+        median = (0.0328, 0.0176, 0.00815),
+        mean = (0.0886, 0.0290, 0.0123),
         max = (0.855, 0.171, 0.0895),
     ),
 )
 
-# The same statistics over the `CELL_SCAN_SIZE` cells of `scan_cells`, each with
-# its own step width of 10 to 600 s. The errors above 1 are those of two kinds
-# of cells. In subsaturated cells with precipitation and a little cloud
-# condensate, the joint relaxation lets the cloud condensate relax the vapor
-# beyond its pool (`_joint_vapor_transfers`), and one step evaporates a fraction
-# of the precipitation that the reference evaporates. In cold supersaturated
-# cells without cloud ice, the deposition of one step goes to the cloud ice,
-# most of which the reference converts to snow within the step.
+# The same statistics over the `CELL_SCAN_SIZE` cells of `scan_cells`,
+# each with its own step width of 10 to 600 s.
+# The errors above 1 are those of two kinds of cells:
+# - Snow that falls into a subsaturated cell above freezing melts,
+#   and its melt water does not evaporate within the step in which it forms.
+# - In cold supersaturated cells with little cloud ice, the deposition of one step goes to the cloud ice,
+#   most of which the reference converts to snow within the step.
 const CELL_SCAN_ERRORS = (;
     FixedDensityEnergy = (;
-        median = (0.144, 0.0447, 0.0189),
-        mean = (0.244, 0.112, 0.0578),
-        max = (3.19, 2.33, 0.999),
+        median = (0.0794, 0.0261, 0.0127),
+        mean = (0.172, 0.0621, 0.0289),
+        max = (1.69, 0.694, 0.382),
     ),
     FixedPressureEnthalpy = (;
-        median = (0.128, 0.0440, 0.0187),
-        mean = (0.244, 0.112, 0.0548),
-        max = (3.39, 2.16, 0.978),
+        median = (0.0744, 0.0262, 0.0130),
+        mean = (0.170, 0.0615, 0.0279),
+        max = (1.69, 0.693, 0.382),
     ),
 )
 
@@ -991,11 +1007,100 @@ function test_cell_step_thin_pools(FT)
     end
 end
 
+# A cloud in subsaturated air evaporates or sublimates in one long step as in many short ones:
+# alone, beside precipitation, where it enters the cell, and where liquid and ice evaporate together.
+function test_cell_step_subsaturated_cloud(FT)
+    tps = TD.Parameters.ThermodynamicsParameters(FT)
+    Q = MS.Condensates1M{FT}
+    # One step holds the rate of the snow autoconversion, which these cells leave out.
+    mp = params_1m_cell(FT; snow_autoconversion = nothing)
+    q_sat_ice(tps, T, ρ) = TDI.saturation_vapor_specific_content_over_ice(tps, T, ρ)
+    warm = (; ρ = FT(1.04), T = FT(285), q_sat = q_sat_liq)
+    cold = (; ρ = FT(0.7), T = FT(253), q_sat = q_sat_ice)
+    cells = (
+        # state, species and inflow
+        (warm, Q(1e-4, 0, 0, 0), zero(Q)),
+        (warm, Q(3e-4, 0, 0, 0), zero(Q)),
+        (warm, Q(1e-3, 0, 0, 0), zero(Q)),
+        (warm, Q(3e-4, 0, 2e-4, 0), zero(Q)),
+        (warm, Q(0, 0, 2e-4, 0), Q(1e-6, 0, 0, 0)),
+        (cold, Q(0, 3e-4, 0, 0), zero(Q)),
+        (cold, Q(0, 1e-4, 0, 2e-4), zero(Q)),
+    )
+    @testset "cloud evaporation in subsaturated air ($FT)" begin
+        for constraint in CELL_CONSTRAINTS
+            for ((; ρ, T, q_sat), q, S_in) in cells, RH in FT[0.5, 0.8, 0.9, 0.95], Δt in FT[30, 120]
+                cell = (; ρ, T, q_tot = RH * q_sat(tps, T, ρ) + sum(q), q, S_in, D_sed = zero(Q))
+                (one, many) = map(n -> cell_steps(constraint, mp, tps, cell, Δt, n).q, (1, 300))
+                # measured: at most 0.067 of the mass for 30 s, and 0.050 for 120 s
+                @test maximum(abs, one - many) < FT(Δt == 30 ? 0.08 : 0.06) * sum(q + S_in * Δt)
+            end
+            # Only the second check, with the vapor from the cloud ice, finds that the cloud liquid decays.
+            (ρ, T, q) = (FT(0.914), FT(294), Q(1.3e-4, 2e-5, 7e-4, 0))
+            cell = (; ρ, T, q_tot = FT(0.877) * q_sat_liq(tps, T, ρ) + sum(q), q, S_in = zero(Q), D_sed = zero(Q))
+            (one, many) = map(n -> cell_steps(constraint, mp, tps, cell, FT(620), n), (1, 1000))
+            @test one.T ≈ many.T atol = 0.05  # measured: 0.015 K, of a cooling of 1.1 to 1.3 K
+        end
+    end
+end
+
+# Derivatives through the branches of a cloud whose content limits its loss, and of cloud ice that forms from zero content
+function test_cell_step_cloud_derivatives()
+    tps = TD.Parameters.ThermodynamicsParameters(Float64)
+    mp = params_1m_cell(Float64)
+    Q = MS.Condensates1M{Float64}
+    (sm, constraint, ρ, Δt) = (MS.Microphysics1Moment(), MS.FixedDensityEnergy(), 1.0, 120.0)
+    cells = (
+        # temperature, relative humidity over liquid, species
+        (285.0, 0.8, Q(1e-4, 0, 2e-4, 0)),     # cloud liquid beside rain
+        (253.0, 0.5, Q(5e-5, 1e-4, 0, 2e-4)),  # cloud liquid and cloud ice beside snow
+        (248.0, 0.75, Q(3e-4, 0, 0, 0)),       # cloud ice that forms
+    )
+    @testset "derivatives of evaporating clouds against central differences" begin
+        for (T, RH, q) in cells
+            function f(x)
+                q_x = MS.Condensates1M(x[2], x[3], x[4], x[5])
+                step = MS.coupled_step(sm, constraint, mp, tps, ρ, x[1], 0.0, x[6], q_x, zero(Q), zero(Q), Δt)
+                return vcat(step.q_new, SA.SVector(step.ΔT))
+            end
+            x₀ = SA.SVector(T, q..., RH * q_sat_liq(tps, T, ρ) + sum(q))
+            jacobian = FD.jacobian(f, x₀)
+            @test all(isfinite, jacobian)
+            for k in findall(>(0), x₀)
+                h = 1e-6 * x₀[k]
+                difference = (f(Base.setindex(x₀, x₀[k] + h, k)) - f(Base.setindex(x₀, x₀[k] - h, k))) / 2h
+                @test jacobian[:, k] ≈ difference rtol = 1e-5
+            end
+        end
+    end
+end
+
+# A cloud that decays at 1/τ over many τ leaves less than a rounding unit of its content.
+# Melting competes with this decay, so the step depends on the number type if rounding limits the decay.
+function test_cell_step_number_types()
+    @testset "one long step in Float32 and in Float64" begin
+        for constraint in CELL_CONSTRAINTS, Δt in (120, 300, 600)
+            (single, double) = map((Float32, Float64)) do FT
+                tps = TDI.TD.Parameters.ThermodynamicsParameters(FT)
+                ρ, T = FT(1), FT(285)
+                q = MS.Condensates1M{FT}(0, 5e-4, 0, 0)
+                cell =
+                    (; ρ, T, q_tot = FT(0.7) * q_sat_liq(tps, T, ρ) + q.q_icl, q, S_in = zero(q), D_sed = zero(q))
+                cell_steps(constraint, params_1m_cell(FT), tps, cell, FT(Δt), 1).q
+            end
+            @test all(abs.(single .- double) .< 1e-9)  # measured: at most 3.2e-11
+        end
+    end
+end
+
 @testset "1M cell step" begin
     for FT in (Float64, Float32)
         test_cell_step(FT)
         test_cell_step_thin_pools(FT)
+        test_cell_step_subsaturated_cloud(FT)
     end
+    test_cell_step_cloud_derivatives()
+    test_cell_step_number_types()
     test_cell_step_accuracy()
 end
 nothing

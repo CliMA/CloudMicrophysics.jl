@@ -3,11 +3,8 @@
 """
     _warm_rain_rates_2m(warm_rain, tps, T, q_tot, q_lcl, q_rai, ρ, n_lcl, n_rai)
 
-The rates of the 2-moment warm rain processes at a state:
+Return the rates of the 2-moment warm rain processes at a state, without those of cloud condensation and evaporation.
 
-- `∂ₜq_lcl_cond`, `τ_cond`: condensation or evaporation of cloud liquid,
-  the relaxation toward saturation over liquid [kg/kg/s], and its timescale [s].
-  Evaporation removes droplets at the mean mass of the state, which the cell pass applies.
 - `evap`: rain evaporation (`Microphysics2M.rain_evaporation`).
 - `acnv`, `accr`: autoconversion and accretion (`Microphysics2M.autoconversion`, `Microphysics2M.accretion`).
 - `∂ₜN_lcl_sc`, `∂ₜN_rai_sc`, `∂ₜN_rai_br`: self-collection of cloud liquid and of rain,
@@ -16,23 +13,19 @@ The rates of the 2-moment warm rain processes at a state:
 @inline function _warm_rain_rates_2m(warm_rain, tps, T, q_tot, q_lcl, q_rai, ρ, n_lcl, n_rai)
     sb = warm_rain.seifert_beheng
     aps = warm_rain.air_properties
-    τ_cond = warm_rain.condevap.τ_relax
 
     # Number densities for the `Microphysics2M` functions
     N_lcl = ρ * n_lcl
     N_rai = ρ * n_rai
 
     z = zero(q_lcl)
-    micro_mock = (; q_tot, q_lcl, q_icl = z, q_rai, q_sno = z)
-    thermo_mock = (; ρ, T)
-    ∂ₜq_lcl_cond = CMNonEq.conv_q_vap_to_q_lcl(warm_rain.condevap, tps, micro_mock, thermo_mock)
     evap = CM2.rain_evaporation(sb, aps, tps, q_tot, q_lcl, z, q_rai, z, ρ, N_rai, T)
     acnv = CM2.autoconversion(sb.acnv, sb.pdf_c, q_lcl, q_rai, ρ, N_lcl)
     ∂ₜN_lcl_sc = CM2.cloud_liquid_self_collection(sb.acnv, sb.pdf_c, q_lcl, ρ, N_lcl, acnv.dN_lcl_dt)
     accr = CM2.accretion(sb, q_lcl, q_rai, ρ, N_lcl)
     ∂ₜN_rai_sc = CM2.rain_self_collection(sb.pdf_r, sb.self, q_rai, ρ, N_rai)
     ∂ₜN_rai_br = CM2.rain_breakup(sb.pdf_r, sb.brek, q_rai, ρ, N_rai, ∂ₜN_rai_sc)
-    return (; ∂ₜq_lcl_cond, τ_cond, evap, acnv, ∂ₜN_lcl_sc, accr, ∂ₜN_rai_sc, ∂ₜN_rai_br)
+    return (; evap, acnv, ∂ₜN_lcl_sc, accr, ∂ₜN_rai_sc, ∂ₜN_rai_br)
 end
 
 # The state with the numbers bounded by the limits of the mean particle mass of their species;
@@ -47,23 +40,25 @@ end
 
 # Linearized mass process terms for 2-moment warm rain (cloud condensation/evaporation,
 # autoconversion, accretion, rain evaporation) with joint liquid vapor relaxation.
-@inline function _warm_rain_mass_terms(r, constraint, tps, ρ, T, q_tot_rate, q_rate, Δt, pool)
+# The condensation or evaporation of cloud liquid is evaluated at the masses `q`, and `r` has the other rates.
+@inline function _warm_rain_mass_terms(r, condevap, constraint, tps, ρ, T, q_tot, q, Δt, pool)
     FT = typeof(ρ)
+    S_cond = CMNonEq.conv_q_vap_to_q_lcl(condevap, tps, (; q_tot, q.q_lcl, q.q_icl, q.q_rai, q.q_sno), (; ρ, T))
     vapor = (;
-        S_phase_change_vap_lcl = VaporRelaxation(:q_lcl, r.∂ₜq_lcl_cond, r.τ_cond),
+        S_phase_change_vap_lcl = VaporRelaxation(:q_lcl, S_cond, condevap.τ_relax),
         S_phase_change_vap_icl = VaporRelaxation(:q_icl, zero(FT), FT(Inf)),
         S_phase_change_vap_rai = VaporExchange(:q_rai, r.evap.∂ₜq_rai),
         S_phase_change_vap_sno = VaporExchange(:q_sno, zero(FT)),
     )
     # Evaporation keeps the mean drop mass, on which its rate per unit mass depends, so the rate falls as the mass.
     jv = _joint_vapor_transfers(
-        vapor, constraint, tps, ρ, T, q_tot_rate, q_rate..., Δt, (; ρ, T), pool; max_decay_ratio = 1,
+        vapor, constraint, tps, ρ, T, q_tot, q..., Δt, (; ρ, T), pool; max_decay_ratio = 1,
     )
     return (;
-        cond = JointVaporTransfer(:q_lcl, jv.Δq_lcl, jv.D_lcl),
+        cond = JointVaporTransfer(:q_lcl, jv.Δq_lcl, jv.D_max_lcl),
         acnv = Transfer(:q_lcl => :q_rai, r.acnv.dq_rai_dt),
         accr = Transfer(:q_lcl => :q_rai, r.accr.dq_rai_dt),
-        evap = JointVaporTransfer(:q_rai, jv.Δq_rai, jv.D_rai),
+        evap = JointVaporTransfer(:q_rai, jv.Δq_rai, jv.D_max_rai),
     )
 end
 
@@ -170,7 +165,7 @@ end
     x_rate = x_sed
     local pass
     for _ in 1:max(passes, 1)
-        pass = _cell_pass_2m(constraint, warm_rain, tps, ρ, T, q_vap, x, x_rate, S_in, D_sed, Δt)
+        pass = _cell_pass_2m(constraint, warm_rain, tps, ρ, T, q_vap, x, x_rate, x_sed.q_lcl, S_in, D_sed, Δt)
         x_rate = pass.x_mean
     end
     (; x_new, x_out, ΔT, rates, limiters) = pass
@@ -179,9 +174,10 @@ end
 
 # One pass of `_coupled_step_2m` from the masses and numbers `x` and the vapor `q_vap` of the start of the step,
 # with the process rates evaluated at `x_rate`.
+# Cloud condensation and evaporation are evaluated at `q_lcl_sed`, the mean content under sedimentation alone.
 # Returns the fields of `_coupled_step_2m` and the means `x_mean` over the step.
 @inline function _cell_pass_2m(
-    constraint, warm_rain, tps, ρ, T, q_vap, x::X, x_rate::X, S_in::X, D_sed::X, Δt,
+    constraint, warm_rain, tps, ρ, T, q_vap, x::X, x_rate::X, q_lcl_sed, S_in::X, D_sed::X, Δt,
 ) where {X}
     FT = eltype(x)
     sb = warm_rain.seifert_beheng
@@ -195,7 +191,11 @@ end
     # masses: vapor sinks bounded by the mass that is in the cell at the start of the step or enters it
     inflow = S_q * Δt
     pool = q + inflow
-    terms = _warm_rain_mass_terms(r, constraint, tps, ρ, T, q_tot_rate, q_rate, Δt, pool)
+    # Where the content q limits cloud evaporation, its rate is -q/τ, and the solve integrates this decay.
+    # `q_rate` of a second pass already includes the decay, so the rate takes the content under sedimentation alone.
+    q_rate_cond = Base.setindex(q_rate, q_lcl_sed, :q_lcl)
+    q_tot_cond = q_vap + sum(q_rate_cond)
+    terms = _warm_rain_mass_terms(r, warm_rain.condevap, constraint, tps, ρ, T, q_tot_cond, q_rate_cond, Δt, pool)
     # The liquid species share one saturation, which the joint relaxation approaches.
     sf = _inactive_vapor_limiter(FT)
     pools = LinearizationPools(q_rate, q, inflow)
