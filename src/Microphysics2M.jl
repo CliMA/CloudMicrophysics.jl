@@ -1,7 +1,6 @@
 """
 Double-moment bulk microphysics parametrizations including:
- - autoconversion, accretion, self-collection, breakup, mean terminal velocity of raindrops,
-    and rain evaporation rates from Seifert and Beheng 2006.
+ - autoconversion, accretion, self-collection, breakup and rain evaporation rates from Seifert and Beheng 2006.
  - bounds of the number by the limits of the mean particle mass.
  - additional double-moment bulk microphysics autoconversion and accretion rates
    from: Khairoutdinov and Kogan 2000, Beheng 1994, Tripoli and Cotton 1980, and
@@ -24,7 +23,6 @@ export autoconversion,
     accretion,
     cloud_liquid_self_collection,
     autoconversion_and_cloud_liquid_self_collection,
-    rain_terminal_velocity,
     conv_q_lcl_to_q_rai,
     rain_evaporation,
     ∂rain_evaporation_∂N_rai_∂q_rai,
@@ -683,115 +681,6 @@ function rain_self_collection_and_breakup(
     br = rain_breakup(pdf_r, brek, q_rai, ρ, N_rai, sc)
 
     return (; sc, br)
-end
-
-"""
-    cloud_terminal_velocity(pdf_c, vel_params, q_liq, ρₐ, N_liq)
-
-Compute the number-averaged and mass-averaged terminal velocities of cloud droplets
-assuming a gamma size distribution for droplet mass and the analytical Stokes-regime terminal
-velocity of spherical particles.
-
-# Arguments
-- `pdf_c`: Cloud droplet size distribution parameters, [`CMP.CloudParticlePDF_SB2006`](@ref).
-- `vel_params`: Terminal velocity parameters, [`CMP.StokesRegimeVelType`](@ref).
-- `q_liq`: Cloud liquid water specific content [kg kg⁻¹].
-- `ρₐ`: Air density [kg m⁻³].
-- `N_liq`: Cloud droplet number concentration [m⁻³].
-
-# Returns
-A tuple containing the number- and mass-weighted mean fall velocities of cloud droplets in [m/s].
-Individual droplet terminal velocities follow v_{term}(D) = (1/18) (ρw - ρₐ) g D^2 / μ_air with
-μ_air = ρₐ * ν_air and assuming constant ν_air.
-"""
-function cloud_terminal_velocity(
-    pdf_c::CMP.CloudParticlePDF_SB2006,
-    (; ρw, grav, ν_air)::CMP.StokesRegimeVelType,
-    q_liq, ρₐ, N_liq,
-)
-    FT = UT.promote_typeof(q_liq, ρₐ, N_liq)
-    ϵ = UT.ϵ_numerics(FT)
-    (; νc, μc) = pdf_c
-    safe_q_liq = max(q_liq, ϵ)
-    safe_N_liq = max(N_liq, ϵ)
-    (; Bc) = pdf_cloud_parameters_mass(pdf_c, safe_q_liq, ρₐ, safe_N_liq)
-    N̄_liq = bounded_number(pdf_c, safe_q_liq, ρₐ, safe_N_liq)
-
-    terminal_velocity_prefactor = FT(1 / 18) * cbrt((FT(6) / ρw / FT(π))^2) * (ρw / ρₐ - 1) * grav / ν_air
-    vt0 = terminal_velocity_prefactor * DT.generalized_gamma_Mⁿ(νc, μc, Bc, N̄_liq, FT(2 / 3)) / N̄_liq
-    vt1 = terminal_velocity_prefactor * DT.generalized_gamma_Mⁿ(νc, μc, Bc, N̄_liq, FT(5 / 3)) / ρₐ / safe_q_liq
-
-    cond = q_liq < ϵ
-    return (ifelse(cond, FT(0), vt0), ifelse(cond, FT(0), vt1))
-end
-
-"""
-    rain_terminal_velocity(scheme::CMP.SB2006, vel, q_rai, ρ, N_rai)
-
-Compute the raindrops terminal velocity.
-
-# Arguments
- - `scheme`: [`CMP.SB2006`](@ref) 2-moment scheme parameters
-   (the rain size distribution parameters are taken from its `pdf_r` field)
- - `vel`: Terminal velocity parameters,
-   [`CMP.SB2006VelType`](@ref) or [`CMP.Chen2022VelTypeRain`](@ref)
- - `q_rai`: Rain water specific content
- - `ρ`: Air density
- - `N_rai`: Raindrops number density
-
-# Returns
-A tuple containing the number and mass weighted mean fall velocities of raindrops in [m/s],
-assuming an exponential size distribution from Seifert and Beheng 2006.
-The fall velocity of individual rain drops is parameterized:
- - assuming an empirical relation similar to Rogers (1993) for `vel::CMP.SB2006VelType`,
- - following Chen et. al 2022, DOI: 10.1016/j.atmosres.2022.106171 for `vel::CMP.Chen2022VelTypeRain`.
-"""
-function rain_terminal_velocity(
-    (; pdf_r)::CMP.SB2006, (; ρ0, aR, bR, cR)::CMP.SB2006VelType, q_rai, ρ, N_rai,
-)
-    FT = UT.promote_typeof(q_rai, ρ, N_rai)
-    ϵ = UT.ϵ_numerics(FT)
-    safe_q_rai = max(q_rai, ϵ)
-    safe_N_rai = max(N_rai, ϵ)
-
-    (; Dr_mean) = pdf_rain_parameters(pdf_r, safe_q_rai, ρ, safe_N_rai)
-    _pa0, _pb0, _pa1, _pb1 =
-        _sb_rain_terminal_velocity_helper(1 / Dr_mean, aR, bR, cR)
-
-    vt0 = max(0, sqrt(ρ0 / ρ) * (aR * _pa0 - bR * _pb0 / (1 + cR * Dr_mean)))
-    vt1 = max(0, sqrt(ρ0 / ρ) * (aR * _pa1 - bR * _pb1 / (1 + cR * Dr_mean)^4))
-
-    cond = q_rai < ϵ
-    return (ifelse(cond, FT(0), vt0), ifelse(cond, FT(0), vt1))
-end
-function rain_terminal_velocity(
-    (; pdf_r)::CMP.SB2006, vel::CMP.Chen2022VelTypeRain, q_rai, ρ, N_rai,
-)
-    FT = UT.promote_typeof(q_rai, ρ, N_rai)
-    aiu, bi, ciu = CO.Chen2022_vel_coeffs(vel, ρ)
-    ϵ = UT.ϵ_numerics(FT)
-    safe_q_rai = max(q_rai, ϵ)
-    safe_N_rai = max(N_rai, ϵ)
-    (; Dr_mean) = pdf_rain_parameters(pdf_r, safe_q_rai, ρ, safe_N_rai)
-
-    # It should be (ϕ^κ * vt0, ϕ^κ * vt3), but for rain drops ϕ = 1 and κ = 0
-    vt0 = sum(map((a, b, c) -> CO.Chen2022_exponential_pdf(a, b, c, Dr_mean, 0), aiu, bi, ciu))
-    vt3 = sum(map((a, b, c) -> CO.Chen2022_exponential_pdf(a, b, c, Dr_mean, 3), aiu, bi, ciu))
-
-    cond = q_rai < ϵ
-    return (ifelse(cond, FT(0), max(0, vt0)), ifelse(cond, FT(0), max(0, vt3)))
-end
-function _sb_rain_terminal_velocity_helper(λr, aR, bR, cR)
-    # Integrate velocity of particles over a range of r with
-    # positive terminal velocity (v = aR - bR exp(-lambda D))
-    _rc = -1 / (2 * cR) * log(aR / bR)
-    _Γ_1(t) = exp(-t)
-    _Γ_4(t) = (t^3 + 3 * t^2 + 6 * t + 6) * exp(-t)
-    _pa0 = _Γ_1(2 * _rc * λr)
-    _pb0 = _Γ_1(2 * _rc * (λr + cR))
-    _pa1 = _Γ_4(2 * _rc * λr) / 6
-    _pb1 = _Γ_4(2 * _rc * (λr + cR)) / 6
-    return (_pa0, _pb0, _pa1, _pb1)
 end
 
 """

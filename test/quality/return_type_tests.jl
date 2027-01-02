@@ -8,6 +8,8 @@ import CloudMicrophysics.Microphysics2M as CM2
 import CloudMicrophysics.Microphysics1M as CM1
 import CloudMicrophysics.MicrophysicsNonEq as CMNonEq
 import CloudMicrophysics.DistributionTools as DT
+import CloudMicrophysics.SizeDistributions as SD
+import CloudMicrophysics.TerminalVelocities as TV
 import CloudMicrophysics.P3Scheme as P3
 import CloudMicrophysics.Common as CO
 import CloudMicrophysics.Utilities as UT
@@ -56,15 +58,14 @@ end
     @test concrete_for_all_mixes(CM2.rain_evaporation, (P(sb), P(aps), P(tps)), 8)
     bounds = (; x_min = sb.pdf_c.xc_min, x_max = sb.pdf_c.xc_max)
     @test concrete_for_all_mixes(CM2.number_bounded_by_mass_limits, (P(bounds),), 3)
-    @test concrete_for_all_mixes(
-        CM2.rain_terminal_velocity, (P(sb), P(CMP.SB2006VelType(FT64))), 3,
-    )
-    @test concrete_for_all_mixes(
-        CM2.rain_terminal_velocity, (P(sb), P(mp.ice.terminal_velocity.rain)), 3,
-    )
-    @test concrete_for_all_mixes(
-        CM2.cloud_terminal_velocity, (P(sb.pdf_c), P(CMP.StokesRegimeVelType(FT64))), 3,
-    )
+    (cloud, rain) = (CMP.ParticleCategory(CMP.CloudLiquid, FT64), CMP.ParticleCategory(CMP.Rain, FT64))
+    rain_sb = CMP.ParticleCategory(CMP.Rain, FT64; terminal_velocity = CMP.SB2006VelType(FT64))
+    distribution(category, L, N) = SD.SizeDistribution(category, (; L, N))
+    fall_speeds(category, L, N, ρₐ) = TV.terminal_velocity(distribution(category, L, N), ρₐ)
+    for category in (cloud, rain, rain_sb)
+        @test concrete_for_all_mixes(distribution, (P(category),), 2)
+        @test concrete_for_all_mixes(fall_speeds, (P(category),), 3)
+    end
     @test concrete_for_all_mixes(
         CO.Chen2022_exponential_pdf, (), 4; post = (Int,),
     )

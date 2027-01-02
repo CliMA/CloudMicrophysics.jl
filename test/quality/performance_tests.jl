@@ -16,6 +16,8 @@ import CloudMicrophysics.MicrophysicsNonEq as CMN
 import CloudMicrophysics.Microphysics0M as CM0
 import CloudMicrophysics.Microphysics1M as CM1
 import CloudMicrophysics.Microphysics2M as CM2
+import CloudMicrophysics.SizeDistributions as SD
+import CloudMicrophysics.TerminalVelocities as TV
 import CloudMicrophysics.MicrophysicsSolvers as MS
 import CloudMicrophysics.Nucleation as HN
 import CloudMicrophysics.P3Scheme as P3
@@ -93,6 +95,8 @@ function benchmark_test(FT)
     override_file = joinpath(pkgdir(CM), "src", "parameters", "toml", "SB2006_paper.toml")
     toml_dict = CP.create_toml_dict(FT; override_file)
     sb2006 = CMP.SB2006(toml_dict)
+    cloud_2m = CMP.ParticleCategory(CMP.CloudLiquid, toml_dict)
+    rain_2m = CMP.ParticleCategory(CMP.Rain, toml_dict)
 
     # P3 parameters
     params_P3 = CMP.ParametersP3(FT)
@@ -166,6 +170,8 @@ function benchmark_test(FT)
     N_rai = FT(1e8)
     N_ice = FT(1e8)
     L_ice = ρ_air * q_ice
+    d_lcl = SD.SizeDistribution(cloud_2m, (; L = ρ_air * q_liq, N = N_liq))
+    d_rai = SD.SizeDistribution(rain_2m, (; L = ρ_air * q_rai, N = N_rai))
 
     e = FT(600)
     ρ_rim = FT(400)
@@ -202,10 +208,7 @@ function benchmark_test(FT)
 
     @info "P3 Ice Nucleation"
     bench_press(
-        @NamedTuple{dNdt::FT, dLdt::FT},
-        P3.het_ice_nucleation,
-        (kaolinite, tps, q_liq, N_liq, RH_2, T_air_2, ρ_air),
-        220,
+        @NamedTuple{∂ₜN_ice::FT, ∂ₜL_ice::FT}, P3.het_ice_nucleation, (kaolinite, d_lcl, tps, RH_2, T_air_2), 220,
     )
     bench_press(
         @NamedTuple{dNdt::FT, dLdt::FT},
@@ -384,10 +387,14 @@ function benchmark_test(FT)
         (sb2006, aps, tps, q_tot, q_liq, q_ice, q_rai, q_sno, ρ_air, N_rai, T_air),
         2000,
     )
-    bench_press(Tuple{FT, FT}, CM2.rain_terminal_velocity, (sb2006, sb2006vel, q_rai, ρ_air, N_rai), 700)
-    bench_press(Tuple{FT, FT}, CM2.rain_terminal_velocity, (sb2006, ch2022.rain, q_rai, ρ_air, N_rai), 2200)
-    bench_press(FT, CMD.radar_reflectivity_2M, (sb2006, q_liq, q_rai, N_liq, N_rai, ρ_air), 2000)
-    bench_press(FT, CMD.effective_radius_2M, (sb2006, q_liq, q_rai, N_liq, N_rai, ρ_air), 2000)
+    rain_sb = CMP.ParticleCategory(CMP.Rain, toml_dict; terminal_velocity = sb2006vel)
+    d_rai_sb = SD.SizeDistribution(rain_sb, (; L = ρ_air * q_rai, N = N_rai))
+    FallSpeeds = @NamedTuple{v_n::FT, v_m::FT}
+    bench_press(FallSpeeds, TV.terminal_velocity, (d_rai_sb, ρ_air), 700)
+    bench_press(FallSpeeds, TV.terminal_velocity, (d_rai, ρ_air), 2200)
+    bench_press(FallSpeeds, TV.terminal_velocity, (d_lcl, ρ_air), 2000)
+    bench_press(FT, CMD.radar_reflectivity, (d_lcl, d_rai), 2000)
+    bench_press(FT, CMD.effective_radius, (d_lcl, d_rai), 2000)
 
     @info "P3 Collisions"
     # Julia <= 1.11 inference exceeds its depth budget on this collision

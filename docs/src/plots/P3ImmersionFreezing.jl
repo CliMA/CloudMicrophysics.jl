@@ -3,6 +3,7 @@ PL.activate!(type = "svg")
 
 import CloudMicrophysics.Parameters as CMP
 import CloudMicrophysics.P3Scheme as P3
+import CloudMicrophysics.SizeDistributions as SD
 import CloudMicrophysics.ThermodynamicsInterface as TDI
 
 FT = Float64
@@ -26,6 +27,10 @@ qᵢ = FT(1 * 1e-3)
 qₗ = FT(1 * 1e-3)
 p = FT(800 * 1e2)
 
+# cloud droplets at the temperature `T` [K] and the relative humidity `RH`, which set the air density
+cloud = CMP.ParticleCategory(CMP.CloudLiquid, FT)
+droplets(T, RH) = SD.SizeDistribution(cloud, (; L = p2ρ(T, RH) * qₗ, N = Nₗ))
+
 # supported aerosol types
 dd = CMP.DesertDust(FT)
 il = CMP.Illite(FT)
@@ -43,18 +48,18 @@ max_dLdt_T1 = @. qₗ * p2ρ(T1, RH_range)
 max_dLdt_T2 = @. qₗ * p2ρ(T2, RH_range)
 max_dNdt = fill(Nₗ, size(RH_range))
 
-dLdt_dd_T1 = [P3.het_ice_nucleation(dd, tps, qₗ, Nₗ, RH, T1, p2ρ(T1, RH)).dLdt for RH in RH_range]
-dNdt_dd_T1 = [P3.het_ice_nucleation(dd, tps, qₗ, Nₗ, RH, T1, p2ρ(T1, RH)).dNdt for RH in RH_range]
+dLdt_dd_T1 = [P3.het_ice_nucleation(dd, droplets(T1, RH), tps, RH, T1).∂ₜL_ice for RH in RH_range]
+dNdt_dd_T1 = [P3.het_ice_nucleation(dd, droplets(T1, RH), tps, RH, T1).∂ₜN_ice for RH in RH_range]
 
-dLdt_il_T1 = [P3.het_ice_nucleation(il, tps, qₗ, Nₗ, RH, T1, p2ρ(T1, RH)).dLdt for RH in RH_range]
-dNdt_il_T1 = [P3.het_ice_nucleation(il, tps, qₗ, Nₗ, RH, T1, p2ρ(T1, RH)).dNdt for RH in RH_range]
+dLdt_il_T1 = [P3.het_ice_nucleation(il, droplets(T1, RH), tps, RH, T1).∂ₜL_ice for RH in RH_range]
+dNdt_il_T1 = [P3.het_ice_nucleation(il, droplets(T1, RH), tps, RH, T1).∂ₜN_ice for RH in RH_range]
 
 
-dLdt_dd_T2 = [P3.het_ice_nucleation(dd, tps, qₗ, Nₗ, RH, T2, p2ρ(T2, RH)).dLdt for RH in RH_range]
-dNdt_dd_T2 = [P3.het_ice_nucleation(dd, tps, qₗ, Nₗ, RH, T2, p2ρ(T2, RH)).dNdt for RH in RH_range]
+dLdt_dd_T2 = [P3.het_ice_nucleation(dd, droplets(T2, RH), tps, RH, T2).∂ₜL_ice for RH in RH_range]
+dNdt_dd_T2 = [P3.het_ice_nucleation(dd, droplets(T2, RH), tps, RH, T2).∂ₜN_ice for RH in RH_range]
 
-dLdt_il_T2 = [P3.het_ice_nucleation(il, tps, qₗ, Nₗ, RH, T2, p2ρ(T2, RH)).dLdt for RH in RH_range]
-dNdt_il_T2 = [P3.het_ice_nucleation(il, tps, qₗ, Nₗ, RH, T2, p2ρ(T2, RH)).dNdt for RH in RH_range]
+dLdt_il_T2 = [P3.het_ice_nucleation(il, droplets(T2, RH), tps, RH, T2).∂ₜL_ice for RH in RH_range]
+dNdt_il_T2 = [P3.het_ice_nucleation(il, droplets(T2, RH), tps, RH, T2).∂ₜN_ice for RH in RH_range]
 
 # plotting
 fig = PL.Figure(size = (1500, 500), fontsize=22, linewidth=3)

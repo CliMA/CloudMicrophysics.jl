@@ -2,7 +2,16 @@
 CurrentModule = CloudMicrophysics
 ```
 
-#
+# API
+
+This page lists the functions and types for host models and analyses.
+Their names, arguments and meaning change only in a breaking release, unless their docstring marks them as experimental.
+
+The pages [Size distributions](Internals.md) and [P3 internals](P3Internals.md)
+describe the parts that a change or an extension of the package involves.
+The functions on the internals pages can change in any release.
+So can the functions whose docstrings are on none of these pages,
+except the nucleation rates of [Aerosol Nucleation](AerosolNucleation.md).
 
 # Non-equilibrium cloud formation
 
@@ -127,29 +136,10 @@ Microphysics2M.autoconversion_and_cloud_liquid_self_collection
 Microphysics2M.rain_self_collection
 Microphysics2M.rain_breakup
 Microphysics2M.rain_self_collection_and_breakup
-Microphysics2M.rain_terminal_velocity
 Microphysics2M.rain_evaporation
 Microphysics2M.∂rain_evaporation_∂N_rai_∂q_rai
 Microphysics2M.conv_q_lcl_to_q_rai
 Microphysics2M.number_bounded_by_mass_limits
-```
-
-## Size distributions of particle categories
-
-```@docs
-SizeDistributions
-SizeDistributions.SizeDistribution
-SizeDistributions.particle_from_moments
-SizeDistributions.ExponentialDistribution
-SizeDistributions.number_ratio
-SizeDistributions.equivalent_diameter
-SizeDistributions.equivalent_density
-SizeDistributions.NormalizedDistribution
-SizeDistributions.normalized_distribution(::SizeDistributions.SizeDistribution{<:CloudMicrophysics.Parameters.SphericalParticle})
-SizeDistributions.slope
-SizeDistributions.moment
-SizeDistributions.size_distribution
-Utilities.is_absent(::SizeDistributions.SizeDistribution)
 ```
 
 ## Distribution tools for 2-moment microphysics
@@ -160,6 +150,31 @@ DistributionTools.generalized_gamma_quantile
 DistributionTools.generalized_gamma_cdf
 DistributionTools.exponential_cdf
 DistributionTools.exponential_quantile
+```
+
+# Size distributions
+
+```@docs
+SizeDistributions
+SizeDistributions.SizeDistribution
+SizeDistributions.size_distribution
+SizeDistributions.equivalent_diameter
+SizeDistributions.NormalizedDistribution
+SizeDistributions.normalized_distribution
+SizeDistributions.slope
+SizeDistributions.diameter_moment
+SizeDistributions.mean_diameter_power
+SizeDistributions.mass_moment
+SizeDistributions.diameter_bounds
+SizeDistributions.particle_mass
+Utilities.is_absent(::SizeDistributions.SizeDistribution)
+```
+
+# Mean terminal velocities
+
+```@docs
+TerminalVelocities
+TerminalVelocities.terminal_velocity
 ```
 
 # Microphysics solvers
@@ -393,10 +408,10 @@ HomIceNucleation.homogeneous_J_linear
 ```@docs
 CloudDiagnostics
 CloudDiagnostics.radar_reflectivity_1M
-CloudDiagnostics.radar_reflectivity_2M
+CloudDiagnostics.radar_reflectivity
 CloudDiagnostics.effective_radius_const
 CloudDiagnostics.effective_radius_Liu_Hallet_97
-CloudDiagnostics.effective_radius_2M
+CloudDiagnostics.effective_radius
 ```
 
 # Common Parameters

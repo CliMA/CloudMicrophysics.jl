@@ -23,14 +23,14 @@ function test_p3_category(::Type{FT}) where {FT}
     end
     # rime densities and mean masses within and outside their limits
     cases = [
-        moments(L, L / x̄, F_rim, ρ_rim) for L in FT[1e-7, 1e-3], x̄ in FT[1e-16, 1e-12, 1e-9, 1e-6, 1e-3],
+        moments(L, L / m̄, F_rim, ρ_rim) for L in FT[1e-7, 1e-3], m̄ in FT[1e-16, 1e-12, 1e-9, 1e-6, 1e-3],
         F_rim in FT[0, 0.5, 0.95, 1], ρ_rim in FT[20, 400, 1200]
     ]
 
     TT.@testset "parameters of the ice category ($FT)" begin
         TT.@test eltype(ice) == FT && isbits(ice)
-        TT.@test ice.limits.x_min == P3.ice_mean_particle_mass_min(params)
-        TT.@test ice.limits.x_max == P3.ice_mean_particle_mass_max(params)
+        TT.@test ice.limits.m_min == P3.ice_mean_particle_mass_min(params)
+        TT.@test ice.limits.m_max == P3.ice_mean_particle_mass_max(params)
         TT.@test (ice.particle.ρ_rim_min, ice.particle.ρ_i) == P3.rime_density_bounds(params)
         TT.@test ice.shape.μ_law == params.slope
     end
@@ -41,17 +41,18 @@ function test_p3_category(::Type{FT}) where {FT}
             TT.@test d.particle.F_rim === s.particles.F_rim
             TT.@test d.particle.ρ_rim === s.particles.ρ_rim
             TT.@test d.particle.law.D_th === s.particles.D_th
-            TT.@test d.N̄ ≈ s.dist.ρn rtol = 16eps(FT)
-            # with `Λ` and `μ` of `P3State`, the common form is the size distribution of P3
-            φ = normalized(d, s)
-            TT.@test SD.slope(d, φ) ≈ exp(s.dist.logλ) rtol = 16eps(FT)
+            TT.@test d.Ñ ≈ s.dist.ρn rtol = 16eps(FT)
+            TT.@test SD.equivalent_diameter(ice.particle, d.m̄) == SD.equivalent_diameter(d)
+            # with `λ̂` and `μ` of `P3State`, the common form is the size distribution of P3
+            N̂′ = normalized(d, s)
+            TT.@test SD.slope(d, N̂′) ≈ exp(s.dist.logλ) rtol = 16eps(FT)
             # ice is at most as dense as solid ice
-            TT.@test φ.Λ <= cbrt((φ.μ + 1) * (φ.μ + 2) * (φ.μ + 3)) * (1 + 1000eps(FT))
-            (n, n_ref) = (SD.size_distribution(d, φ), SD.size_distribution(s.dist))
+            TT.@test N̂′.λ̂ <= cbrt((N̂′.μ + 1) * (N̂′.μ + 2) * (N̂′.μ + 3)) * (1 + 1000eps(FT))
+            (N′, N′_ref) = (SD.size_distribution(d, N̂′), SD.size_distribution(s.dist))
             for D in FT[0.5, 1, 3] ./ exp(s.dist.logλ)
-                TT.@test n(D) ≈ n_ref(D) rtol = 1000eps(FT)
+                TT.@test N′(D) ≈ N′_ref(D) rtol = 1000eps(FT)
             end
-            TT.@test SD.moment(φ, 1) * SD.equivalent_diameter(d) ≈ (s.dist.μ + 1) / exp(s.dist.logλ) rtol = 1000eps(FT)
+            TT.@test SD.moment(N̂′, 1) * SD.equivalent_diameter(d) ≈ (s.dist.μ + 1) / exp(s.dist.logλ) rtol = 1000eps(FT)
         end
     end
 
@@ -60,12 +61,12 @@ function test_p3_category(::Type{FT}) where {FT}
         for N in FT[0, 1e4]
             d = SD.SizeDistribution(ice, (; map(zero, m)..., N))
             TT.@test UT.is_absent(d)
-            φ = SD.NormalizedDistribution(FT(0), 1, FT(1), FT(1))
-            TT.@test all(iszero, SD.size_distribution(d, φ).(FT[1e-5, 1e-3]))
+            N̂′ = SD.NormalizedDistribution(FT(0), 1, FT(1), FT(1))
+            TT.@test all(iszero, SD.size_distribution(d, N̂′).(FT[1e-5, 1e-3]))
         end
         # mass without number has particles of the largest mean mass
         d = SD.SizeDistribution(ice, (; m..., N = FT(0)))
-        TT.@test !UT.is_absent(d) && d.x̄ == ice.limits.x_max && iszero(SD.number_ratio(d))
+        TT.@test !UT.is_absent(d) && d.m̄ == ice.limits.m_max && iszero(SD.number_ratio(d))
         # rounding below zero counts as zero
         d = SD.SizeDistribution(ice, (; m..., L_rim = -eps(FT), B_rim = -eps(FT)))
         TT.@test iszero(d.particle.F_rim)
@@ -76,15 +77,15 @@ function test_p3_category(::Type{FT}) where {FT}
         d = TT.@inferred SD.SizeDistribution(ice, m)
         TT.@test (TT.@inferred SD.equivalent_diameter(d)) isa FT
         for name in keys(m),
-            f in (d -> SD.equivalent_diameter(d), d -> d.N̄, d -> d.particle.F_rim, d -> d.particle.ρ_rim)
+            f in (d -> SD.equivalent_diameter(d), d -> d.Ñ, d -> d.particle.F_rim, d -> d.particle.ρ_rim)
 
             derivative = FD.derivative(x -> f(SD.SizeDistribution(ice, (; m..., name => x))), getproperty(m, name))
             TT.@test isfinite(derivative)
         end
         # a state in the other float type gives the distribution of the wider type
         d_other = TT.@inferred SD.SizeDistribution(ice, map(FT == Float64 ? Float32 : Float64, m))
-        TT.@test d_other.x̄ isa Float64
-        TT.@test d_other.x̄ ≈ d.x̄ rtol = 4eps(Float32)
+        TT.@test d_other.m̄ isa Float64
+        TT.@test d_other.m̄ ≈ d.m̄ rtol = 4eps(Float32)
         TT.@test d_other.particle.ρ_rim ≈ d.particle.ρ_rim rtol = 4eps(Float32)
     end
 end

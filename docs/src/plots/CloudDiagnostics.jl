@@ -6,6 +6,7 @@ import ClimaParams as CP
 import CloudMicrophysics
 import CloudMicrophysics.Parameters as CMP
 import CloudMicrophysics.CloudDiagnostics as CMD
+import CloudMicrophysics.SizeDistributions as SD
 
 FT = Float64
 
@@ -23,7 +24,8 @@ override_file = joinpath(
     "SB2006_paper.toml",
 )
 toml_dict = CP.create_toml_dict(FT; override_file)
-SB = CMP.SB2006(toml_dict)
+cloud_2m = CMP.ParticleCategory(CMP.CloudLiquid, toml_dict)
+rain_2m = CMP.ParticleCategory(CMP.Rain, toml_dict)
 
 ρ_air = FT(1)
 
@@ -34,14 +36,14 @@ q_rain_range = range(0, stop = 5e-3, length = 1000)
 
 Z_1M = [CMD.radar_reflectivity_1M(rain, q_rai, ρ_air) for q_rai in q_rain_range]
 
-Z_2M_100 = [CMD.radar_reflectivity_2M(SB, FT(0), q_rai, FT(0), FT(100 * 1e6), ρ_air) for q_rai in q_rain_range]
-Z_2M_10  = [CMD.radar_reflectivity_2M(SB, FT(0), q_rai, FT(0), FT(10 * 1e6), ρ_air) for q_rai in q_rain_range]
+Z_2M_100 = [CMD.radar_reflectivity(SD.SizeDistribution(rain_2m, (; L = ρ_air * q_rai, N = FT(100 * 1e6)))) for q_rai in q_rain_range]
+Z_2M_10  = [CMD.radar_reflectivity(SD.SizeDistribution(rain_2m, (; L = ρ_air * q_rai, N = FT(10 * 1e6)))) for q_rai in q_rain_range]
 
 # tested cloud range for effective radiius plots
 q_lcl_range = range(0, stop = 5e-3, length = 1000)
 
-reff_2M_100  = [CMD.effective_radius_2M(SB, q_lcl, FT(0), FT(100 * 1e6), FT(0), ρ_air) for q_lcl in q_lcl_range]
-reff_2M_1000 = [CMD.effective_radius_2M(SB, q_lcl, FT(0), FT(1000 * 1e6), FT(0), ρ_air) for q_lcl in q_lcl_range]
+reff_2M_100  = [CMD.effective_radius(SD.SizeDistribution(cloud_2m, (; L = ρ_air * q_lcl, N = FT(100 * 1e6)))) for q_lcl in q_lcl_range]
+reff_2M_1000 = [CMD.effective_radius(SD.SizeDistribution(cloud_2m, (; L = ρ_air * q_lcl, N = FT(1000 * 1e6)))) for q_lcl in q_lcl_range]
 
 reff_2M_100_LH  = [CMD.effective_radius_Liu_Hallet_97(cloud_liquid, ρ_air, q_lcl, FT(100 * 1e6), FT(0), FT(0)) for q_lcl in q_lcl_range]
 reff_2M_1000_LH = [CMD.effective_radius_Liu_Hallet_97(cloud_liquid, ρ_air, q_lcl, FT(1000 * 1e6), FT(0), FT(0)) for q_lcl in q_lcl_range]

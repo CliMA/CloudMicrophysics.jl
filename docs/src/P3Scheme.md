@@ -133,28 +133,31 @@ We obtain the following expression for $ρ_d$
     resulting cancellation drives the computed ``ρ_d``, and therefore ``ρ_g``, negative. We rewrite the
     expression so that the cancellation is removed.
 
-    Let ``F_u = 1 - F_{rim}`` be the unrimed fraction, let ``L = \log F_u``, and let ``p = 1 / (3 - β_{va})``,
-    so that ``k = F_u^{-p}`` and ``(1 - F_{rim}) k = F_u^{1 - p}``. Every power of the form ``F_u^a - 1`` is
-    equal to ``e^{aL} - 1``. We write these through the relative exponential functions
+    Let ``F_u = 1 - F_{rim}`` be the unrimed fraction, let ``ℓ = \log F_u``, and let ``p = 1 / (3 - β_{va})``,
+    so that ``k = F_u^{-p}`` and ``(1 - F_{rim}) k = F_u^{1 - p}``.
+    Every power of the form ``F_u^a - 1`` is equal to ``e^{aℓ} - 1``.
+    We write these powers through the relative exponential functions
 
     ```math
-    φ(a) = \frac{e^{aL} - 1}{aL} = \mathrm{exprel}_1(aL), \qquad
-    ψ(a) = \frac{e^{aL} - 1 - aL}{(aL)^2} = \mathrm{exprel}_2(aL),
+    E_1(a) = \frac{e^{aℓ} - 1}{aℓ} = \mathrm{exprel}_1(aℓ), \qquad
+    E_2(a) = \frac{e^{aℓ} - 1 - aℓ}{(aℓ)^2} = \mathrm{exprel}_2(aℓ),
     ```
 
-    both of which stay finite and accurate as ``L → 0``. Using ``β_{va} - 2 = -(1 - p) / p``, the denominator
-    of ``ρ_d`` becomes ``φ(-p) / φ(1 - p) - F_u``. Both the numerator ``ρ_{rim} F_{rim}`` and the denominator
-    are proportional to ``L`` as ``F_{rim} → 0``, so we factor ``L`` out of each. With ``F_{rim} = -L\,φ(1)``
-    and ``φ(-p) - φ(1 - p) = L\,[-p\,ψ(-p) - (1 - p)\,ψ(1 - p)]``, the denominator divided by ``L`` is
+    both of which stay finite and accurate as ``ℓ → 0``.
+    Using ``β_{va} - 2 = -(1 - p) / p``, the denominator of ``ρ_d`` becomes ``E_1(-p) / E_1(1 - p) - F_u``.
+    Both the numerator ``ρ_{rim} F_{rim}`` and the denominator are proportional to ``ℓ`` as ``F_{rim} → 0``,
+    so we factor ``ℓ`` out of each.
+    With ``F_{rim} = -ℓ\,E_1(1)`` and ``E_1(-p) - E_1(1 - p) = ℓ\,[-p\,E_2(-p) - (1 - p)\,E_2(1 - p)]``,
+    the denominator is ``ℓ\,G / E_1(1 - p)`` with
 
     ```math
-    G = \big[-p\,ψ(-p) - (1 - p)\,ψ(1 - p)\big] - φ(1 - p)\,φ(1),
+    G = \big[-p\,E_2(-p) - (1 - p)\,E_2(1 - p)\big] - E_1(1 - p)\,E_1(1),
     ```
 
-    which tends to ``-3/2`` as ``F_{rim} → 0``. The factor ``L`` cancels, and we are left with
+    which tends to ``-3/2`` as ``F_{rim} → 0``. The factor ``ℓ`` cancels, and we are left with
 
     ```math
-    ρ_d = -\frac{ρ_{rim}\,φ(1)\,φ(1 - p)}{G}.
+    ρ_d = -\frac{ρ_{rim}\,E_1(1)\,E_1(1 - p)}{G}.
     ```
 
     This form has no subtraction of nearly equal numbers, so it stays accurate in `Float32`, and ``ρ_g``
@@ -207,12 +210,15 @@ Following [MorrisonMilbrandt2015](@cite), the scheme assumes a gamma distributio
 ```math
 N'(D) = N_{0} D^μ e^{-λ D}
 ```
-where:
- -  $N'$   [m$^{-4}$]   $~~~~~$ is the number concentration,
- -  $D~~$  [m]      $~~~~~~~~~$ is the maximum particle dimension,
- -  $N_0$  [m$^{-4 - μ}$]   $~$ is the intercept parameter,
- -  $μ~~~$ [--]     $~~~~~~~~~$ is the shape parameter,
- -  $λ~~~$ [m$^{-1}$]   $~~~~~$ is the slope parameter.
+with
+
+| Symbol | Units | Description |
+|:-------|:------|:------------|
+| $N'$ | m$^{-4}$ | number concentration per diameter interval |
+| $D$ | m | maximum particle dimension |
+| $N_0$ | m$^{-4 - μ}$ | intercept parameter |
+| $μ$ | - | shape parameter |
+| $λ$ | m$^{-1}$ | slope parameter |
 
 The model predicted ice number concentration, $N_\mathrm{ice}$, and ice content, $L_\mathrm{ice}$, are defined as
 ```math
@@ -380,21 +386,23 @@ P3 describes all ice with one [`ParticleCategory`](@ref CloudMicrophysics.Parame
 | :--- | :--- | :--- |
 | Particle of the category | [`SphericalParticle`](@ref CloudMicrophysics.Parameters.SphericalParticle) | [`IceParticleLaw`](@ref CloudMicrophysics.Parameters.IceParticleLaw) |
 | Particle for given moments | the same | [`IceParticle`](@ref CloudMicrophysics.P3Scheme.IceParticle), with the rime mass fraction and the rime density |
-| Shape | constants ``μ``, ``γ`` and ``Λ`` | [`GammaShape`](@ref CloudMicrophysics.Parameters.GammaShape) with ``γ = 1``, and ``μ`` and ``Λ`` from the state |
+| Shape | constant power exponent, tail exponent and scaled slope | [`GammaShape`](@ref CloudMicrophysics.Parameters.GammaShape) with the tail exponent 1, and the power exponent ``μ`` and the scaled slope from the state |
 | Moments | ``L``, ``N`` | ``L``, ``N``, ``L_{rim}``, ``B_{rim}`` |
-| Slope ``Λ`` from the mean mass | in closed form | from a solve |
+| Scaled slope ``\hat{λ}`` from the mean mass | in closed form | from a solve |
 
-A [`SizeDistribution`](@ref CloudMicrophysics.SizeDistributions.SizeDistribution) stores the number and the mean particle mass.
-Both set the scales of the distribution ``n(D) \, dD = \overline{N} \, φ(D / D_x) \, dD / D_x``, with
+A [`SizeDistribution`](@ref CloudMicrophysics.SizeDistributions.SizeDistribution) stores the mean particle mass ``\overline{m}``, which is ``L / N`` within the limits of the category,
+and the number ``\tilde{N} = L / \overline{m}`` of the distribution.
+Both set the scales of the distribution ``N'(D) = \tilde{N} \, \hat{N}'(\hat{D}) / D_{eq}`` with the scaled diameter ``\hat{D} = D / D_{eq}``, as for the [drops](@ref drop-categories).
+``D`` is the maximum dimension of a particle. A solid ice sphere of the mass ``m`` has the diameter
 ```math
-D_x = \left(\frac{6 \overline{x}}{π ρ_i}\right)^{1/3}.
+D_{eq}(m) = \left(\frac{6 m}{π ρ_i}\right)^{1/3},
 ```
-``D`` is the maximum dimension of a particle, and ``D_x`` is the solid-equivalent diameter of the mean particle, a scale that needs no solve.
-The normalized distribution ``φ`` has the scaled slope ``Λ = λ D_x`` and the power exponent ``μ(λ)``.
-``Λ`` follows from the condition that the average mass of the particles is ``\overline{x}``.
-It depends on ``D_x / D_{th}``, ``F_{rim}`` and ``ρ_{rim} / ρ_i``.
+and ``D_{eq}`` without an argument is that of the mean particle mass ``\overline{m}``. It needs no solve.
+The normalized distribution ``\hat{N}'`` has the scaled slope ``\hat{λ} = λ D_{eq}`` and the power exponent ``μ(λ)``.
+``\hat{λ}`` follows from the condition that the average mass of the particles is ``\overline{m}``.
+It depends on ``D_{eq} / D_{th}``, ``F_{rim}`` and ``ρ_{rim} / ρ_i``.
 The size threshold ``D_{th}`` is a constant of the category. ``D_{gr}`` and ``D_{cr}`` depend on the rime of the state, and are computed only where they are needed.
-Where ``D_x`` is far below ``D_{th}``, all particles are solid spheres and ``φ`` is constant, as for drops.
+Where ``D_{eq}`` is far below ``D_{th}``, all particles are solid spheres and ``\hat{N}'`` is constant, as for drops.
 
 The multi-category version of P3 has several populations of this one category, called "free categories" in the literature.
 Each population has its own `SizeDistribution`.
@@ -409,7 +417,7 @@ ice = CMP.ParticleCategory(CMP.ParametersP3(toml_dict); terminal_velocity = CMP.
 
 # mass [kg/m³], number [1/m³], rime mass [kg/m³] and rime volume [m³/m³] per volume of air
 d = SD.SizeDistribution(ice, (; L = 3e-4, N = 2e4, L_rim = 1.5e-4, B_rim = 5e-7))
-(; D_x = SD.equivalent_diameter(d), d.x̄, d.particle.F_rim, d.particle.ρ_rim)
+(; D_eq = SD.equivalent_diameter(d), d.m̄, d.particle.F_rim, d.particle.ρ_rim)
 ```
 
 The process rates of P3 use [`P3State`](@ref CloudMicrophysics.P3Scheme.P3State), which solves for the slope and gives the same distribution.
@@ -426,21 +434,18 @@ and its projected area ``a_i(D)`` = `ice_area(particles, D)`.
 The particle falls as an oblate spheroid of solid ice, of density ``ρ_i``, with the same mass and the same projected area.
 [Chen2022](@cite) define the density as the mass of the particle divided by the volume of the spheroid that encloses it.
 The mass and the projected area do not give the thickness of that spheroid, while they determine the spheroid of solid ice completely.
-Its volume-equivalent diameter is
-```math
-D_v = \left( \frac{6 m_i}{π ρ_i} \right)^{1/3},
-```
+Its volume-equivalent diameter is the diameter ``D_{eq}(m_i)`` of the solid ice sphere with the mass of the particle,
 which is `solid_ice_diameter(particles, D)`, and the fall speed is
 ```math
-v(D) = ϕ^{1/3} \, v_\mathrm{Chen}(D_v, ρ_i, ρ_a).
+v(D) = ϕ^{1/3} \, v_\mathrm{Chen}\big(D_{eq}(m_i), ρ_i, ρ_a\big).
 ```
-``D_v`` equals ``D`` for small spherical ice only.
-Unrimed ice of ``D = 3`` mm has ``D_v ≈ 0.74`` mm and falls at about 1.0 m/s at ``ρ_a = 1`` kg/m³.
+``D_{eq}(m_i)`` equals ``D`` for small spherical ice only.
+Unrimed ice of ``D = 3`` mm has ``D_{eq}(m_i) ≈ 0.74`` mm and falls at about 1.0 m/s at ``ρ_a = 1`` kg/m³.
 
 ### Aspect ratio
 
 The spheroid has the equatorial diameter ``2\sqrt{a_i/π}`` and the polar diameter ``2ϕ\sqrt{a_i/π}``.
-Its mass ``ρ_i \frac{π}{6} D_v^3 = \frac{4}{3} ρ_i ϕ \, a_i^{3/2} / \sqrt{π}`` equals ``m_i``, which gives the aspect ratio
+Its mass ``ρ_i \frac{π}{6} D_{eq}(m_i)^3 = \frac{4}{3} ρ_i ϕ \, a_i^{3/2} / \sqrt{π}`` equals ``m_i``, which gives the aspect ratio
 ```math
 ϕ = \frac{3 \sqrt{π}\, m_i}{4\, ρ_i\, a_i^{3/2}}.
 ```
@@ -485,11 +490,11 @@ The rain fall speed remains that of [Chen2022](@cite).
 
 ### Mean fall speeds
 
-The mass-weighted fall speed (``V_m``) and the number-weighted fall speed (``V_n``) are calculated as
+The mass-weighted fall speed (``v_m``) and the number-weighted fall speed (``v_n``) are calculated as
 ```math
 \begin{align*}
-V_m &= \frac{\int_0^∞ V(D) m(D) N'(D) \mathrm{d}D}{\int_0^∞ m(D) N'(D) \mathrm{d}D} \\
-V_n &= \frac{\int_0^∞ V(D)      N'(D) \mathrm{d}D}{\int_0^∞      N'(D) \mathrm{d}D}
+v_m &= \frac{\int_0^∞ v(D) m(D) N'(D) \mathrm{d}D}{\int_0^∞ m(D) N'(D) \mathrm{d}D} \\
+v_n &= \frac{\int_0^∞ v(D)      N'(D) \mathrm{d}D}{\int_0^∞      N'(D) \mathrm{d}D}
 \end{align*}
 ```
 
@@ -502,8 +507,8 @@ Below we provide plots of these relationships for small, medium, and large ``D_m
   the first row highlights the particle size regime,
   the second displays ``D_m`` of the particles,
   the third shows the aspect ratio ``ϕ (D_m)``,
-  the fourth shows ``V_m`` without using aspect ratio in the computation (i.e. ``ϕ = 1``),
-  and the final row exhibits ``V_m``, computed using ``ϕ(D)``.
+  the fourth shows ``v_m`` without using aspect ratio in the computation (i.e. ``ϕ = 1``),
+  and the final row exhibits ``v_m``, computed using ``ϕ(D)``.
 They can be compared with Figure 2 from [MorrisonMilbrandt2015](@cite).
 ```@example
 include("plots/P3TerminalVelocityPlots.jl")
@@ -566,22 +571,25 @@ For the above particle properties and for terminal velocity, we use the PSD corr
   so our terminal velocity of a mixed-phase particle is:
 
 ```math
-V(D_{p}, F_{liq}) = (1 - F_{liq}) V_{ice}(D_{p}) + F_{liq} V_{rain}(D_{p})
+v(D_{p}, F_{liq}) = (1 - F_{liq}) v_{ice}(D_{p}) + F_{liq} v_{rain}(D_{p})
 ```
 
-To continue with the same plotting format as we see above for terminal velocity, below, we show terminal velocity with
-  ``F_{liq} = 0.0, 0.5, 0.9`` using the mass-weighted terminal velocity with aspect ratio. Clearly, the velocity increases
-  with ``F_{liq}`` and becomes decreasingly dependent on ``F_{rim}`` and ``\rho_{r}`` as we shrink the size of the ice core.
-  Of note relating to our calculation of terminal velocity with liquid fraction, we let ``F_{liq} = 0`` in our calculation of
-  ``\phi``. This is because we want ``V_{ice}(D_{p})`` (velocity of a mixed-phase particle treating it as an ice particle
-  with the same D).
+To continue with the same plotting format as we see above for terminal velocity, below,
+  we show terminal velocity with ``F_{liq} = 0.0, 0.5, 0.9`` using the mass-weighted terminal velocity with aspect ratio.
+  Clearly, the velocity increases with ``F_{liq}``
+  and becomes decreasingly dependent on ``F_{rim}`` and ``\rho_{r}`` as we shrink the size of the ice core.
+  Of note relating to our calculation of terminal velocity with liquid fraction,
+  we let ``F_{liq} = 0`` in our calculation of ``ϕ``.
+  This is because we want ``v_{ice}(D_{p})``
+  (velocity of a mixed-phase particle treating it as an ice particle with the same D).
 
-Visualizing mass-weighted terminal velocity as a function of ``F_{liq}``, ``F_{rim}`` with ``ρ_{rim} = 900 kg m^{-3}`` for small,
-  medium, and large particles, we have mostly graupel (``D_{gr} < D < D_{cr}``) for small ``D_m`` and mostly partially rimed ice
-  (``D > D_{cr}``) for medium and large ``D_m``. Thus, we can attribute the non-monotonic behavior of velocity with ``F_liq`` in the
-  medium and large ``D_m`` plots to the variations in ``ϕ`` caused by nonspherical particle shape, whereas the small ``D_m`` plot
-  confirms a more monotonic change in ``V_m`` for spherical ice. The ``L`` and ``N`` values used to generate small, medium, and large ``D_{m}``
-  are the same as in the plot above.
+Visualizing mass-weighted terminal velocity as a function of ``F_{liq}``, ``F_{rim}`` with ``ρ_{rim} = 900 kg m^{-3}``
+  for small, medium, and large particles, we have mostly graupel (``D_{gr} < D < D_{cr}``) for small ``D_m``
+  and mostly partially rimed ice (``D > D_{cr}``) for medium and large ``D_m``.
+  Thus, we can attribute the non-monotonic behavior of velocity with ``F_liq``
+  in the medium and large ``D_m`` plots to the variations in ``ϕ`` caused by nonspherical particle shape,
+  whereas the small ``D_m`` plot confirms a more monotonic change in ``v_m`` for spherical ice.
+  The ``L`` and ``N`` values used to generate small, medium, and large ``D_{m}`` are the same as in the plot above.
 
 When modifying process rates, we now need to consider whether they are concerned with the ice core or the whole particle,
   in addition to whether they become sources and sinks of different prognostic variables with the inclusion of ``F_{liq}``.
@@ -707,15 +715,15 @@ where $l ∈ \{c, r\}$ denotes cloud or rain,
 - ``v_i(D_i)`` and ``v_l(D_l)`` are the terminal velocities of the ice particle and the liquid droplet, respectively.
 
 !!! note "Number of collisions per unit time"
-    If we multiply $∂_t\mathcal{V}_l(D_i, D_l)$ by the liquid droplet size distribution $N_l(D_l)$, we obtain the kernel
+    If we multiply $∂_t\mathcal{V}_l(D_i, D_l)$ by the liquid droplet size distribution $N'_l(D_l)$, we obtain the kernel
     ```math
-    ∂_t\mathcal{V}_l(D_i, D_l) N_l(D_l),
+    ∂_t\mathcal{V}_l(D_i, D_l) N'_l(D_l),
     ```
     which represents the number of liquid droplets of size ``D_l`` colliding with an ice particle of size ``D_i`` per unit time. If we know, say, the mass of each liquid droplet, and integrate the mass-kernel over all liquid drop sizes, we get the total mass of the collected liquid droplets by an ice particle of size ``D_i``.
 
 The quantity $∂_t\mathcal{N}_{\text{col},l}(D_i)$ [$\text{s}^{-1}$],
 ```math
-∂_t\mathcal{N}_{\text{col},l}(D_i) = ∫_0^∞ ∂_t\mathcal{V}_l(D_i, D_l) N_l(D_l) \mathrm{d}D_l
+∂_t\mathcal{N}_{\text{col},l}(D_i) = ∫_0^∞ ∂_t\mathcal{V}_l(D_i, D_l) N'_l(D_l) \mathrm{d}D_l
 ```
 quantifies how many liquid droplets collide with an ice particle of size $D_i$ per unit time.
 
@@ -730,7 +738,7 @@ quantifies how many liquid droplets collide with an ice particle of size $D_i$ p
 The total mass of the collected liquid droplets $∂_t\mathcal{M}_{col,l}(D_i)$ [$\text{kg/s}$] can be expressed as
 ```math
 ∂_t\mathcal{M}_{\text{col},l}(D_i)
-  = ∫_0^∞ ∂_t\mathcal{V}_l(D_i, D_l) N_l(D_l) m_l(D_l) \mathrm{d}D_l
+  = ∫_0^∞ ∂_t\mathcal{V}_l(D_i, D_l) N'_l(D_l) m_l(D_l) \mathrm{d}D_l
 ```
 
 When liquid droplets collide with ice particles, we assume that they can either freeze or be shed as
@@ -854,9 +862,9 @@ The change in rime volume is given by the change in mass divided by some rime de
     For an ice particle of size $D_i$ colliding with a liquid droplet of size $D_l$ (where $l ∈ \{c, r\}$ for cloud or rain), the rime density is given by
     ```math
     \begin{align}
-    V_\text{term}(D_i, D_l) &= |v_i(D_i) - v_l(D_l)|,
+    Δv(D_i, D_l) &= |v_i(D_i) - v_l(D_l)|,
     \\
-    R_i(D_i, D_l) &= \frac{D_l \, V_\text{term}(D_i, D_l)}{2 |T - T_\text{freeze}|},
+    R_i(D_i, D_l) &= \frac{D_l \, Δv(D_i, D_l)}{2 |T - T_\text{freeze}|},
     \\
     ρ'_{rim}(R_i) &=
     \begin{cases}
@@ -873,7 +881,7 @@ The change in rime volume is given by the change in mass divided by some rime de
 The change in rime volume at some diameter $D_i$ is then given by
 ```math
 ∂_t\mathcal{B}_{\text{rim},l}(D_i)
-  = ∫_0^∞ \frac{∂_t\mathcal{V}_l(D_i, D_l) m_l(D_l)}{ρ'_{rim}(R_i(D_i, D_l))} N_l(D_l) \mathrm{d}D_l
+  = ∫_0^∞ \frac{∂_t\mathcal{V}_l(D_i, D_l) m_l(D_l)}{ρ'_{rim}(R_i(D_i, D_l))} N'_l(D_l) \mathrm{d}D_l
 ```
 
 !!! note "Bulk rime volume change from collisions"
@@ -947,7 +955,7 @@ with ``L_f`` evaluated at ``T_\mathrm{freeze}``, the temperature of the particle
   and the ventilation factor of [SeifertBeheng2006](@cite) with the selected [terminal velocity](@ref P3-terminal-velocity) of the ice.
 Mass and number melt at the same fractional rate, that of the particle size distribution:
 ```math
-f = \frac{\int_{0}^{\infty} \frac{dm}{dt} N(D) \, \mathrm{d}D}{\int_{0}^{\infty} m(D) N(D) \, \mathrm{d}D}, \qquad
+f = \frac{\int_{0}^{\infty} \frac{dm}{dt} N'(D) \, \mathrm{d}D}{\int_{0}^{\infty} m(D) N'(D) \, \mathrm{d}D}, \qquad
 \left. \frac{dL}{dt} \right|_\mathrm{melt} = L f, \qquad
 \left. \frac{dN}{dt} \right|_\mathrm{melt} = N f.
 ```
@@ -1008,7 +1016,7 @@ The times behind these factors are in [Cost of the tables](@ref P3-cost-of-the-t
 
 Each table stores an integral over the ice size distribution ``N'(D)`` divided by the ice number ``N``, so that it depends only on the shape of the distribution.
 The shape follows from the slope ``\textcolor{blue}{λ}`` and the rime state ``\textcolor{red}{F_{rim}}`` and ``\textcolor{red}{ρ_{rim}}``, and the fall speeds in the integrands depend on the air density ``\textcolor{orange}{ρ_a}``.
-The collision integrals depend also on the shape of the liquid size distribution, which follows from its mean mass ``\textcolor{green}{\bar{x}_l}`` for cloud or rain, ``l ∈ \{c, r\}``.
+The collision integrals depend also on the shape of the liquid size distribution, which follows from its mean mass ``\textcolor{green}{\bar{m}_l}`` for cloud or rain, ``l ∈ \{c, r\}``.
 At run time, the values are multiplied by the ice number, and by the liquid number ``N_l`` or mass ``L_l``.
 
 The [size distribution](@ref P3-shape-parameters) has the mean particle mass
@@ -1019,7 +1027,7 @@ The [size distribution](@ref P3-shape-parameters) has the mean particle mass
 and `P3State` finds the slope ``λ`` of a given ``L/N`` by inverting this table.
 The tables below use ``λ`` rather than ``L/N`` as their coordinate.
 
-The [fall speeds](@ref P3-terminal-velocity) ``V_n`` and ``V_m`` are tabulated as functions of ``\big(\textcolor{blue}{λ}, \textcolor{red}{F_{rim}}, \textcolor{red}{ρ_{rim}}, \textcolor{orange}{ρ_a}\big)``, and so are the moments of [melting](@ref P3-melting) and of self-collection ([`ice_self_collection`](@ref CloudMicrophysics.P3Scheme.ice_self_collection)):
+The [fall speeds](@ref P3-terminal-velocity) ``v_n`` and ``v_m`` are tabulated as functions of ``\big(\textcolor{blue}{λ}, \textcolor{red}{F_{rim}}, \textcolor{red}{ρ_{rim}}, \textcolor{orange}{ρ_a}\big)``, and so are the moments of [melting](@ref P3-melting) and of self-collection ([`ice_self_collection`](@ref CloudMicrophysics.P3Scheme.ice_self_collection)):
 ```math
 \begin{aligned}
 M_v &= \frac{1}{N} ∫_0^∞ D^{3/2} v(D)^{1/2} N'(D) \mathrm{d}D,
@@ -1036,7 +1044,7 @@ The [collisions with liquid droplets](@ref P3-collisions) have tables of the col
 \qquad
 \frac{1}{N L_l} ∫_0^∞ ∂_t\mathcal{M}_{\text{col},l}(D) N'(D) \mathrm{d}D,
 ```
-as functions of ``\big(\textcolor{blue}{λ}, \textcolor{red}{F_{rim}}, \textcolor{red}{ρ_{rim}}, \textcolor{orange}{ρ_a}, \textcolor{green}{\bar{x}_l}\big)``.
+as functions of ``\big(\textcolor{blue}{λ}, \textcolor{red}{F_{rim}}, \textcolor{red}{ρ_{rim}}, \textcolor{orange}{ρ_a}, \textcolor{green}{\bar{m}_l}\big)``.
 The local rime density depends on the temperature only through ``R_i ∝ 1 / |T - T_\text{freeze}|``, so a table of the mean local rime density of the collected mass on one more coordinate, the ratio ``\textcolor{purple}{R}`` of the mean impact scale to ``|T - T_\text{freeze}|``, covers every temperature below freezing.
 
 The fraction ``f_\text{frz}`` of the collected mass that freezes depends on the temperature and the air through the maximum freezing rate ``∂_t\mathcal{M}_\text{max}``, so the bulk freezing and shedding rates are not tabulated directly.
@@ -1044,7 +1052,7 @@ Instead, the tables hold the mass ``∂_t\mathcal{M}_{\text{col},l}(D)`` that on
 At run time, these tables locate the wet set ``W = \{D : ∂_t\mathcal{M}_\text{col}(D) > ∂_t\mathcal{M}_\text{max}(D)\}``, and give the frozen and the shed mass as the integrals over the particles outside and inside ``W``.
 
 The temperature, the air properties other than the air density, and the ice and liquid number and mass enter at run time and are not tabulated.
-The tables are uniform in ``\log λ``, in ``1 - \sqrt{1 - F_{rim}}``, which spreads the rime mass fractions near one, in ``ρ_{rim}``, and in ``\log ρ_a``, ``\log \bar{x}_l`` and ``\log R``, and they are read by multilinear interpolation.
+The tables are uniform in ``\log λ``, in ``1 - \sqrt{1 - F_{rim}}``, which spreads the rime mass fractions near one, in ``ρ_{rim}``, and in ``\log ρ_a``, ``\log \bar{m}_l`` and ``\log R``, and they are read by multilinear interpolation.
 The grids and the evaluation at run time are described in [the lookup tables of the P3 internals](@ref P3-internals-lookup-tables).
 
 ### [When to rebuild the tables](@id P3-tables-rebuild)
